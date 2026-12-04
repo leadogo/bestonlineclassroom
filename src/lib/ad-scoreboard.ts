@@ -36,8 +36,8 @@ export function insightsNext(next: string | undefined, path: string): string | n
 export const dayIn = (ms: number, tz = AD_TZ) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(ms);
 
 /** The window's first and last day: today plus the days before it, counted on the calendar so a clock change can't shift it. */
-export function windowDays(key: WindowKey, nowMs: number): { since: string; until: string } {
-  const until = dayIn(nowMs);
+export function windowDays(key: WindowKey, nowMs: number, tz = AD_TZ): { since: string; until: string } {
+  const until = dayIn(nowMs, tz);
   const [y, m, d] = until.split("-").map(Number);
   return { since: new Date(Date.UTC(y, m - 1, d - (WINDOWS[key] - 1))).toISOString().slice(0, 10), until };
 }

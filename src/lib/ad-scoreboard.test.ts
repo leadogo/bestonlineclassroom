@@ -62,8 +62,9 @@ test("windows end today in Edmonton", () => {
   assert.deepEqual(windowDays("72h", now), { since: "2026-12-02", until: "2026-12-04" });
   assert.deepEqual(windowDays("7d", now), { since: "2026-11-28", until: "2026-12-04" });
   assert.equal(windowDays("30d", now).since, "2026-11-05");
-  // 11:30 PM Nov 1 in Edmonton, the night the clocks fall back: still Oct 30 – Nov 1.
-  assert.deepEqual(windowDays("72h", Date.parse("2026-11-02T06:30:00Z")), { since: "2026-10-30", until: "2026-11-01" });
+  // 11:30 PM Nov 1 in New York, the night the clocks fall back: still Oct 30 – Nov 1. (New York, not Edmonton:
+  // newer tz data may keep Alberta on daylight time, and CI and Vercel may not share our tz data.)
+  assert.deepEqual(windowDays("72h", Date.parse("2026-11-02T04:30:00Z"), "America/New_York"), { since: "2026-10-30", until: "2026-11-01" });
 });
 
 test("admins only; the window falls back to 72h", () => {
