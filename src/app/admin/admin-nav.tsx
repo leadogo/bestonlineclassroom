@@ -76,6 +76,11 @@ export function AdminNav({ webinars, isAdmin, user, logoUrl, signOut, setAutopil
           Blocked
         </Link>
         {isAdmin && (
+          <Link href="/admin/ads" className={item(path.startsWith("/admin/ads"))} title="Cost per booked call per ad, with scale, hold or kill">
+            Ad scoreboard
+          </Link>
+        )}
+        {isAdmin && (
           <Link href="/admin/team" className={item(path.startsWith("/admin/team"))}>
             Team
           </Link>
