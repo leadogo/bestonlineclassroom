@@ -47,6 +47,7 @@ export default async function AdScoreboard({ searchParams }: { searchParams: Pro
         <p>
           <b className="text-emerald-300">scale</b> at or under {cad(SCALE_MAX)} a booked call · <b className="text-cta">hold</b> to {cad(HOLD_MAX)} · <b className="text-live">kill</b> above that, or {cad(SCALE_MAX)}+ spent with nothing booked.
         </p>
+        <p>Opt-ins are people, counted once in the window under the ad of their first sign-up in it.</p>
         {w === "72h" && <p>Bookings still landing: calls get booked 1–3 days after sign-up, so the newest days will grow.</p>}
         {s.spendNote && <p className="text-cta">{s.spendNote}</p>}
         {s.spendReadAt !== null && <p>Spend read {new Date(s.spendReadAt).toLocaleTimeString("en-US", { timeZone: s.tz, hour: "numeric", minute: "2-digit" })} Edmonton; refreshes every 15 minutes.</p>}

@@ -1,5 +1,5 @@
-// The ad scoreboard's reads (LOG-23): sign-ups and bookings from the classroom, spend from Meta. Read only. Meta's
-// token is Leadogo's (account_integrations, through the LEADOGO_SUPABASE_* this app already holds), never stored here.
+// The ad scoreboard's reads (LOG-23): sign-ups and bookings from the classroom, spend from Meta. Read only.
+// META_ADS_READ_TOKEN is Leadogo's system-user token, which can also write: this file only ever GETs insights.
 import { db, pageAll } from "./db.ts";
 import { AD_TZ, scoreboard, WINDOWS, windowDays, type BookingRow, type RegistrantRow, type ScoreRow, type SpendRow, type WindowKey } from "./ad-scoreboard.ts";
 
@@ -10,15 +10,6 @@ const TTL = 15 * 60_000; // the account is rate-limited (code 17)
 // ponytail: per-instance cache; a cold instance reads Meta once more. Move to Runtime Cache if code 17 comes back.
 const cache = new Map<string, { at: number; rows: SpendRow[] }>();
 
-async function metaToken(): Promise<string | null> {
-  const url = process.env.LEADOGO_SUPABASE_URL, key = process.env.LEADOGO_SUPABASE_KEY;
-  if (!url || !key) return null;
-  const res = await fetch(`${url}/rest/v1/account_integrations?select=facebook_access_token&facebook_ad_account_id=eq.${ACCOUNT}`, { headers: { apikey: key, Authorization: `Bearer ${key}` }, cache: "no-store" });
-  if (!res.ok) return null;
-  const [row] = (await res.json()) as Array<{ facebook_access_token: string | null }>;
-  return row?.facebook_access_token || null;
-}
-
 type Insight = { ad_name?: string; spend?: string };
 
 /** Spend per ad name for the days, or null with why. A stale copy beats nothing when Meta says no. */
@@ -28,12 +19,12 @@ export async function loadSpend(since: string, until: string, nowMs = Date.now()
   if (hit && nowMs - hit.at < TTL) return { rows: hit.rows, note: null, readAt: hit.at };
   const stale = (why: string) => (hit ? { rows: hit.rows, note: `${why}; showing spend from ${Math.round((nowMs - hit.at) / 60_000)} min ago`, readAt: hit.at } : { rows: null, note: why, readAt: null });
   try {
-    const token = await metaToken();
-    if (!token) return stale("Meta spend unavailable: no token in Leadogo for the ad account");
+    const token = process.env.META_ADS_READ_TOKEN;
+    if (!token) return stale("Meta spend not connected: META_ADS_READ_TOKEN is not set");
     const rows: SpendRow[] = [];
     let next: string | null = `${GRAPH}/act_${ACCOUNT}/insights?${new URLSearchParams({ access_token: token, level: "ad", fields: "ad_name,spend", time_range: JSON.stringify({ since, until }), limit: "500" })}`;
     while (next) {
-      const j = (await (await fetch(next, { cache: "no-store" })).json()) as { data?: Insight[]; paging?: { next?: string }; error?: { message: string; code?: number } };
+      const j = (await (await fetch(next, { method: "GET", cache: "no-store" })).json()) as { data?: Insight[]; paging?: { next?: string }; error?: { message: string; code?: number } };
       if (j.error) return stale(`Meta spend unavailable: ${j.error.code === 17 ? "rate limited, try again in a few minutes" : j.error.message}`);
       for (const d of j.data ?? []) if (d.ad_name) rows.push({ ad: d.ad_name, spend: Number(d.spend ?? 0) });
       next = j.paging?.next ?? null;

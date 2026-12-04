@@ -24,9 +24,11 @@ export const windowOf = (w: string | undefined): WindowKey => (w && Object.hasOw
 /** A calendar day (YYYY-MM-DD) in the ad account's time zone. */
 export const dayIn = (ms: number, tz = AD_TZ) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(ms);
 
-/** The window's first and last day: today plus the days before it. */
+/** The window's first and last day: today plus the days before it, counted on the calendar so a clock change can't shift it. */
 export function windowDays(key: WindowKey, nowMs: number): { since: string; until: string } {
-  return { since: dayIn(nowMs - (WINDOWS[key] - 1) * 86_400_000), until: dayIn(nowMs) };
+  const until = dayIn(nowMs);
+  const [y, m, d] = until.split("-").map(Number);
+  return { since: new Date(Date.UTC(y, m - 1, d - (WINDOWS[key] - 1))).toISOString().slice(0, 10), until };
 }
 
 /** scale at or under $1,500 a booked call, hold to $1,830, kill above that or $1,500+ spent with nothing booked. No tag without spend, or before $1,500 with nothing booked. */
@@ -68,7 +70,7 @@ export function scoreboard(input: { spend: SpendRow[] | null; registrants: Regis
   }
   const out: ScoreRow[] = [...rows].map(([ad, r]) => {
     const spend = input.spend ? r.spend : null;
-    return { ad, spend, optins: r.optins, booked: r.booked, bookPct: r.optins ? r.booked / r.optins : null, perOptin: spend && r.optins ? spend / r.optins : null, perBooked: spend && r.booked ? spend / r.booked : null, tag: tagFor(spend, r.booked) };
+    return { ad, spend, optins: r.optins, booked: r.booked, bookPct: r.optins ? r.booked / r.optins : null, perOptin: spend !== null && r.optins ? spend / r.optins : null, perBooked: spend && r.booked ? spend / r.booked : null, tag: tagFor(spend, r.booked) };
   });
   return out.sort((a, b) => (b.spend ?? 0) - (a.spend ?? 0) || b.optins - a.optins || a.ad.localeCompare(b.ad));
 }

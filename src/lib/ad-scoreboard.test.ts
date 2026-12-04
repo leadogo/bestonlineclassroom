@@ -49,7 +49,7 @@ test("rows: dedupe, cancelled bookings, unknown utm, spend summed by name", () =
   assert.deepEqual(by.RANDOM1, { ad: "RANDOM1", spend: 3000, optins: 2, booked: 1, bookPct: 0.5, perOptin: 1500, perBooked: 3000, tag: "kill" });
   assert.deepEqual(by.A6, { ad: "A6", spend: 1600, optins: 1, booked: 0, bookPct: 0, perOptin: 1600, perBooked: null, tag: "kill" });
   assert.deepEqual(by.QUIET, { ad: "QUIET", spend: 50, optins: 0, booked: 0, bookPct: null, perOptin: null, perBooked: null, tag: null });
-  assert.deepEqual(by["(none)"], { ad: "(none)", spend: 0, optins: 2, booked: 1, bookPct: 0.5, perOptin: null, perBooked: null, tag: null });
+  assert.deepEqual(by["(none)"], { ad: "(none)", spend: 0, optins: 2, booked: 1, bookPct: 0.5, perOptin: 0, perBooked: null, tag: null });
 });
 
 test("without Meta spend, counts stay and costs and tags are empty", () => {
@@ -62,6 +62,8 @@ test("windows end today in Edmonton", () => {
   assert.deepEqual(windowDays("72h", now), { since: "2026-12-02", until: "2026-12-04" });
   assert.deepEqual(windowDays("7d", now), { since: "2026-11-28", until: "2026-12-04" });
   assert.equal(windowDays("30d", now).since, "2026-11-05");
+  // 11:30 PM Nov 1 in Edmonton, the night the clocks fall back: still Oct 30 – Nov 1.
+  assert.deepEqual(windowDays("72h", Date.parse("2026-11-02T06:30:00Z")), { since: "2026-10-30", until: "2026-11-01" });
 });
 
 test("admins only; the window falls back to 72h", () => {
