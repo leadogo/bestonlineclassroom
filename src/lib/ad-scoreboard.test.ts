@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { scoreboard, scoreboardRedirect, tagFor, windowDays, windowOf } from "./ad-scoreboard.ts";
+import { insightsNext, scoreboard, scoreboardRedirect, tagFor, windowDays, windowOf } from "./ad-scoreboard.ts";
 
 const at = (day: string, hhmm = "18:00") => new Date(`${day}T${hhmm}:00Z`).toISOString(); // 18:00Z is noon in Edmonton
 
@@ -74,4 +74,16 @@ test("admins only; the window falls back to 72h", () => {
   assert.equal(windowOf("30d"), "30d");
   assert.equal(windowOf("toString"), "72h");
   assert.equal(windowOf(undefined), "72h");
+});
+
+test("Meta paging is only followed back to the same insights read", () => {
+  const path = "/v21.0/act_1/insights";
+  const ok = "https://graph.facebook.com/v21.0/act_1/insights?access_token=t&after=abc";
+  assert.equal(insightsNext(ok, path), ok);
+  assert.equal(insightsNext(undefined, path), null);
+  assert.equal(insightsNext("https://evil.example/v21.0/act_1/insights?access_token=t", path), null);
+  assert.equal(insightsNext("https://graph.facebook.com/v21.0/act_1/ads?access_token=t", path), null);
+  assert.equal(insightsNext(`${ok}&method=post`, path), null);
+  assert.equal(insightsNext("http://graph.facebook.com/v21.0/act_1/insights", path), null);
+  assert.equal(insightsNext("not a url", path), null);
 });

@@ -21,6 +21,17 @@ export function scoreboardRedirect(member: { role: string } | null): string | nu
 
 export const windowOf = (w: string | undefined): WindowKey => (w && Object.hasOwn(WINDOWS, w) ? (w as WindowKey) : "72h");
 
+/** Meta's next-page link, only if it is the same insights read: the token can write, and Graph takes `method=` on a GET. */
+export function insightsNext(next: string | undefined, path: string): string | null {
+  if (!next) return null;
+  try {
+    const u = new URL(next);
+    return u.protocol === "https:" && u.host === "graph.facebook.com" && u.pathname === path && !u.searchParams.has("method") ? next : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A calendar day (YYYY-MM-DD) in the ad account's time zone. */
 export const dayIn = (ms: number, tz = AD_TZ) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(ms);
 
