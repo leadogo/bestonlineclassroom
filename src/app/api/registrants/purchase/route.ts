@@ -1,0 +1,38 @@
+import { db } from "@/lib/db";
+import { bearerOk, parsePurchaseReport } from "@/lib/purchases";
+
+export const dynamic = "force-dynamic";
+const SECRET = process.env.REGISTER_SECRET ?? "";
+
+/**
+ * POST /api/registrants/purchase (Bearer REGISTER_SECRET), MAR-5: futurerealestateagent's Whop webhook reports a kit
+ * purchase (tied to the registrant by the site's registration id) or a refund (by the Whop payment id). One row per
+ * payment: a retry rewrites it, a refund flips it. A purchase whose registrant isn't here yet keeps the site id and
+ * joins later. Any 5xx makes the site answer Whop with a 5xx, so Whop retries.
+ */
+export async function POST(request: Request) {
+  if (!bearerOk(request.headers.get("authorization"), SECRET)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  const report = parsePurchaseReport(body);
+  if (!report) return Response.json({ error: "Bad request" }, { status: 400 });
+
+  if (report.status === "refunded") {
+    const up = await db().from("purchases").update({ status: "refunded", refunded_at: report.at }).eq("payment_id", report.paymentId).select("id");
+    if (up.error) return Response.json({ error: "Update failed" }, { status: 500 });
+    return Response.json({ ok: true, matched: (up.data ?? []).length > 0 });
+  }
+
+  const reg = await db().from("registrants").select("id").eq("site_registration_id", report.rid).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (reg.error) return Response.json({ error: "Lookup failed" }, { status: 500 });
+  const up = await db().from("purchases").upsert(
+    { payment_id: report.paymentId, registrant_id: reg.data?.id ?? null, site_registration_id: report.rid, product: report.product, status: "succeeded", amount: report.amount, currency: report.currency, purchased_at: report.at },
+    { onConflict: "payment_id" },
+  );
+  if (up.error) return Response.json({ error: "Save failed" }, { status: 500 });
+  return Response.json({ ok: true, registrant: Boolean(reg.data) });
+}
