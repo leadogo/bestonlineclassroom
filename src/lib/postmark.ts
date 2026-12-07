@@ -11,7 +11,7 @@ export function postmarkConfigured(): boolean {
 
 export type Attachment = { name: string; content: string; contentType: string };
 
-export async function sendEmail(input: { to: string; subject: string; text: string; html: string; tag?: string; attachments?: Attachment[] }): Promise<{ ok: boolean; error?: string }> {
+export async function sendEmail(input: { to: string; subject: string; text: string; html: string; tag?: string; attachments?: Attachment[]; trackLinks?: false }): Promise<{ ok: boolean; error?: string }> {
   if (!postmarkConfigured()) return { ok: false, error: "not_configured" };
   try {
     const res = await fetch("https://api.postmarkapp.com/email", {
@@ -27,7 +27,7 @@ export async function sendEmail(input: { to: string; subject: string; text: stri
         MessageStream: "outbound",
         Tag: input.tag ?? "reminder",
         TrackOpens: true,
-        TrackLinks: "HtmlOnly",
+        TrackLinks: input.trackLinks === false ? "None" : "HtmlOnly",
         Attachments: (input.attachments ?? []).map((a) => ({ Name: a.name, Content: a.content, ContentType: a.contentType })),
       }),
       signal: AbortSignal.timeout(15_000),

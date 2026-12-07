@@ -46,36 +46,3 @@ export function parsePurchaseReport(body: unknown): PurchaseReport | null {
   if ((!rid && !buyer) || amount === null || !currency) return null;
   return { status: "succeeded", rid, buyer, paymentId, product, amount, currency, at: iso(b.at) };
 }
-
-export type VipLinks = { skool: string; pdf: string; planner?: string };
-
-/**
- * The VIP links from the environment, or null when the welcome email is off (VIP_WELCOME_ON unset, or the Skool or PDF
- * link missing). The planner is optional: William's own planner is coming, and its line appears once VIP_PLANNER_URL is set.
- */
-export function vipLinksFromEnv(env: Record<string, string | undefined>): VipLinks | null {
-  const skool = env.VIP_SKOOL_URL, pdf = env.VIP_KIT_PDF_URL, planner = env.VIP_PLANNER_URL;
-  return env.VIP_WELCOME_ON === "1" && skool && pdf ? { skool, pdf, ...(planner ? { planner } : {}) } : null;
-}
-
-/** The buyer's welcome email (MAR-5 VIP delivery). Copy: briefs/mar-vip-delivery-plan.md, with William's Dec 6 answers. */
-export function vipWelcome(firstName: string, links: VipLinks): { subject: string; text: string } {
-  const name = firstName.trim() || "there";
-  const items = [
-    `Your call scripts (PDF): ${links.pdf}`,
-    ...(links.planner ? [`Your Dial Calculator (how many dials a day your goal takes): ${links.planner}`] : []),
-    `Your private course in our Skool community: ${links.skool}\nYou'll get a Skool invite at this email address. Accept it, then open "The AI Appointment Fast-Start" course.`,
-  ];
-  return {
-    subject: "You're in: The AI Appointment Fast-Start",
-    text: [
-      `Hi ${name},`,
-      "You're in. Thanks for grabbing The AI Appointment Fast-Start.",
-      "Here's everything, in one place:",
-      items.map((t, i) => `${i + 1}. ${t}`).join("\n"),
-      "The AI For Realtors 2027 training and your lifetime workshop recording get added to \"The AI Appointment Fast-Start\" course in Skool. The recording goes up after each live workshop, so you can rewatch it any time.",
-      "Questions? Just reply to this email. A real person on my team reads every one.",
-      "William Kabrall",
-    ].join("\n\n"),
-  };
-}

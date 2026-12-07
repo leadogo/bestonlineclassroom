@@ -1,10 +1,9 @@
 import { after } from "next/server";
 import { db } from "@/lib/db";
-import { sendEmail } from "@/lib/postmark";
-import { bearerOk, parsePurchaseReport, vipLinksFromEnv, vipWelcome, type KitBuyerReport } from "@/lib/purchases";
+import { bearerOk, parsePurchaseReport, type KitBuyerReport } from "@/lib/purchases";
+import { sendFastStartWelcome } from "@/lib/fast-start-send";
 import { getEvent } from "@/lib/events";
 import { register } from "@/lib/register";
-import { toHtml } from "@/lib/reminders";
 
 export const dynamic = "force-dynamic";
 
@@ -92,32 +91,11 @@ export async function POST(request: Request) {
   // After the response: the site gives us 8s, a Postmark send can take 15s, and a timed-out webhook would be retried
   // while this claim is held, losing the email.
   const r = reg.data;
-  const email = r?.email;
-  if (email) after(() => welcome(report.paymentId, r?.first_name ?? "", email));
+  if (r?.email) after(() => sendFastStartWelcome(report.paymentId));
   // Last step: `first` for the one call that claims the sale's announcement (the site's Hyros order + Slack line), so a
   // 500 or timeout before here leaves it for Whop's retry. A refunded row is never announced as a sale.
   // ponytail: a timeout after this claim commits loses that one announcement; the Slack channel would show the gap.
   const claim = await db().from("purchases").update({ announced_at: new Date().toISOString() }).eq("payment_id", report.paymentId).eq("status", "succeeded").is("announced_at", null).select("id");
   if (claim.error) return Response.json({ error: "Save failed" }, { status: 500 });
   return Response.json({ ok: true, registrant: Boolean(reg.data), first: (claim.data ?? []).length > 0, buyer: r ? toBuyer(r) : null });
-}
-
-/**
- * The VIP welcome email, once per payment (off until VIP_WELCOME_ON=1 and the Skool and PDF links are set). The row is claimed
- * first so a Whop retry can't send twice; a failed send is logged and releases the claim (a later retry, if any, resends). A buyer
- * whose registrant isn't here yet gets no email from us (the Skool invite still reaches them via Zapier). refunded_at
- * also guards a success retry that lands after the refund.
- * ponytail: a failed send or a crash after the claim loses that email (logged); add a sweep over unsent rows if it happens.
- */
-async function welcome(paymentId: string, firstName: string, email: string) {
-  const links = vipLinksFromEnv(process.env);
-  if (!links) return;
-  const claim = await db().from("purchases").update({ welcome_sent_at: new Date().toISOString() }).eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).is("welcome_sent_at", null).select("id");
-  if (claim.error || !claim.data?.length) return;
-  const w = vipWelcome(firstName, links);
-  const res = await sendEmail({ to: email, subject: w.subject, text: w.text, html: toHtml(w.text), tag: "vip-welcome" });
-  if (res.ok) return;
-  console.error("[purchase] VIP welcome failed", { paymentId, error: res.error });
-  const release = await db().from("purchases").update({ welcome_sent_at: null }).eq("payment_id", paymentId);
-  if (release.error) console.error("[purchase] VIP welcome claim stuck", { paymentId, error: release.error.message });
 }

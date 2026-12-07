@@ -1,0 +1,76 @@
+// Sending the Fast-Start emails (MAR-5), with Postmark link tracking off so the buyer token never sits in its click logs. The welcome: once per paid, unrefunded purchase, claimed on the row first so a Whop retry
+// or a second run never sends twice; a failed send releases the claim. Used by the purchase webhook and by
+// scripts/fast-start-welcome.ts (a purchase stored while the email was off).
+// The recording email (part B) goes out by the same claim, ~3h after each buyer's own session ends (cron/fast-start-recording).
+import { db } from "./db.ts";
+import { scheduleOf, sessionFor } from "./daily-schedule.ts";
+import { getEvent } from "./events.ts";
+import { accessToken, fastStartOn, fastStartRecording, fastStartUrl, fastStartWelcome, recordingAvailableAt, recordingState, withLogo } from "./fast-start.ts";
+import { sendEmail } from "./postmark.ts";
+import { toHtml } from "./reminders.ts";
+
+/** `copyTo`: one identical copy to a teammate after the buyer's send (the resend script's --copy). */
+export async function sendFastStartWelcome(paymentId: string, copyTo?: string): Promise<"sent" | "off" | "skipped" | "failed"> {
+  if (!fastStartOn(process.env)) return "off";
+  const row = await db().from("purchases").select("registrant_id").eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).maybeSingle();
+  if (row.error || !row.data?.registrant_id) return "skipped";
+  const reg = await db().from("registrants").select("first_name, email").eq("id", row.data.registrant_id).maybeSingle();
+  if (reg.error || !reg.data?.email) return "skipped";
+  const claim = await db().from("purchases").update({ welcome_sent_at: new Date().toISOString() }).eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).is("welcome_sent_at", null).select("id");
+  if (claim.error || !claim.data?.length) return "skipped";
+  const w = fastStartWelcome(reg.data.first_name ?? "", fastStartUrl(accessToken(paymentId, process.env.FAST_START_SECRET ?? "")));
+  const email = { subject: w.subject, text: w.text, html: withLogo(toHtml(w.text)), tag: "fast-start-welcome", trackLinks: false as const };
+  const res = await sendEmail({ ...email, to: reg.data.email });
+  if (res.ok) {
+    if (copyTo) console.log("[fast-start] copy", copyTo, (await sendEmail({ ...email, to: copyTo })).ok ? "sent" : "failed");
+    return "sent";
+  }
+  console.error("[fast-start] welcome failed", { paymentId, error: res.error });
+  const release = await db().from("purchases").update({ welcome_sent_at: null }).eq("payment_id", paymentId);
+  if (release.error) console.error("[fast-start] welcome claim stuck", { paymentId, error: release.error.message });
+  return "failed";
+}
+
+/** A buyer's registrant and their session's recording: the event's hosted MP4 (the session plays it), theirs from end + 3h. */
+export async function buyerSession(registrantId: string | null) {
+  if (!registrantId) return null;
+  const reg = await db().from("registrants").select("first_name, email, session_date, event_id").eq("id", registrantId).maybeSingle();
+  if (reg.error) throw reg.error;
+  if (!reg.data) return null;
+  const ev = await db().from("events").select("slug").eq("id", reg.data.event_id).maybeSingle();
+  if (ev.error) throw ev.error;
+  const event = ev.data ? await getEvent(ev.data.slug) : null;
+  const session = event ? sessionFor(scheduleOf(event), reg.data.session_date) : null;
+  return {
+    firstName: (reg.data.first_name as string | null) ?? null,
+    email: (reg.data.email as string | null) ?? null,
+    availableAt: session ? recordingAvailableAt(session.end) : null,
+    videoUrl: event?.video_url ?? null,
+  };
+}
+
+/** Every unrefunded buyer whose session ended 3h+ ago gets the recording email once. Only after their welcome went out. */
+export async function sendFastStartRecordings(now: Date, dry = false) {
+  const out = { sent: 0, waiting: 0, failed: 0, noVideo: [] as string[], due: [] as string[] };
+  if (!fastStartOn(process.env)) return { ...out, off: true };
+  const rows = await db().from("purchases").select("payment_id, registrant_id").eq("status", "succeeded").is("refunded_at", null).not("welcome_sent_at", "is", null).is("recording_sent_at", null).limit(200);
+  if (rows.error) throw rows.error;
+  for (const { payment_id: paymentId, registrant_id } of rows.data ?? []) {
+    const b = await buyerSession(registrant_id);
+    const state = b?.email ? recordingState(b.availableAt, b.videoUrl, now) : "waiting";
+    if (state === "waiting") { out.waiting++; continue; }
+    if (state === "no-video") { out.noVideo.push(paymentId); continue; }
+    out.due.push(paymentId);
+    if (dry) continue;
+    const claim = await db().from("purchases").update({ recording_sent_at: now.toISOString() }).eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).is("recording_sent_at", null).select("id");
+    if (claim.error || !claim.data?.length) continue;
+    const r = fastStartRecording(b!.firstName ?? "", b!.videoUrl!, fastStartUrl(accessToken(paymentId, process.env.FAST_START_SECRET ?? "")));
+    const res = await sendEmail({ to: b!.email!, subject: r.subject, text: r.text, html: withLogo(toHtml(r.text)), tag: "fast-start-recording", trackLinks: false });
+    if (res.ok) { out.sent++; continue; }
+    out.failed++;
+    console.error("[fast-start] recording failed", { paymentId, error: res.error });
+    const release = await db().from("purchases").update({ recording_sent_at: null }).eq("payment_id", paymentId);
+    if (release.error) console.error("[fast-start] recording claim stuck", { paymentId, error: release.error.message });
+  }
+  return out;
+}
