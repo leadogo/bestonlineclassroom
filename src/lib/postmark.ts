@@ -11,14 +11,14 @@ export function postmarkConfigured(): boolean {
 
 export type Attachment = { name: string; content: string; contentType: string };
 
-export async function sendEmail(input: { to: string; subject: string; text: string; html: string; tag?: string; attachments?: Attachment[] }): Promise<{ ok: boolean; error?: string }> {
+export async function sendEmail(input: { to: string; subject: string; text: string; html: string; tag?: string; attachments?: Attachment[]; from?: string }): Promise<{ ok: boolean; error?: string }> {
   if (!postmarkConfigured()) return { ok: false, error: "not_configured" };
   try {
     const res = await fetch("https://api.postmarkapp.com/email", {
       method: "POST",
       headers: { "X-Postmark-Server-Token": TOKEN, accept: "application/json", "content-type": "application/json" },
       body: JSON.stringify({
-        From: FROM,
+        From: input.from ?? FROM,
         To: input.to,
         ...(REPLY_TO ? { ReplyTo: REPLY_TO } : {}),
         Subject: input.subject,

@@ -30,17 +30,20 @@ test("parsePurchaseReport rejects other products, bad ids and junk", () => {
   assert.ok(parsePurchaseReport({ ...ok, at: "yesterday" }), "a bad time falls back to now");
 });
 
-test("vipLinksFromEnv: off unless the switch and all three links are set", () => {
-  const all = { VIP_WELCOME_ON: "1", VIP_SKOOL_URL: "https://s", VIP_KIT_PDF_URL: "https://p", VIP_PLANNER_URL: "https://l" };
-  assert.deepEqual(vipLinksFromEnv(all), { skool: "https://s", pdf: "https://p", planner: "https://l" });
+test("vipLinksFromEnv: off unless the switch, Skool and PDF links are set; the planner is optional", () => {
+  const all = { VIP_WELCOME_ON: "1", VIP_SKOOL_URL: "https://s", VIP_KIT_PDF_URL: "https://p" };
+  assert.deepEqual(vipLinksFromEnv(all), { skool: "https://s", pdf: "https://p" });
+  assert.deepEqual(vipLinksFromEnv({ ...all, VIP_PLANNER_URL: "https://l" }), { skool: "https://s", pdf: "https://p", planner: "https://l" });
   assert.equal(vipLinksFromEnv({ ...all, VIP_WELCOME_ON: undefined }), null);
   assert.equal(vipLinksFromEnv({ ...all, VIP_WELCOME_ON: "true" }), null);
-  assert.equal(vipLinksFromEnv({ ...all, VIP_PLANNER_URL: "" }), null);
+  assert.equal(vipLinksFromEnv({ ...all, VIP_KIT_PDF_URL: "" }), null);
 });
 
-test("vipWelcome: names the buyer and carries all three links", () => {
-  const w = vipWelcome(" Ana ", { skool: "https://skool.example/vip", pdf: "https://x/kit.pdf", planner: "https://x/plan" });
+test("vipWelcome: names the buyer, carries the links, and the planner line only when there is one", () => {
+  const w = vipWelcome(" Ana ", { skool: "https://skool.example/vip", pdf: "https://x/kit.pdf" });
   assert.ok(w.text.startsWith("Hi Ana,"));
-  for (const l of ["https://skool.example/vip", "https://x/kit.pdf", "https://x/plan"]) assert.ok(w.text.includes(l));
-  assert.ok(vipWelcome("", { skool: "a", pdf: "b", planner: "c" }).text.startsWith("Hi there,"));
+  for (const l of ["https://skool.example/vip", "https://x/kit.pdf", "1. Your call scripts", "2. The VIP section"]) assert.ok(w.text.includes(l), l);
+  assert.ok(!w.text.includes("planner"));
+  const p = vipWelcome("", { skool: "a", pdf: "b", planner: "https://x/plan" });
+  assert.ok(p.text.startsWith("Hi there,") && p.text.includes("2. Your appointment planner: https://x/plan") && p.text.includes("3. The VIP section"));
 });

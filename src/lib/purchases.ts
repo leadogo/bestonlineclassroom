@@ -36,26 +36,36 @@ export function parsePurchaseReport(body: unknown): PurchaseReport | null {
   return { status: "succeeded", rid, paymentId, product, amount, currency, at: iso(b.at) };
 }
 
-export type VipLinks = { skool: string; pdf: string; planner: string };
+export type VipLinks = { skool: string; pdf: string; planner?: string };
 
-/** The VIP links from the environment, or null when the welcome email is off (VIP_WELCOME_ON unset or a link missing). */
+/** The VIP email's sender (William, Dec 6): needs bookmoreshowings.com verified in Postmark before VIP_WELCOME_ON. */
+export const VIP_FROM = "William Kabrall <admin@bookmoreshowings.com>";
+
+/**
+ * The VIP links from the environment, or null when the welcome email is off (VIP_WELCOME_ON unset, or the Skool or PDF
+ * link missing). The planner is optional: William's own planner is coming, and its line appears once VIP_PLANNER_URL is set.
+ */
 export function vipLinksFromEnv(env: Record<string, string | undefined>): VipLinks | null {
   const skool = env.VIP_SKOOL_URL, pdf = env.VIP_KIT_PDF_URL, planner = env.VIP_PLANNER_URL;
-  return env.VIP_WELCOME_ON === "1" && skool && pdf && planner ? { skool, pdf, planner } : null;
+  return env.VIP_WELCOME_ON === "1" && skool && pdf ? { skool, pdf, ...(planner ? { planner } : {}) } : null;
 }
 
-/** The buyer's welcome email (MAR-5 VIP delivery). Copy is William's draft-for-review in briefs/mar-vip-delivery-plan.md. */
+/** The buyer's welcome email (MAR-5 VIP delivery). Copy: briefs/mar-vip-delivery-plan.md, with William's Dec 6 answers. */
 export function vipWelcome(firstName: string, links: VipLinks): { subject: string; text: string } {
   const name = firstName.trim() || "there";
+  const items = [
+    `Your call scripts (PDF): ${links.pdf}`,
+    ...(links.planner ? [`Your appointment planner: ${links.planner}`] : []),
+    `The VIP section in our Skool community: ${links.skool}\nYou'll get a Skool invite at this email address. Accept it, then open the "VIP Fast-Start Upgrade" course.`,
+  ];
   return {
-    subject: "You're in: your Katherine Starter Kit + VIP access",
+    subject: "You're in: your VIP Fast-Start Upgrade",
     text: [
       `Hi ${name},`,
-      "You're in. Thanks for grabbing the Katherine Starter Kit.",
+      "You're in. Thanks for grabbing the VIP Fast-Start Upgrade.",
       "Here's everything, in one place:",
-      `1. Your scripts (PDF): ${links.pdf}\n2. Your 7-day planner: ${links.planner}\n3. The VIP section in our Skool community: ${links.skool}\nYou'll get a Skool invite at this email address. Accept it, then open the "VIP: Katherine Starter Kit" course.`,
-      "After each live workshop, we add the recording to the VIP section, so you can rewatch it any time.",
-      "Start with Day 1 of the planner tonight. It takes about 20 minutes.",
+      items.map((t, i) => `${i + 1}. ${t}`).join("\n"),
+      "The AI For Realtors 2027 training and your lifetime workshop recording get added to the \"VIP Fast-Start Upgrade\" course in Skool. The recording goes up after each live workshop, so you can rewatch it any time.",
       "Questions? Just reply to this email. A real person on my team reads every one.",
       "William Kabrall",
     ].join("\n\n"),
