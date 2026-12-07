@@ -55,7 +55,7 @@ export function vipWelcome(firstName: string, links: VipLinks): { subject: strin
   const name = firstName.trim() || "there";
   const items = [
     `Your call scripts (PDF): ${links.pdf}`,
-    ...(links.planner ? [`Your appointment planner: ${links.planner}`] : []),
+    ...(links.planner ? [`Your Dial Calculator (how many dials a day your goal takes): ${links.planner}`] : []),
     `The VIP section in our Skool community: ${links.skool}\nYou'll get a Skool invite at this email address. Accept it, then open the "VIP Fast-Start Upgrade" course.`,
   ];
   return {
