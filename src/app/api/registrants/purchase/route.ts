@@ -42,10 +42,13 @@ export async function POST(request: Request) {
   if (report.status === "refunded") {
     // ponytail: a refund that lands before its success is dropped (matched:false) and the late success is stored as paid.
     // Upserting a refunded row instead would store every BMS client refund too: Whop's refund.created carries no plan id.
-    // `first` only for the call that flips the row: a Whop retry of the refund matches nothing new.
-    const up = await db().from("purchases").update({ status: "refunded", refunded_at: report.at }).eq("payment_id", report.paymentId).is("refunded_at", null).select("registrant_id");
+    // A second (partial) refund of the same payment keeps the first refund's time; a $9.97 kit gets one refund.
+    const up = await db().from("purchases").update({ status: "refunded", refunded_at: report.at }).eq("payment_id", report.paymentId).is("refunded_at", null);
     if (up.error) return Response.json({ error: "Update failed" }, { status: 500 });
-    const row = up.data?.[0];
+    // Last step: `first` for the one call that claims the refund's announcement. Another product's refund has no row here.
+    const claim = await db().from("purchases").update({ refund_announced_at: new Date().toISOString() }).eq("payment_id", report.paymentId).eq("status", "refunded").is("refund_announced_at", null).select("registrant_id");
+    if (claim.error) return Response.json({ error: "Update failed" }, { status: 500 });
+    const row = claim.data?.[0];
     const buyer = row?.registrant_id ? await buyerById(row.registrant_id) : null;
     return Response.json({ ok: true, first: Boolean(row), buyer });
   }
@@ -58,7 +61,7 @@ export async function POST(request: Request) {
     { onConflict: "payment_id", ignoreDuplicates: true },
   ).select("id");
   if (up.error) return Response.json({ error: "Save failed" }, { status: 500 });
-  if (reg.data) {
+  if (reg.data && !up.data?.length) {
     const link = await db().from("purchases").update({ registrant_id: reg.data.id }).eq("payment_id", report.paymentId).is("registrant_id", null);
     if (link.error) return Response.json({ error: "Save failed" }, { status: 500 });
   }
@@ -67,8 +70,12 @@ export async function POST(request: Request) {
   const r = reg.data;
   const email = r?.email;
   if (email) after(() => welcome(report.paymentId, r?.first_name ?? "", email));
-  // `first` only when this call wrote the row: the site posts to Slack and Hyros once per Whop payment on it.
-  return Response.json({ ok: true, registrant: Boolean(reg.data), first: (up.data ?? []).length > 0, buyer: r ? toBuyer(r) : null });
+  // Last step: `first` for the one call that claims the sale's announcement (the site's Hyros order + Slack line), so a
+  // 500 or timeout before here leaves it for Whop's retry. A refunded row is never announced as a sale.
+  // ponytail: a timeout after this claim commits loses that one announcement; the Slack channel would show the gap.
+  const claim = await db().from("purchases").update({ announced_at: new Date().toISOString() }).eq("payment_id", report.paymentId).eq("status", "succeeded").is("announced_at", null).select("id");
+  if (claim.error) return Response.json({ error: "Save failed" }, { status: 500 });
+  return Response.json({ ok: true, registrant: Boolean(reg.data), first: (claim.data ?? []).length > 0, buyer: r ? toBuyer(r) : null });
 }
 
 /**

@@ -19,3 +19,7 @@ create index if not exists purchases_site_rid on purchases (site_registration_id
 alter table purchases enable row level security;
 -- The VIP welcome email (MAR-5): claimed before sending so a Whop retry never sends twice; cleared if the send fails.
 alter table purchases add column if not exists welcome_sent_at timestamptz;
+-- The site's Hyros order + #leads-webinars line, once per sale and once per refund: claimed as the very last step of the
+-- request, so a failure before it (a 500, a timeout) leaves it unclaimed and Whop's retry announces it.
+alter table purchases add column if not exists announced_at timestamptz;
+alter table purchases add column if not exists refund_announced_at timestamptz;
