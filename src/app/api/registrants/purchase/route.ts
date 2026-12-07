@@ -5,6 +5,21 @@ import { bearerOk, parsePurchaseReport, vipLinksFromEnv, vipWelcome } from "@/li
 import { toHtml } from "@/lib/reminders";
 
 export const dynamic = "force-dynamic";
+
+const BUYER_COLUMNS = "id, first_name, email, ip, attribution";
+type RegistrantRow = { id: string; first_name: string | null; email: string | null; ip: string | null; attribution: Record<string, unknown> | null };
+const str = (v: unknown) => (typeof v === "string" && v ? v.slice(0, 200) : null);
+
+/** What the site needs to announce a sale (Slack) and send it to Hyros: the buyer as they registered, and their ad. */
+function toBuyer(r: RegistrantRow) {
+  const a = r.attribution ?? {};
+  return { first_name: r.first_name, email: r.email, ip: r.ip, utm_campaign: str(a.utm_campaign), utm_content: str(a.utm_content), variant: str(a.variant), fbclid: str(a.fbclid) };
+}
+
+async function buyerById(id: string) {
+  const r = await db().from("registrants").select(BUYER_COLUMNS).eq("id", id).maybeSingle<RegistrantRow>();
+  return r.data ? toBuyer(r.data) : null;
+}
 const SECRET = process.env.REGISTER_SECRET ?? "";
 
 /**
@@ -27,18 +42,21 @@ export async function POST(request: Request) {
   if (report.status === "refunded") {
     // ponytail: a refund that lands before its success is dropped (matched:false) and the late success is stored as paid.
     // Upserting a refunded row instead would store every BMS client refund too: Whop's refund.created carries no plan id.
-    const up = await db().from("purchases").update({ status: "refunded", refunded_at: report.at }).eq("payment_id", report.paymentId).select("id");
+    // `first` only for the call that flips the row: a Whop retry of the refund matches nothing new.
+    const up = await db().from("purchases").update({ status: "refunded", refunded_at: report.at }).eq("payment_id", report.paymentId).is("refunded_at", null).select("registrant_id");
     if (up.error) return Response.json({ error: "Update failed" }, { status: 500 });
-    return Response.json({ ok: true, matched: (up.data ?? []).length > 0 });
+    const row = up.data?.[0];
+    const buyer = row?.registrant_id ? await buyerById(row.registrant_id) : null;
+    return Response.json({ ok: true, first: Boolean(row), buyer });
   }
 
-  const reg = await db().from("registrants").select("id, first_name, email").eq("site_registration_id", report.rid).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  const reg = await db().from("registrants").select(BUYER_COLUMNS).eq("site_registration_id", report.rid).order("created_at", { ascending: false }).limit(1).maybeSingle<RegistrantRow>();
   if (reg.error) return Response.json({ error: "Lookup failed" }, { status: 500 });
   // A retry (or a success after its refund) writes nothing, so a refunded row stays refunded.
   const up = await db().from("purchases").upsert(
     { payment_id: report.paymentId, registrant_id: reg.data?.id ?? null, site_registration_id: report.rid, product: report.product, status: "succeeded", amount: report.amount, currency: report.currency, purchased_at: report.at },
     { onConflict: "payment_id", ignoreDuplicates: true },
-  );
+  ).select("id");
   if (up.error) return Response.json({ error: "Save failed" }, { status: 500 });
   if (reg.data) {
     const link = await db().from("purchases").update({ registrant_id: reg.data.id }).eq("payment_id", report.paymentId).is("registrant_id", null);
@@ -47,15 +65,17 @@ export async function POST(request: Request) {
   // After the response: the site gives us 8s, a Postmark send can take 15s, and a timed-out webhook would be retried
   // while this claim is held, losing the email.
   const r = reg.data;
-  if (r?.email) after(() => welcome(report.paymentId, r.first_name ?? "", r.email));
-  return Response.json({ ok: true, registrant: Boolean(reg.data) });
+  const email = r?.email;
+  if (email) after(() => welcome(report.paymentId, r?.first_name ?? "", email));
+  // `first` only when this call wrote the row: the site posts to Slack and Hyros once per Whop payment on it.
+  return Response.json({ ok: true, registrant: Boolean(reg.data), first: (up.data ?? []).length > 0, buyer: r ? toBuyer(r) : null });
 }
 
 /**
  * The VIP welcome email, once per payment (off until VIP_WELCOME_ON=1 and the Skool and PDF links are set). The row is claimed
  * first so a Whop retry can't send twice; a failed send is logged and releases the claim (a later retry, if any, resends). A buyer
  * whose registrant isn't here yet gets no email from us (the Skool invite still reaches them via Zapier). refunded_at
- * also guards a Whop retry of the success that lands after the refund (the upsert flips status back).
+ * also guards a success retry that lands after the refund.
  * ponytail: a failed send or a crash after the claim loses that email (logged); add a sweep over unsent rows if it happens.
  */
 async function welcome(paymentId: string, firstName: string, email: string) {
