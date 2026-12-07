@@ -24,7 +24,7 @@ const KIT_EVENT = "ailg-r";
 /**
  * A buyer the site couldn't tie to a registration (another browser, no rid): their upcoming registration by Whop's
  * email, else a new one made exactly like an opt-in (confirmation email included). Idempotent, so a Whop retry finds
- * the same registrant. ponytail: "upcoming" = a session from yesterday on; a buyer registered further back is
+ * the same registrant; an old page's past session date means the next session instead. ponytail: "upcoming" = a session from yesterday on; a buyer registered further back is
  * registered again for the next session, which is what they paid to attend.
  */
 async function registrantForBuyer(buyer: KitBuyerReport): Promise<{ data: RegistrantRow | null; error: unknown }> {
@@ -33,7 +33,7 @@ async function registrantForBuyer(buyer: KitBuyerReport): Promise<{ data: Regist
   const since = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
   const found = await db().from("registrants").select(BUYER_COLUMNS).eq("event_id", event.id).eq("email", buyer.email).gte("session_date", since).order("session_date", { ascending: false }).limit(1).maybeSingle<RegistrantRow>();
   if (found.error || found.data) return found;
-  const r = await register({ event: KIT_EVENT, first_name: buyer.first_name, email: buyer.email, phone: "", session_date: buyer.session_date, registration_id: null, source: "site", attribution: {} });
+  const r = await register({ event: KIT_EVENT, first_name: buyer.first_name, email: buyer.email, phone: "", session_date: buyer.session_date && buyer.session_date >= since ? buyer.session_date : null, registration_id: null, source: "site", attribution: {} });
   if (!r.ok) return { data: null, error: r.error };
   return db().from("registrants").select(BUYER_COLUMNS).eq("id", r.id).maybeSingle<RegistrantRow>();
 }
