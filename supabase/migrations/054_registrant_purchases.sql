@@ -17,3 +17,5 @@ create table if not exists purchases (
 create index if not exists purchases_registrant on purchases (registrant_id);
 create index if not exists purchases_site_rid on purchases (site_registration_id);
 alter table purchases enable row level security;
+-- The VIP welcome email (MAR-5): claimed before sending so a Whop retry never sends twice; cleared if the send fails.
+alter table purchases add column if not exists welcome_sent_at timestamptz;

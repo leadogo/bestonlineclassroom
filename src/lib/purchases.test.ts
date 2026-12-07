@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bearerOk, parsePurchaseReport } from "./purchases.ts";
+import { bearerOk, parsePurchaseReport, vipLinksFromEnv, vipWelcome } from "./purchases.ts";
 
 const RID = "3f6c1a2e-9b7d-4c1e-8a55-2d0f6b9e1c33";
 
@@ -28,4 +28,19 @@ test("parsePurchaseReport rejects other products, bad ids and junk", () => {
   assert.equal(parsePurchaseReport([]), null);
   assert.equal(parsePurchaseReport(null), null);
   assert.ok(parsePurchaseReport({ ...ok, at: "yesterday" }), "a bad time falls back to now");
+});
+
+test("vipLinksFromEnv: off unless the switch and all three links are set", () => {
+  const all = { VIP_WELCOME_ON: "1", VIP_SKOOL_URL: "https://s", VIP_KIT_PDF_URL: "https://p", VIP_PLANNER_URL: "https://l" };
+  assert.deepEqual(vipLinksFromEnv(all), { skool: "https://s", pdf: "https://p", planner: "https://l" });
+  assert.equal(vipLinksFromEnv({ ...all, VIP_WELCOME_ON: undefined }), null);
+  assert.equal(vipLinksFromEnv({ ...all, VIP_WELCOME_ON: "true" }), null);
+  assert.equal(vipLinksFromEnv({ ...all, VIP_PLANNER_URL: "" }), null);
+});
+
+test("vipWelcome: names the buyer and carries all three links", () => {
+  const w = vipWelcome(" Ana ", { skool: "https://skool.example/vip", pdf: "https://x/kit.pdf", planner: "https://x/plan" });
+  assert.ok(w.text.startsWith("Hi Ana,"));
+  for (const l of ["https://skool.example/vip", "https://x/kit.pdf", "https://x/plan"]) assert.ok(w.text.includes(l));
+  assert.ok(vipWelcome("", { skool: "a", pdf: "b", planner: "c" }).text.startsWith("Hi there,"));
 });

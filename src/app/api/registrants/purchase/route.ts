@@ -1,5 +1,7 @@
 import { db } from "@/lib/db";
-import { bearerOk, parsePurchaseReport } from "@/lib/purchases";
+import { sendEmail } from "@/lib/postmark";
+import { bearerOk, parsePurchaseReport, vipLinksFromEnv, vipWelcome } from "@/lib/purchases";
+import { toHtml } from "@/lib/reminders";
 
 export const dynamic = "force-dynamic";
 const SECRET = process.env.REGISTER_SECRET ?? "";
@@ -27,12 +29,30 @@ export async function POST(request: Request) {
     return Response.json({ ok: true, matched: (up.data ?? []).length > 0 });
   }
 
-  const reg = await db().from("registrants").select("id").eq("site_registration_id", report.rid).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  const reg = await db().from("registrants").select("id, first_name, email").eq("site_registration_id", report.rid).order("created_at", { ascending: false }).limit(1).maybeSingle();
   if (reg.error) return Response.json({ error: "Lookup failed" }, { status: 500 });
   const up = await db().from("purchases").upsert(
     { payment_id: report.paymentId, registrant_id: reg.data?.id ?? null, site_registration_id: report.rid, product: report.product, status: "succeeded", amount: report.amount, currency: report.currency, purchased_at: report.at },
     { onConflict: "payment_id" },
   );
   if (up.error) return Response.json({ error: "Save failed" }, { status: 500 });
+  if (reg.data?.email) await welcome(report.paymentId, reg.data.first_name ?? "", reg.data.email);
   return Response.json({ ok: true, registrant: Boolean(reg.data) });
+}
+
+/**
+ * The VIP welcome email, once per payment (off until VIP_WELCOME_ON=1 and the three links are set). The row is claimed
+ * first so a Whop retry can't send twice; a failed send releases the claim and the next retry tries again. A buyer
+ * whose registrant isn't here yet gets no email from us (the Skool invite still reaches them via Zapier).
+ */
+async function welcome(paymentId: string, firstName: string, email: string) {
+  const links = vipLinksFromEnv(process.env);
+  if (!links) return;
+  const claim = await db().from("purchases").update({ welcome_sent_at: new Date().toISOString() }).eq("payment_id", paymentId).eq("status", "succeeded").is("welcome_sent_at", null).select("id");
+  if (claim.error || !claim.data?.length) return;
+  const w = vipWelcome(firstName, links);
+  const res = await sendEmail({ to: email, subject: w.subject, text: w.text, html: toHtml(w.text), tag: "vip-welcome" });
+  if (res.ok) return;
+  console.error("[purchase] VIP welcome failed", { paymentId, error: res.error });
+  await db().from("purchases").update({ welcome_sent_at: null }).eq("payment_id", paymentId);
 }
