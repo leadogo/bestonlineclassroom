@@ -1,7 +1,9 @@
 import { after } from "next/server";
 import { db } from "@/lib/db";
 import { sendEmail } from "@/lib/postmark";
-import { bearerOk, parsePurchaseReport, vipLinksFromEnv, vipWelcome } from "@/lib/purchases";
+import { bearerOk, parsePurchaseReport, vipLinksFromEnv, vipWelcome, type KitBuyerReport } from "@/lib/purchases";
+import { getEvent } from "@/lib/events";
+import { register } from "@/lib/register";
 import { toHtml } from "@/lib/reminders";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +16,26 @@ const str = (v: unknown) => (typeof v === "string" && v ? v.slice(0, 200) : null
 function toBuyer(r: RegistrantRow) {
   const a = r.attribution ?? {};
   return { first_name: r.first_name, email: r.email, ip: r.ip, utm_campaign: str(a.utm_campaign), utm_content: str(a.utm_content), variant: str(a.variant), fbclid: str(a.fbclid) };
+}
+
+/** The kit's workshop (the site's CLASSROOM_EVENT). */
+const KIT_EVENT = "ailg-r";
+
+/**
+ * A buyer the site couldn't tie to a registration (another browser, no rid): their upcoming registration by Whop's
+ * email, else a new one made exactly like an opt-in (confirmation email included). Idempotent, so a Whop retry finds
+ * the same registrant; an old page's past session date means the next session instead. ponytail: "upcoming" = a session from yesterday on; a buyer registered further back is
+ * registered again for the next session, which is what they paid to attend.
+ */
+async function registrantForBuyer(buyer: KitBuyerReport): Promise<{ data: RegistrantRow | null; error: unknown }> {
+  const event = await getEvent(KIT_EVENT).catch(() => null);
+  if (!event) return { data: null, error: "unknown event" };
+  const since = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const found = await db().from("registrants").select(BUYER_COLUMNS).eq("event_id", event.id).eq("email", buyer.email).gte("session_date", since).order("session_date", { ascending: false }).limit(1).maybeSingle<RegistrantRow>();
+  if (found.error || found.data) return found;
+  const r = await register({ event: KIT_EVENT, first_name: buyer.first_name, email: buyer.email, phone: "", session_date: buyer.session_date && buyer.session_date >= since ? buyer.session_date : null, registration_id: null, source: "site", attribution: {} });
+  if (!r.ok) return { data: null, error: r.error };
+  return db().from("registrants").select(BUYER_COLUMNS).eq("id", r.id).maybeSingle<RegistrantRow>();
 }
 
 async function buyerById(id: string) {
@@ -53,7 +75,9 @@ export async function POST(request: Request) {
     return Response.json({ ok: true, first: Boolean(row), buyer });
   }
 
-  const reg = await db().from("registrants").select(BUYER_COLUMNS).eq("site_registration_id", report.rid).order("created_at", { ascending: false }).limit(1).maybeSingle<RegistrantRow>();
+  const reg = report.rid
+    ? await db().from("registrants").select(BUYER_COLUMNS).eq("site_registration_id", report.rid).order("created_at", { ascending: false }).limit(1).maybeSingle<RegistrantRow>()
+    : await registrantForBuyer(report.buyer!);
   if (reg.error) return Response.json({ error: "Lookup failed" }, { status: 500 });
   // A retry (or a success after its refund) writes nothing, so a refunded row stays refunded.
   const up = await db().from("purchases").upsert(

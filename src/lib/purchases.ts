@@ -1,13 +1,22 @@
 // MAR-5: the site's Whop webhook reports kit purchases and refunds here. Validation and the auth check, without a
 // database (tested). The Whop payment id is the row key, so a Whop retry rewrites the same row.
 import { timingSafeEqual } from "node:crypto";
+import { cleanName } from "./chat-filter.ts";
+import { normalizeEmail } from "./registrants.ts";
 
 export const PRODUCTS: ReadonlySet<string> = new Set(["katherine_starter_kit"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PAYMENT_ID = /^[A-Za-z0-9_-]{1,200}$/;
 
+export type KitBuyerReport = { email: string; first_name: string; session_date: string | null };
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
 export type PurchaseReport =
-  | { status: "succeeded"; rid: string; paymentId: string; product: string; amount: number; currency: string; at: string }
+  /**
+   * `rid` only when the site trusted it (the buyer's browser registered as it); otherwise `buyer` (Whop's email and name,
+   * the session date from the page) decides who bought, and an unknown buyer is registered (MAR-5, William Dec 7).
+   */
+  | { status: "succeeded"; rid: string | null; buyer: KitBuyerReport | null; paymentId: string; product: string; amount: number; currency: string; at: string }
   | { status: "refunded"; paymentId: string; product: string; at: string };
 
 /** Constant-time Bearer check; an unset secret refuses everything. */
@@ -32,8 +41,10 @@ export function parsePurchaseReport(body: unknown): PurchaseReport | null {
   const rid = typeof b.rid === "string" && UUID.test(b.rid) ? b.rid.toLowerCase() : null;
   const amount = typeof b.amount === "number" && Number.isFinite(b.amount) && b.amount >= 0 && b.amount < 100_000 ? Math.round(b.amount * 100) / 100 : null;
   const currency = typeof b.currency === "string" && /^[A-Za-z]{3}$/.test(b.currency) ? b.currency.toUpperCase() : null;
-  if (!rid || amount === null || !currency) return null;
-  return { status: "succeeded", rid, paymentId, product, amount, currency, at: iso(b.at) };
+  const email = normalizeEmail(b.email);
+  const buyer = email ? { email, first_name: cleanName(String(b.first_name ?? "").trim().slice(0, 60)) ?? "Guest", session_date: typeof b.session_date === "string" && DATE.test(b.session_date) ? b.session_date : null } : null;
+  if ((!rid && !buyer) || amount === null || !currency) return null;
+  return { status: "succeeded", rid, buyer, paymentId, product, amount, currency, at: iso(b.at) };
 }
 
 export type VipLinks = { skool: string; pdf: string; planner?: string };
