@@ -4,7 +4,7 @@
 create table if not exists purchases (
   id uuid primary key default gen_random_uuid(),
   payment_id text not null unique,
-  registrant_id uuid references registrants(id),
+  registrant_id uuid references registrants(id) on delete set null,
   site_registration_id uuid,
   product text not null,
   status text not null check (status in ('succeeded', 'refunded')),

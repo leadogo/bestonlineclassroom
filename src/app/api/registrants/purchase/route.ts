@@ -10,8 +10,8 @@ const SECRET = process.env.REGISTER_SECRET ?? "";
 /**
  * POST /api/registrants/purchase (Bearer REGISTER_SECRET), MAR-5: futurerealestateagent's Whop webhook reports a kit
  * purchase (tied to the registrant by the site's registration id) or a refund (by the Whop payment id). One row per
- * payment: a retry rewrites it, a refund flips it. A purchase whose registrant isn't here yet keeps the site id and
- * joins later. Any 5xx makes the site answer Whop with a 5xx, so Whop retries.
+ * payment: the first success writes it and a retry only links a registrant that arrived since, so a retry after the
+ * refund never revives it; a refund flips it. Any 5xx makes the site answer Whop with a 5xx, so Whop retries.
  */
 export async function POST(request: Request) {
   if (!bearerOk(request.headers.get("authorization"), SECRET)) return Response.json({ error: "Unauthorized" }, { status: 401 });
@@ -25,6 +25,8 @@ export async function POST(request: Request) {
   if (!report) return Response.json({ error: "Bad request" }, { status: 400 });
 
   if (report.status === "refunded") {
+    // ponytail: a refund that lands before its success is dropped (matched:false) and the late success is stored as paid.
+    // Upserting a refunded row instead would store every BMS client refund too: Whop's refund.created carries no plan id.
     const up = await db().from("purchases").update({ status: "refunded", refunded_at: report.at }).eq("payment_id", report.paymentId).select("id");
     if (up.error) return Response.json({ error: "Update failed" }, { status: 500 });
     return Response.json({ ok: true, matched: (up.data ?? []).length > 0 });
@@ -32,11 +34,16 @@ export async function POST(request: Request) {
 
   const reg = await db().from("registrants").select("id, first_name, email").eq("site_registration_id", report.rid).order("created_at", { ascending: false }).limit(1).maybeSingle();
   if (reg.error) return Response.json({ error: "Lookup failed" }, { status: 500 });
+  // A retry (or a success after its refund) writes nothing, so a refunded row stays refunded.
   const up = await db().from("purchases").upsert(
     { payment_id: report.paymentId, registrant_id: reg.data?.id ?? null, site_registration_id: report.rid, product: report.product, status: "succeeded", amount: report.amount, currency: report.currency, purchased_at: report.at },
-    { onConflict: "payment_id" },
+    { onConflict: "payment_id", ignoreDuplicates: true },
   );
   if (up.error) return Response.json({ error: "Save failed" }, { status: 500 });
+  if (reg.data) {
+    const link = await db().from("purchases").update({ registrant_id: reg.data.id }).eq("payment_id", report.paymentId).is("registrant_id", null);
+    if (link.error) return Response.json({ error: "Save failed" }, { status: 500 });
+  }
   // After the response: the site gives us 8s, a Postmark send can take 15s, and a timed-out webhook would be retried
   // while this claim is held, losing the email.
   const r = reg.data;
