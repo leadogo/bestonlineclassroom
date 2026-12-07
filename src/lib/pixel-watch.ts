@@ -1,6 +1,7 @@
 // The Purchase pixel watcher (William, Dec 7 via Main): every kit buyer should reach Meta as a Purchase on the AILG-R
-// pixel (Hyros sends it). Each 30-minute run checks the one hour that has just settled (its end + 30 min of Hyros lag)
-// and posts in #leads-webinars when Meta counts fewer Purchases than we stored buyers. 8 AM Central gets one daily line.
+// pixel (Hyros sends it). Each hour is checked once, an hour after it ends (Hyros lag), together with the hour before
+// it, so a purchase that Hyros stamps across an hour boundary never reads as missing. Meta counting fewer Purchases than
+// we stored buyers in those two hours posts in #leads-webinars. 8 AM Central gets one daily line.
 // Pure and tested; the cron route does the reads (purchases table, Graph /{pixel}/stats, read-only).
 import type { Notice } from "./slack.ts";
 
@@ -8,14 +9,15 @@ export const PIXEL_ID = "729658831897978";
 /** #leads-webinars, where the kit sales post (Brandon is a member). */
 export const PIXEL_WATCH_CHANNEL = "C087WRUKNBB";
 const HOUR = 3_600_000;
-const LAG_MS = 30 * 60_000;
+const LAG_MS = 60 * 60_000;
+const SLOT_MS = 30 * 60_000;
 
-/** The hour (UTC start) a run checks: the one whose end + 30 min falls in this 30-minute slot, so each hour is checked once. */
+/** The hour (UTC start) a run checks: the one whose end + 60 min falls in this 30-minute slot, so each hour is checked once. */
 export function settledHour(now: Date): Date | null {
   const t = now.getTime() - HOUR - LAG_MS;
   const start = Math.floor(t / HOUR) * HOUR;
-  // Runs at :00 and :30: only the run in the first half of the slot after start + 1h30m checks it.
-  return t - start < LAG_MS ? new Date(start) : null;
+  // Runs at :00 and :30: only the run in the first half hour after start + 2h checks it.
+  return t - start < SLOT_MS ? new Date(start) : null;
 }
 
 /** Graph /{pixel}/stats?aggregation=event → Purchases per hour (UTC start ISO → count). */
@@ -32,6 +34,13 @@ export function metaPurchasesByHour(body: unknown): Map<string, number> {
   return out;
 }
 
+/** The total over the hours [from, to) only, whatever else a map holds. */
+export function countIn(m: Map<string, number>, from: Date, to: Date): number {
+  let n = 0;
+  for (let t = from.getTime(); t < to.getTime(); t += HOUR) n += m.get(new Date(t).toISOString()) ?? 0;
+  return n;
+}
+
 /** Stored buyers per hour (purchased_at, refunds included: Meta got the Purchase before the refund). */
 export function buyersByHour(purchasedAt: Array<string | null>): Map<string, number> {
   const out = new Map<string, number>();
@@ -46,13 +55,13 @@ export function buyersByHour(purchasedAt: Array<string | null>): Map<string, num
 
 const ct = (d: Date) => new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" }).format(d);
 
-/** The alert for one settled hour, or null when Meta has at least as many Purchases as we have buyers. */
+/** The alert for a settled hour (with the hour before), or null when Meta has at least as many Purchases as we have buyers. */
 export function missingNotice(hour: Date, buyers: number, meta: number): Notice | null {
   if (meta >= buyers) return null;
   return {
     kind: "alert",
     headline: "Purchase pixel missing",
-    numbers: [`${buyers} buyer${buyers === 1 ? "" : "s"}`, `${meta} Meta Purchase${meta === 1 ? "" : "s"}`, `hour ${ct(hour)} CT`],
+    numbers: [`${buyers} buyer${buyers === 1 ? "" : "s"}`, `${meta} Meta Purchase${meta === 1 ? "" : "s"}`, `${ct(new Date(hour.getTime() - HOUR))}–${ct(new Date(hour.getTime() + HOUR))} CT`],
     note: "Check Hyros' Meta conversions for pixel 729658831897978; the sale line above says whether the Hyros order failed",
   };
 }
@@ -64,7 +73,8 @@ export function dailyLineDue(now: Date): boolean {
 }
 
 /** The 8 AM line: the last 24 settled hours, OK or not. */
-export function dailyNotice(buyers: number, meta: number): Notice {
+export function dailyNotice(buyers: number, meta: number, failures: string[] = []): Notice {
+  if (failures.length) return { kind: "alert", headline: "Purchase pixel watcher failed", numbers: [`${failures.length} failed run${failures.length === 1 ? "" : "s"}`], note: failures[0].slice(0, 200) };
   return meta >= buyers
     ? { kind: "receipt", headline: "Purchase pixel OK", numbers: [`${buyers} buyer${buyers === 1 ? "" : "s"}`, `${meta} Meta Purchase${meta === 1 ? "" : "s"}`, "last 24h"] }
     : { kind: "alert", headline: "Purchase pixel short in the last 24h", numbers: [`${buyers} buyers`, `${meta} Meta Purchases`, "last 24h"], note: "Check Hyros' Meta conversions for pixel 729658831897978" };
