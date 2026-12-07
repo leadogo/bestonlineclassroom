@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { db } from "@/lib/db";
 import { sendEmail } from "@/lib/postmark";
-import { VIP_FROM, bearerOk, parsePurchaseReport, vipLinksFromEnv, vipWelcome } from "@/lib/purchases";
+import { bearerOk, parsePurchaseReport, vipLinksFromEnv, vipWelcome } from "@/lib/purchases";
 import { toHtml } from "@/lib/reminders";
 
 export const dynamic = "force-dynamic";
@@ -57,7 +57,7 @@ async function welcome(paymentId: string, firstName: string, email: string) {
   const claim = await db().from("purchases").update({ welcome_sent_at: new Date().toISOString() }).eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).is("welcome_sent_at", null).select("id");
   if (claim.error || !claim.data?.length) return;
   const w = vipWelcome(firstName, links);
-  const res = await sendEmail({ to: email, subject: w.subject, text: w.text, html: toHtml(w.text), tag: "vip-welcome", from: VIP_FROM });
+  const res = await sendEmail({ to: email, subject: w.subject, text: w.text, html: toHtml(w.text), tag: "vip-welcome" });
   if (res.ok) return;
   console.error("[purchase] VIP welcome failed", { paymentId, error: res.error });
   const release = await db().from("purchases").update({ welcome_sent_at: null }).eq("payment_id", paymentId);

@@ -38,9 +38,6 @@ export function parsePurchaseReport(body: unknown): PurchaseReport | null {
 
 export type VipLinks = { skool: string; pdf: string; planner?: string };
 
-/** The VIP email's sender (William, Dec 6): needs bookmoreshowings.com verified in Postmark before VIP_WELCOME_ON. */
-export const VIP_FROM = "William Kabrall <admin@bookmoreshowings.com>";
-
 /**
  * The VIP links from the environment, or null when the welcome email is off (VIP_WELCOME_ON unset, or the Skool or PDF
  * link missing). The planner is optional: William's own planner is coming, and its line appears once VIP_PLANNER_URL is set.
