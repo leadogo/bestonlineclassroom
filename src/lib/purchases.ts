@@ -56,16 +56,16 @@ export function vipWelcome(firstName: string, links: VipLinks): { subject: strin
   const items = [
     `Your call scripts (PDF): ${links.pdf}`,
     ...(links.planner ? [`Your Dial Calculator (how many dials a day your goal takes): ${links.planner}`] : []),
-    `The VIP section in our Skool community: ${links.skool}\nYou'll get a Skool invite at this email address. Accept it, then open the "VIP Fast-Start Upgrade" course.`,
+    `Your private course in our Skool community: ${links.skool}\nYou'll get a Skool invite at this email address. Accept it, then open "The AI Appointment Fast-Start" course.`,
   ];
   return {
-    subject: "You're in: your VIP Fast-Start Upgrade",
+    subject: "You're in: The AI Appointment Fast-Start",
     text: [
       `Hi ${name},`,
-      "You're in. Thanks for grabbing the VIP Fast-Start Upgrade.",
+      "You're in. Thanks for grabbing The AI Appointment Fast-Start.",
       "Here's everything, in one place:",
       items.map((t, i) => `${i + 1}. ${t}`).join("\n"),
-      "The AI For Realtors 2027 training and your lifetime workshop recording get added to the \"VIP Fast-Start Upgrade\" course in Skool. The recording goes up after each live workshop, so you can rewatch it any time.",
+      "The AI For Realtors 2027 training and your lifetime workshop recording get added to \"The AI Appointment Fast-Start\" course in Skool. The recording goes up after each live workshop, so you can rewatch it any time.",
       "Questions? Just reply to this email. A real person on my team reads every one.",
       "William Kabrall",
     ].join("\n\n"),

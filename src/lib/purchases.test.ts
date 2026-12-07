@@ -42,8 +42,8 @@ test("vipLinksFromEnv: off unless the switch, Skool and PDF links are set; the p
 test("vipWelcome: names the buyer, carries the links, and the planner line only when there is one", () => {
   const w = vipWelcome(" Ana ", { skool: "https://skool.example/vip", pdf: "https://x/kit.pdf" });
   assert.ok(w.text.startsWith("Hi Ana,"));
-  for (const l of ["https://skool.example/vip", "https://x/kit.pdf", "1. Your call scripts", "2. The VIP section"]) assert.ok(w.text.includes(l), l);
+  for (const l of ["https://skool.example/vip", "https://x/kit.pdf", "1. Your call scripts", "2. Your private course"]) assert.ok(w.text.includes(l), l);
   assert.ok(!w.text.includes("Dial Calculator"));
   const p = vipWelcome("", { skool: "a", pdf: "b", planner: "https://x/plan" });
-  assert.ok(p.text.startsWith("Hi there,") && p.text.includes("2. Your Dial Calculator (how many dials a day your goal takes): https://x/plan") && p.text.includes("3. The VIP section"));
+  assert.ok(p.text.startsWith("Hi there,") && p.text.includes("2. Your Dial Calculator (how many dials a day your goal takes): https://x/plan") && p.text.includes("3. Your private course"));
 });
