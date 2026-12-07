@@ -1,7 +1,6 @@
 import { db } from "@/lib/db";
-import { getEvent } from "@/lib/events";
-import { scheduleOf, sessionFor } from "@/lib/daily-schedule";
-import { fastStartItems, recordingAvailableAt, verifyAccessToken } from "@/lib/fast-start";
+import { fastStartItems, recordingState, verifyAccessToken } from "@/lib/fast-start";
+import { buyerSession } from "@/lib/fast-start-send";
 import { bearerOk } from "@/lib/purchases";
 
 export const dynamic = "force-dynamic";
@@ -25,17 +24,13 @@ export async function POST(request: Request) {
   if (!p.data) return Response.json({ status: "invalid" });
   if (p.data.status !== "succeeded" || p.data.refunded_at) return Response.json({ status: "refunded" });
 
-  const reg = p.data.registrant_id ? await db().from("registrants").select("first_name, session_date, event_id").eq("id", p.data.registrant_id).maybeSingle() : null;
-  if (reg?.error) return Response.json({ error: "Lookup failed" }, { status: 500 });
-  const ev = reg?.data ? await db().from("events").select("slug").eq("id", reg.data.event_id).maybeSingle() : null;
-  const event = ev?.data ? await getEvent(ev.data.slug).catch(() => null) : null;
-  const session = event && reg?.data ? sessionFor(scheduleOf(event), reg.data.session_date) : null;
-  const availableAt = session ? recordingAvailableAt(session.end) : null;
-  const ready = Boolean(availableAt && availableAt.getTime() <= Date.now() && event?.video_url);
+  const b = await buyerSession(p.data.registrant_id).catch(() => undefined);
+  if (b === undefined) return Response.json({ error: "Lookup failed" }, { status: 500 });
+  const ready = b ? recordingState(b.availableAt, b.videoUrl, new Date()) === "due" : false;
   return Response.json({
     status: "active",
-    first_name: reg?.data?.first_name ?? null,
+    first_name: b?.firstName ?? null,
     items: fastStartItems(process.env),
-    recording: { available_at: availableAt?.toISOString() ?? null, url: ready ? event!.video_url : null },
+    recording: { available_at: b?.availableAt?.toISOString() ?? null, url: ready ? b!.videoUrl : null },
   });
 }

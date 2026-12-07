@@ -41,6 +41,10 @@
     {
       "path": "/api/cron/rescue-text",
       "schedule": "*/5 0-3 * * *"
+    },
+    {
+      "path": "/api/cron/fast-start-recording",
+      "schedule": "*/15 * * * *"
     }
   ]
 }

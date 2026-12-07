@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EMAIL_LOGO_URL, accessToken, fastStartItems, fastStartOn, fastStartRecording, fastStartUrl, fastStartWelcome, recordingAvailableAt, verifyAccessToken, withLogo } from "./fast-start.ts";
+import { EMAIL_LOGO_URL, accessToken, recordingState, fastStartItems, fastStartOn, fastStartRecording, fastStartUrl, fastStartWelcome, recordingAvailableAt, verifyAccessToken, withLogo } from "./fast-start.ts";
 
 const SECRET = "synthetic-fast-start-secret";
 
@@ -34,4 +34,12 @@ test("recording time, items and the switch", () => {
   assert.equal(fastStartOn({ VIP_WELCOME_ON: "1", FAST_START_SECRET: "s" }), true);
   assert.equal(fastStartOn({ VIP_WELCOME_ON: "1" }), false);
   assert.equal(fastStartOn({ FAST_START_SECRET: "s" }), false);
+});
+
+test("recording email: waits for session end + 3h, then due; due without a video is flagged, never sent", () => {
+  const at = recordingAvailableAt(new Date("2026-12-08T02:20:00Z"));
+  assert.equal(recordingState(at, "https://v/x.mp4", new Date("2026-12-08T05:19:59Z")), "waiting");
+  assert.equal(recordingState(at, "https://v/x.mp4", new Date("2026-12-08T05:20:00Z")), "due");
+  assert.equal(recordingState(at, null, new Date("2026-12-08T06:00:00Z")), "no-video");
+  assert.equal(recordingState(null, "https://v/x.mp4", new Date()), "waiting", "no session found: never sends");
 });

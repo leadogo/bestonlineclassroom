@@ -39,6 +39,12 @@ export const fastStartUrl = (token: string) => `${FAST_START_PAGE}?${new URLSear
 /** When the buyer's workshop recording is theirs: their session's end plus three hours. */
 export const recordingAvailableAt = (sessionEnd: Date) => new Date(sessionEnd.getTime() + RECORDING_DELAY_MS);
 
+/** The recording email's state for one buyer: not yet (their session + 3h is ahead), due, or due with no video uploaded. */
+export function recordingState(availableAt: Date | null, videoUrl: string | null, now: Date): "waiting" | "due" | "no-video" {
+  if (!availableAt || availableAt.getTime() > now.getTime()) return "waiting";
+  return videoUrl ? "due" : "no-video";
+}
+
 /** The welcome email (William, Dec 7): one private page with the four items; the recording follows ~3h after their session. */
 export function fastStartWelcome(firstName: string, pageUrl: string): { subject: string; text: string } {
   const name = greet(firstName);
