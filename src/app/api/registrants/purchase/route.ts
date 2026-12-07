@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { db } from "@/lib/db";
 import { sendEmail } from "@/lib/postmark";
 import { bearerOk, parsePurchaseReport, vipLinksFromEnv, vipWelcome } from "@/lib/purchases";
@@ -36,23 +37,29 @@ export async function POST(request: Request) {
     { onConflict: "payment_id" },
   );
   if (up.error) return Response.json({ error: "Save failed" }, { status: 500 });
-  if (reg.data?.email) await welcome(report.paymentId, reg.data.first_name ?? "", reg.data.email);
+  // After the response: the site gives us 8s, a Postmark send can take 15s, and a timed-out webhook would be retried
+  // while this claim is held, losing the email.
+  const r = reg.data;
+  if (r?.email) after(() => welcome(report.paymentId, r.first_name ?? "", r.email));
   return Response.json({ ok: true, registrant: Boolean(reg.data) });
 }
 
 /**
  * The VIP welcome email, once per payment (off until VIP_WELCOME_ON=1 and the three links are set). The row is claimed
- * first so a Whop retry can't send twice; a failed send releases the claim and the next retry tries again. A buyer
- * whose registrant isn't here yet gets no email from us (the Skool invite still reaches them via Zapier).
+ * first so a Whop retry can't send twice; a failed send is logged and releases the claim (a later retry, if any, resends). A buyer
+ * whose registrant isn't here yet gets no email from us (the Skool invite still reaches them via Zapier). refunded_at
+ * also guards a Whop retry of the success that lands after the refund (the upsert flips status back).
+ * ponytail: a failed send or a crash after the claim loses that email (logged); add a sweep over unsent rows if it happens.
  */
 async function welcome(paymentId: string, firstName: string, email: string) {
   const links = vipLinksFromEnv(process.env);
   if (!links) return;
-  const claim = await db().from("purchases").update({ welcome_sent_at: new Date().toISOString() }).eq("payment_id", paymentId).eq("status", "succeeded").is("welcome_sent_at", null).select("id");
+  const claim = await db().from("purchases").update({ welcome_sent_at: new Date().toISOString() }).eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).is("welcome_sent_at", null).select("id");
   if (claim.error || !claim.data?.length) return;
   const w = vipWelcome(firstName, links);
   const res = await sendEmail({ to: email, subject: w.subject, text: w.text, html: toHtml(w.text), tag: "vip-welcome" });
   if (res.ok) return;
   console.error("[purchase] VIP welcome failed", { paymentId, error: res.error });
-  await db().from("purchases").update({ welcome_sent_at: null }).eq("payment_id", paymentId);
+  const release = await db().from("purchases").update({ welcome_sent_at: null }).eq("payment_id", paymentId);
+  if (release.error) console.error("[purchase] VIP welcome claim stuck", { paymentId, error: release.error.message });
 }
