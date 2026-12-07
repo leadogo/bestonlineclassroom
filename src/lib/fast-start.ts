@@ -10,7 +10,7 @@ export const FAST_START_PAGE = "https://thefuturerealestateagent.com/fast-start/
 /** The recording of the buyer's own live workshop goes out this long after their session ends (William). */
 export const RECORDING_DELAY_MS = 3 * 60 * 60 * 1000;
 /** The Book More Showings logo at the top of both emails (the same image as the Script Vault PDF's). */
-export const EMAIL_LOGO_URL = "https://bestonlineclassroom.com/fast-start-bms-logo.png";
+export const EMAIL_LOGO_URL = "https://www.bestonlineclassroom.com/fast-start-bms-logo.png";
 const PAYMENT_ID = /^[A-Za-z0-9_-]{1,200}$/;
 // Registrants often type their full name in the first-name box ("William Kabrall"); the email greets the first word.
 const greet = (firstName: string) => firstName.trim().split(/\s+/)[0] || "there";
