@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accessToken, fastStartItems, fastStartOn, fastStartRecording, fastStartUrl, fastStartWelcome, recordingAvailableAt, verifyAccessToken } from "./fast-start.ts";
+import { EMAIL_LOGO_URL, accessToken, fastStartItems, fastStartOn, fastStartRecording, fastStartUrl, fastStartWelcome, recordingAvailableAt, verifyAccessToken, withLogo } from "./fast-start.ts";
 
 const SECRET = "synthetic-fast-start-secret";
 
@@ -22,6 +22,8 @@ test("welcome email: the page link, the four items, the recording timing", () =>
   for (const s of ["https://thefuturerealestateagent.com/fast-start?t=x", "about 3 hours after your session ends", "Script Vault", "AI For Realtors 2027", "Dial Calculator"]) assert.ok(w.text.includes(s), s);
   assert.ok(!/skool/i.test(w.text), "no Skool (William, Dec 7)");
   assert.ok(fastStartWelcome("", "u").text.startsWith("Hi there,"));
+  assert.ok(fastStartWelcome("William Kabrall", "u").text.startsWith("Hi William,"), "full name typed as first name");
+  assert.ok(withLogo("<p>x</p>").startsWith(`<p style="margin:0 0 20px"><img src="${EMAIL_LOGO_URL}"`) && withLogo("<p>x</p>").endsWith("<p>x</p>"));
   const r = fastStartRecording("Ana", "https://blob.example/ailg-r.mp4", "https://page");
   assert.ok(r.text.includes("https://blob.example/ailg-r.mp4") && r.text.includes("https://page"));
 });

@@ -9,7 +9,11 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 export const FAST_START_PAGE = "https://thefuturerealestateagent.com/fast-start/open";
 /** The recording of the buyer's own live workshop goes out this long after their session ends (William). */
 export const RECORDING_DELAY_MS = 3 * 60 * 60 * 1000;
+/** The Book More Showings logo at the top of both emails (the same image as the Script Vault PDF's). */
+export const EMAIL_LOGO_URL = "https://bestonlineclassroom.com/fast-start-bms-logo.png";
 const PAYMENT_ID = /^[A-Za-z0-9_-]{1,200}$/;
+// Registrants often type their full name in the first-name box ("William Kabrall"); the email greets the first word.
+const greet = (firstName: string) => firstName.trim().split(/\s+/)[0] || "there";
 
 const sign = (paymentId: string, secret: string) => createHmac("sha256", secret).update(`fast-start:v1:${paymentId}`).digest("base64url").slice(0, 32);
 
@@ -37,7 +41,7 @@ export const recordingAvailableAt = (sessionEnd: Date) => new Date(sessionEnd.ge
 
 /** The welcome email (William, Dec 7): one private page with the four items; the recording follows ~3h after their session. */
 export function fastStartWelcome(firstName: string, pageUrl: string): { subject: string; text: string } {
-  const name = firstName.trim() || "there";
+  const name = greet(firstName);
   return {
     subject: "You're in: The AI Appointment Fast-Start",
     text: [
@@ -60,7 +64,7 @@ export function fastStartWelcome(firstName: string, pageUrl: string): { subject:
 
 /** The recording email, sent once ~3h after the buyer's session ends. */
 export function fastStartRecording(firstName: string, videoUrl: string, pageUrl: string): { subject: string; text: string } {
-  const name = firstName.trim() || "there";
+  const name = greet(firstName);
   return {
     subject: "Your workshop recording is ready",
     text: [
@@ -82,3 +86,7 @@ export function fastStartItems(env: Record<string, string | undefined>): { pdf: 
 
 /** On only when William switched the email on and the signing secret is set. */
 export const fastStartOn = (env: Record<string, string | undefined>) => env.VIP_WELCOME_ON === "1" && Boolean(env.FAST_START_SECRET);
+
+/** An email's HTML: the logo, then the text's paragraphs (already HTML). */
+export const withLogo = (html: string) =>
+  `<p style="margin:0 0 20px"><img src="${EMAIL_LOGO_URL}" width="96" height="59" alt="Book More Showings" style="display:block;border:0"></p>${html}`;
