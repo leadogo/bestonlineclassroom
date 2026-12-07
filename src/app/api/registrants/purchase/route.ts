@@ -46,7 +46,10 @@ async function buyerById(id: string) {
 /** The take-rate counts for the Slack line, for the buyer's session and the day; null when unknown or a read fails. */
 async function statsFor(r: RegistrantRow | null) {
   const eventId = r?.event_id ?? (await getEvent(KIT_EVENT).catch(() => null))?.id;
-  return eventId ? saleStats(eventId, r?.session_date ?? null).catch(() => null) : null;
+  if (!eventId) return null;
+  // At most 2s: this runs after the announcement claim, and the site gives the whole call 8s.
+  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2_000));
+  return Promise.race([saleStats(eventId, r?.session_date ?? null).catch(() => null), timeout]);
 }
 const SECRET = process.env.REGISTER_SECRET ?? "";
 

@@ -9,7 +9,7 @@ export type SaleStats = { session_date: string | null; session_buyers: number; s
 export function easternDay(now: Date): { day: string; start: Date; end: Date } {
   const p = partsInTz(now, "America/New_York");
   const start = zoned(p.year, p.month, p.day, 0, 0, "America/New_York");
-  const end = new Date(start.getTime() + 86_400_000);
+  const end = zoned(p.year, p.month, p.day + 1, 0, 0, "America/New_York"); // 23 or 25 hours on DST days
   const pad = (n: number) => String(n).padStart(2, "0");
   return { day: `${p.year}-${pad(p.month)}-${pad(p.day)}`, start, end };
 }
