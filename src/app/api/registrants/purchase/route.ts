@@ -4,11 +4,12 @@ import { bearerOk, parsePurchaseReport, type KitBuyerReport } from "@/lib/purcha
 import { sendFastStartWelcome } from "@/lib/fast-start-send";
 import { getEvent } from "@/lib/events";
 import { register } from "@/lib/register";
+import { saleStats } from "@/lib/sale-stats";
 
 export const dynamic = "force-dynamic";
 
-const BUYER_COLUMNS = "id, first_name, email, ip, attribution";
-type RegistrantRow = { id: string; first_name: string | null; email: string | null; ip: string | null; attribution: Record<string, unknown> | null };
+const BUYER_COLUMNS = "id, first_name, email, ip, attribution, session_date, event_id";
+type RegistrantRow = { id: string; first_name: string | null; email: string | null; ip: string | null; attribution: Record<string, unknown> | null; session_date: string | null; event_id: string | null };
 const str = (v: unknown) => (typeof v === "string" && v ? v.slice(0, 200) : null);
 
 /** What the site needs to announce a sale (Slack) and send it to Hyros: the buyer as they registered, and their ad. */
@@ -39,7 +40,13 @@ async function registrantForBuyer(buyer: KitBuyerReport): Promise<{ data: Regist
 
 async function buyerById(id: string) {
   const r = await db().from("registrants").select(BUYER_COLUMNS).eq("id", id).maybeSingle<RegistrantRow>();
-  return r.data ? toBuyer(r.data) : null;
+  return r.data ?? null;
+}
+
+/** The take-rate counts for the Slack line, for the buyer's session and the day; null when unknown or a read fails. */
+async function statsFor(r: RegistrantRow | null) {
+  const eventId = r?.event_id ?? (await getEvent(KIT_EVENT).catch(() => null))?.id;
+  return eventId ? saleStats(eventId, r?.session_date ?? null).catch(() => null) : null;
 }
 const SECRET = process.env.REGISTER_SECRET ?? "";
 
@@ -70,8 +77,8 @@ export async function POST(request: Request) {
     const claim = await db().from("purchases").update({ refund_announced_at: new Date().toISOString() }).eq("payment_id", report.paymentId).eq("status", "refunded").is("refund_announced_at", null).select("registrant_id");
     if (claim.error) return Response.json({ error: "Update failed" }, { status: 500 });
     const row = claim.data?.[0];
-    const buyer = row?.registrant_id ? await buyerById(row.registrant_id) : null;
-    return Response.json({ ok: true, first: Boolean(row), buyer });
+    const reg = row?.registrant_id ? await buyerById(row.registrant_id) : null;
+    return Response.json({ ok: true, first: Boolean(row), buyer: reg ? toBuyer(reg) : null, stats: row ? await statsFor(reg) : null });
   }
 
   const reg = report.rid
@@ -97,5 +104,6 @@ export async function POST(request: Request) {
   // ponytail: a timeout after this claim commits loses that one announcement; the Slack channel would show the gap.
   const claim = await db().from("purchases").update({ announced_at: new Date().toISOString() }).eq("payment_id", report.paymentId).eq("status", "succeeded").is("announced_at", null).select("id");
   if (claim.error) return Response.json({ error: "Save failed" }, { status: 500 });
-  return Response.json({ ok: true, registrant: Boolean(reg.data), first: (claim.data ?? []).length > 0, buyer: r ? toBuyer(r) : null });
+  const first = (claim.data ?? []).length > 0;
+  return Response.json({ ok: true, registrant: Boolean(reg.data), first, buyer: r ? toBuyer(r) : null, stats: first ? await statsFor(r) : null });
 }
