@@ -1,4 +1,4 @@
-// Sending the Fast-Start emails (MAR-5). The welcome: once per paid, unrefunded purchase, claimed on the row first so a Whop retry
+// Sending the Fast-Start emails (MAR-5), with Postmark link tracking off so the buyer token never sits in its click logs. The welcome: once per paid, unrefunded purchase, claimed on the row first so a Whop retry
 // or a second run never sends twice; a failed send releases the claim. Used by the purchase webhook and by
 // scripts/fast-start-welcome.ts (a purchase stored while the email was off).
 // The recording email (part B) goes out by the same claim, ~3h after each buyer's own session ends (cron/fast-start-recording).
@@ -19,7 +19,7 @@ export async function sendFastStartWelcome(paymentId: string, copyTo?: string): 
   const claim = await db().from("purchases").update({ welcome_sent_at: new Date().toISOString() }).eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).is("welcome_sent_at", null).select("id");
   if (claim.error || !claim.data?.length) return "skipped";
   const w = fastStartWelcome(reg.data.first_name ?? "", fastStartUrl(accessToken(paymentId, process.env.FAST_START_SECRET ?? "")));
-  const email = { subject: w.subject, text: w.text, html: withLogo(toHtml(w.text)), tag: "fast-start-welcome" };
+  const email = { subject: w.subject, text: w.text, html: withLogo(toHtml(w.text)), tag: "fast-start-welcome", trackLinks: false as const };
   const res = await sendEmail({ ...email, to: reg.data.email });
   if (res.ok) {
     if (copyTo) console.log("[fast-start] copy", copyTo, (await sendEmail({ ...email, to: copyTo })).ok ? "sent" : "failed");
@@ -65,7 +65,7 @@ export async function sendFastStartRecordings(now: Date, dry = false) {
     const claim = await db().from("purchases").update({ recording_sent_at: now.toISOString() }).eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).is("recording_sent_at", null).select("id");
     if (claim.error || !claim.data?.length) continue;
     const r = fastStartRecording(b!.firstName ?? "", b!.videoUrl!, fastStartUrl(accessToken(paymentId, process.env.FAST_START_SECRET ?? "")));
-    const res = await sendEmail({ to: b!.email!, subject: r.subject, text: r.text, html: withLogo(toHtml(r.text)), tag: "fast-start-recording" });
+    const res = await sendEmail({ to: b!.email!, subject: r.subject, text: r.text, html: withLogo(toHtml(r.text)), tag: "fast-start-recording", trackLinks: false });
     if (res.ok) { out.sent++; continue; }
     out.failed++;
     console.error("[fast-start] recording failed", { paymentId, error: res.error });
