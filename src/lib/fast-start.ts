@@ -4,7 +4,9 @@
 // the check reads the purchase row every time. Pure and tested; the routes hold the database.
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-export const FAST_START_PAGE = "https://thefuturerealestateagent.com/fast-start";
+/** The email's link opens this route, which keeps the token in an httpOnly cookie and redirects to /fast-start, so the
+ * token never sits in a page URL that the site's trackers (Meta pixel, Hyros, Clarity, PostHog) see. */
+export const FAST_START_PAGE = "https://thefuturerealestateagent.com/fast-start/open";
 /** The recording of the buyer's own live workshop goes out this long after their session ends (William). */
 export const RECORDING_DELAY_MS = 3 * 60 * 60 * 1000;
 const PAYMENT_ID = /^[A-Za-z0-9_-]{1,200}$/;

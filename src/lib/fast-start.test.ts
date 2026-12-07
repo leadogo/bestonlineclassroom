@@ -13,7 +13,7 @@ test("access token: round-trips; forged, tampered, other-secret and junk tokens 
   assert.equal(verifyAccessToken(t, ""), null, "no secret: nothing verifies");
   for (const bad of ["pay_1", ".abc", "pay 1.abc", "x".repeat(400), 42, null, undefined]) assert.equal(verifyAccessToken(bad, SECRET), null, String(bad));
   assert.throws(() => accessToken("pay_1", ""));
-  assert.match(fastStartUrl(t), /^https:\/\/thefuturerealestateagent\.com\/fast-start\?t=pay_e6aiIvW0YcPDY3\.[A-Za-z0-9_-]{32}$/);
+  assert.match(fastStartUrl(t), /^https:\/\/thefuturerealestateagent\.com\/fast-start\/open\?t=pay_e6aiIvW0YcPDY3\.[A-Za-z0-9_-]{32}$/);
 });
 
 test("welcome email: the page link, the four items, the recording timing", () => {
