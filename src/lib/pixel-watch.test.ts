@@ -123,3 +123,17 @@ test("a run: a no_ad sale 30–60 min old posts one alert; dry posts nothing; sa
   const dry = mk(true); await dry.run;
   assert.equal(dry.posts.length, 0);
 });
+
+test("a run: Hyros answering with an empty page is one failure, never a no_order alert per sale", async () => {
+  const posts: Notice[] = [];
+  const out = await runWatch(new Date("2026-12-09T15:30:20Z"), {
+    hyrosKey: "k",
+    hyros: async () => ({ result: [] }),
+    meta: async () => ({ data: [] }),
+    sales: async (): Promise<KitSaleRow[]> => [{ paymentId: "pay_9", purchasedAt: T("2026-12-09T14:40:00Z"), firstName: "Ana", email: "ana@example.com" }],
+    post: async (n: Notice) => (posts.push(n), true),
+    failures: [],
+  });
+  assert.match((out.errors as string[])[0], /Hyros returned no sales/);
+  assert.equal(posts.length, 0);
+});

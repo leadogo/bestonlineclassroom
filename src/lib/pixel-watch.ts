@@ -154,7 +154,10 @@ export type WatchDeps = {
   failures: string[];
 };
 
-/** One run. Each part fails on its own: a dead Hyros key still lets the Meta part run, and the 8 AM line reports it. */
+/**
+ * One run. Each part fails on its own: when Hyros can't be read, the per-sale and hourly checks are skipped (there is
+ * nothing to compare against), the failure is recorded, and the 8 AM line still reads Meta and reports it.
+ */
 export async function runWatch(now: Date, deps: WatchDeps, dry = false): Promise<Record<string, unknown>> {
   const errors: string[] = [];
   const out: Record<string, unknown> = { dry, errors };
@@ -166,6 +169,8 @@ export async function runWatch(now: Date, deps: WatchDeps, dry = false): Promise
     try {
       hyros = parseHyrosSales(await deps.hyros());
       if (!hyros) throw new Error("Hyros answered with an error");
+      // An empty page (a key on the wrong account) would make every sale "no order": one failure, not a flood of alerts.
+      if (!hyros.length) throw new Error("Hyros returned no sales");
     } catch (err) { hyros = null; fail("hyros", err); }
   }
 
@@ -197,6 +202,7 @@ export async function runWatch(now: Date, deps: WatchDeps, dry = false): Promise
   }
 
   // C. The 8 AM line over the last 24 hours that Meta has settled.
+  // ponytail: Hyros' newest 250 sales cover the 24 h (about 10 a day across all products); page with nextPageId past ~200/day.
   if (dailyLineDue(now)) {
     const to = new Date(Math.floor((now.getTime() - META_LAG_MS) / HOUR) * HOUR), from = new Date(to.getTime() - 24 * HOUR);
     const d: Daily = { kitSales: 0, onceWithAd: 0, otherEmail: 0, metaGot: 0, metaExpected: 0, browser: 0, failures: [...deps.failures], hyrosOff: !deps.hyrosKey };
