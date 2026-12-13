@@ -19,15 +19,16 @@ export type KitBuyerRow = { ad_name: string; kit_buyers: number; first_purchase_
 
 /** One row per ad (most buyers first): succeeded, unrefunded purchases of `product`, with `since`/`until` as inclusive UTC dates on purchased_at. */
 export function kitBuyerRows(purchases: KitPurchase[], product: string, since: string | null, until: string | null): { total: number; rows: KitBuyerRow[] } {
-  const from = since ? `${since}T00:00:00.000Z` : null;
-  const to = until ? new Date(Date.parse(`${until}T00:00:00.000Z`) + 86_400_000).toISOString() : null;
+  const from = since ? Date.parse(`${since}T00:00:00.000Z`) : null;
+  const to = until ? Date.parse(`${until}T00:00:00.000Z`) + 86_400_000 : null;
   const byAd = new Map<string, KitBuyerRow>();
   let total = 0;
   for (const p of purchases) {
     if (p.product !== product || p.status !== "succeeded" || p.refunded_at) continue;
     // A row the webhook stored without Whop's time falls back to when it arrived.
-    const at = new Date(p.purchased_at ?? p.created_at).toISOString();
-    if ((from && at < from) || (to && at >= to)) continue;
+    const ms = Date.parse(p.purchased_at ?? p.created_at);
+    if ((from !== null && ms < from) || (to !== null && ms >= to)) continue;
+    const at = new Date(ms).toISOString();
     const ad_name = normalizeAdName(p.utm_content) || UNATTRIBUTED;
     const row = byAd.get(ad_name);
     if (!row) byAd.set(ad_name, { ad_name, kit_buyers: 1, first_purchase_at: at, last_purchase_at: at });

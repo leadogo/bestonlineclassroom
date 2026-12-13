@@ -59,6 +59,7 @@ test("kitBuyerRows: since/until are inclusive UTC days on purchased_at (created_
   assert.equal(kitBuyerRows(list, KIT, "2026-12-07", "2026-12-08").total, 3);
   assert.equal(kitBuyerRows(list, KIT, "2026-12-09", null).total, 1);
   assert.equal(kitBuyerRows(list, KIT, null, "2026-12-06").total, 1);
+  assert.equal(kitBuyerRows(list, KIT, null, "9999-12-31").total, 5, "a far-future until still counts everything");
 });
 
 test("kitBuyerRows: rows carry only the ad and counts, never who bought", () => {
