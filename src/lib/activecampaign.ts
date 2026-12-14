@@ -1,5 +1,6 @@
 // Tags in ActiveCampaign (SPEC-analytics.md): find the contact by email, find or create the tag, attach it.
 // Same account and key as the site (Doppler). Best-effort and idempotent: ActiveCampaign ignores a repeat.
+import { smsTz } from "./sms-tz.ts";
 const BASE = (process.env.ACTIVECAMPAIGN_API_URL ?? "").replace(/\/$/, "");
 const KEY = process.env.ACTIVECAMPAIGN_API_KEY ?? "";
 
@@ -54,10 +55,37 @@ export async function tagId(name: string): Promise<string | null> {
   return id;
 }
 
-/** Creates or updates the contact so a tag can land even before the Zap has made it. */
+/** Creates or updates the contact so a tag can land even before the Zap has made it. With a phone it also writes `sms_tz` (MAR-30), in the same call. */
 export async function ensureContact(email: string, firstName: string, phone: string | null): Promise<string | null> {
-  const r = await api<{ contact: { id: string } }>("/contact/sync", { method: "POST", body: JSON.stringify({ contact: { email, firstName, ...(phone ? { phone } : {}) } }) });
+  const tzField = phone ? await smsTzFieldId().catch(() => null) : null;
+  const fieldValues = tzField ? [{ field: tzField, value: smsTz(phone) }] : [];
+  const r = await api<{ contact: { id: string } }>("/contact/sync", { method: "POST", body: JSON.stringify({ contact: { email, firstName, ...(phone ? { phone } : {}), ...(fieldValues.length ? { fieldValues } : {}) } }) });
   return r?.contact.id ?? null;
+}
+
+/** The `sms_tz` contact field's perstag (MAR-30): AC's texting automations read it to keep 9 AM to 9 PM recipient-local. */
+export const SMS_TZ_PERSTAG = "SMS_TZ";
+let smsTzField: string | null = null;
+
+/**
+ * The `sms_tz` field's id, created (text, on every list) when missing. ponytail: two instances creating it in the same
+ * second could make two fields; it is created once by the backfill before the first registration needs it.
+ */
+export async function smsTzFieldId(create = true): Promise<string | null> {
+  if (smsTzField) return smsTzField;
+  for (let offset = 0; ; offset += 100) {
+    const r = await api<{ fields: Array<{ id: string; perstag: string }> }>(`/fields?limit=100&offset=${offset}`);
+    if (!r) return null;
+    const hit = r.fields.find((f) => f.perstag === SMS_TZ_PERSTAG);
+    if (hit) return (smsTzField = String(hit.id));
+    if (r.fields.length < 100) break;
+  }
+  if (!create) return null;
+  const made = await api<{ field: { id: string } }>("/fields", { method: "POST", body: JSON.stringify({ field: { type: "text", title: "sms_tz", perstag: SMS_TZ_PERSTAG, descript: "Recipient time zone from the phone's area code (bestonlineclassroom); unknown = do not text." } }) });
+  const id = made?.field.id ? String(made.field.id) : null;
+  if (!id) return null;
+  await api("/fieldRels", { method: "POST", body: JSON.stringify({ fieldRel: { field: id, relid: 0 } }) });
+  return (smsTzField = id);
 }
 
 export async function contactId(email: string): Promise<string | null> {
