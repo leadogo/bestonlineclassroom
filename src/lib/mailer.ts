@@ -53,7 +53,7 @@ export async function sendConfirmation(p: Person, e: EventRow, session: Session)
   const subject = fill(e.confirmation?.subject || CONFIRMATION_SUBJECT, vars);
   const body = fill(e.confirmation?.body || CONFIRMATION_BODY, vars);
   const text = withFooter(body, e.confirmation?.footer !== false, p.token);
-  // Jeremy (2026-09-20): a real invite, 1h15 on the calendar, "full replay available after" in the description.
+  // Jeremy (2026-09-20): a real invite, 1h15 on the calendar; the description points to the next live session, not the replay (MAR-31).
   const ics = calendarInvite(p, e, session, vars.join_url, REPLY_TO);
   const res = await sendEmail({ to: p.email, subject, text, html: toHtml(text), tag: "confirmation", attachments: [{ name: "invite.ics", content: Buffer.from(ics, "utf8").toString("base64"), contentType: "text/calendar; method=REQUEST" }] });
   if (res.ok) await db().from("registrants").update({ confirmation_sent_at: new Date().toISOString() }).eq("id", p.id);
