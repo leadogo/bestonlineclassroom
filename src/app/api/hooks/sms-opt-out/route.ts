@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { db, pageAll } from "@/lib/db";
 import { authorize, last4, parseReport } from "@/lib/sms-opt-out";
-import { recordOptOut, tagOptOutInAc } from "@/lib/sms-opt-out-store";
+import { pushOptOutToRoezan, recordOptOut, tagOptOutInAc } from "@/lib/sms-opt-out-store";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +21,9 @@ async function readBody(request: Request): Promise<Record<string, unknown> | nul
 
 /**
  * POST /api/hooks/sms-opt-out (Roezan 8b, MAR-28): a STOP or soft opt-out from either texting number.
- * Body (JSON or form): { phone, source: roezan|ghl|katherine|manual|soft, keyword?, message?, at? }.
+ * Body (JSON or form): { phone, source: roezan|ghl|katherine|manual|soft, keyword?, message?, event?, at? }; event=opted_out
+ * is Roezan's Zapier "Contact Opted Out" trigger (no reply text). Katherine/GHL/manual opt-outs are pushed on to Roezan
+ * through a Zap (SMS_OPTOUT_ROEZAN_PUSH_ENABLED, OFF).
  * 200 { ok, created, reason } on a write, 200 { ignored: true } for an ordinary reply, 422 for a bad phone or source.
  * Never echoes the message back; logs only the last four digits.
  */
@@ -38,6 +40,7 @@ export async function POST(request: Request) {
     const { created, row } = await recordOptOut(report);
     console.log("[sms-opt-out]", who, report.source, row.reason, last4(report.phone), created ? "new" : "repeat");
     if (!row.ac_tagged_at) after(() => tagOptOutInAc(report.phone));
+    if (!row.roezan_pushed_at && row.source !== "roezan") after(() => pushOptOutToRoezan(row));
     return Response.json({ ok: true, created, reason: row.reason });
   } catch (e) {
     console.error("[sms-opt-out] write failed", last4(report.phone), e instanceof Error ? e.message : e);

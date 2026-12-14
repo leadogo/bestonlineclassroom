@@ -1,9 +1,9 @@
 // The shared STOP list's reads and writes (sms-opt-out.ts holds the rules; this file holds the database and AC calls).
 import { activeCampaignConfigured, addTag, api, contactId, tagId } from "@/lib/activecampaign";
 import { db, pageAll } from "@/lib/db";
-import { AC_TAG, acTagEnabled, flagLookup, last4, mergeReport, tagOptOut, toE164, type OptOutReason, type OptOutReport } from "@/lib/sms-opt-out";
+import { AC_TAG, acTagEnabled, flagLookup, last4, mergeReport, pushToRoezan, roezanPushEnabled, tagOptOut, toE164, type OptOutReason, type OptOutReport } from "@/lib/sms-opt-out";
 
-type Row = { phone_e164: string; source: string; reason: OptOutReason | null; first_seen_at: string; last_seen_at: string; ac_tagged_at: string | null; cleared_at: string | null };
+type Row = { phone_e164: string; source: string; reason: OptOutReason | null; first_seen_at: string; last_seen_at: string; ac_tagged_at: string | null; roezan_pushed_at: string | null; cleared_at: string | null };
 
 /** Writes (or refreshes) the row. Idempotent: a repeat keeps first_seen_at; last_seen_at is always the server's write time (the GET ?since= cursor), and a new STOP after a manual clear opts them out again. */
 export async function recordOptOut(r: OptOutReport): Promise<{ created: boolean; row: Row }> {
@@ -70,4 +70,17 @@ export async function optOutFlag(): Promise<(phone: string | null) => boolean | 
     return null;
   });
   return flagLookup(set);
+}
+
+/** The Roezan push (SMS_OPTOUT_ROEZAN_PUSH_ENABLED, OFF by default). Stamps roezan_pushed_at when the Zap hook took it; never throws. */
+export async function pushOptOutToRoezan(row: Row): Promise<void> {
+  try {
+    const ok = await pushToRoezan(row, roezanPushEnabled(), process.env.SMS_OPTOUT_ROEZAN_PUSH_URL ?? "", async (url, body) => {
+      const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(10_000) });
+      return res.ok;
+    });
+    if (ok) await db().from("sms_opt_outs").update({ roezan_pushed_at: new Date().toISOString() }).eq("phone_e164", row.phone_e164);
+  } catch (e) {
+    console.error("[sms-opt-out] Roezan push failed", last4(row.phone_e164), e instanceof Error ? e.message : e);
+  }
 }

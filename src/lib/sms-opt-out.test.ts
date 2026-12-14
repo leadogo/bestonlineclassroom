@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { roezanExportRows, acTagEnabled, authorize, classify, flagLookup, last4, mergeReport, parseReport, tagOptOut, toE164, type OptOutReport } from "./sms-opt-out.ts";
+import { pushToRoezan, roezanPushEnabled, roezanExportRows, acTagEnabled, authorize, classify, flagLookup, last4, mergeReport, parseReport, tagOptOut, toE164, type OptOutReport } from "./sms-opt-out.ts";
 
 test("authorize: Bearer for Katherine, x-optout-secret for Zapier, 503 while Zapier's secret is unset", () => {
   assert.equal(authorize("Bearer k1", null, "k1", "z1"), "katherine");
@@ -126,4 +126,24 @@ test("roezanExportRows: phones kept, names and emails dropped, earliest date win
   ]);
   assert.ok(!JSON.stringify(r).includes("@"), "no emails");
   assert.throws(() => roezanExportRows("Name,Email\nA,a@x.com"));
+});
+
+test("parseReport: Roezan's Zapier 'Contact Opted Out' trigger (event=opted_out) is a STOP without any text", () => {
+  for (const event of ["opted_out", "Opted Out", "opted-out"]) assert.equal((parseReport({ phone: "4155552671", source: "roezan", event }, false) as OptOutReport).reason, "stop", event);
+  assert.equal((parseReport({ phone: "4155552671", source: "roezan", event: "opted_out" }, false) as OptOutReport).keyword, null);
+  assert.deepEqual(parseReport({ phone: "4155552671", source: "roezan", event: "message_received" }, false), { ignored: true });
+});
+
+test("pushToRoezan: switch OFF, no URL, or a Roezan row = no call; else one POST with phone, source, reason", async () => {
+  const posts: Array<[string, string]> = [];
+  const post = async (u: string, b: string) => (posts.push([u, b]), true);
+  const row = { phone_e164: "+14155552671", source: "katherine", reason: "stop" as const };
+  assert.equal(await pushToRoezan(row, false, "https://hooks.zapier.test/x", post), false);
+  assert.equal(await pushToRoezan(row, true, "", post), false);
+  assert.equal(await pushToRoezan({ ...row, source: "roezan" }, true, "https://hooks.zapier.test/x", post), false, "never back to where it came from");
+  assert.deepEqual(posts, []);
+  assert.equal(await pushToRoezan(row, true, "https://hooks.zapier.test/x", post), true);
+  assert.deepEqual(posts, [["https://hooks.zapier.test/x", JSON.stringify({ phone: "+14155552671", source: "katherine", reason: "stop" })]]);
+  assert.equal(roezanPushEnabled(undefined), false, "default OFF");
+  assert.equal(roezanPushEnabled("1"), true);
 });

@@ -76,14 +76,17 @@ export function parseReport(body: Record<string, unknown>, trusted: boolean): { 
   const kw = typeof body.keyword === "string" ? body.keyword : "";
   // Both fields count and the stronger wins ("Stop please" + keyword STOP is a STOP).
   const [m, k] = [classify(message), classify(kw)];
-  let reason: OptOutReason | null = m === "stop" || k === "stop" ? "stop" : (m ?? k);
+  // Roezan's Zapier trigger "Contact Opted Out" (Reed, Dec 13) carries no reply text: event=opted_out is the opt-out itself.
+  const optedOutEvent = String(body.event ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_") === "opted_out";
+  let reason: OptOutReason | null = optedOutEvent || m === "stop" || k === "stop" ? "stop" : (m ?? k);
   // Katherine's GHL DND carries no reply text (or a keyword like "DND"): from her, no message means an opt-out.
   if (!reason && trusted && !message.trim()) reason = "dnd";
   if (!reason) return { ignored: true };
   const atMs = typeof body.at === "string" || typeof body.at === "number" ? new Date(body.at).getTime() : NaN;
   const at = Number.isFinite(atMs) && atMs <= Date.now() + 60_000 ? new Date(atMs).toISOString() : new Date().toISOString();
   // Only a carrier keyword is stored: free text from a reply never is.
-  return { phone, source, reason, keyword: reason === "stop" ? fold(m === "stop" ? message : kw).toUpperCase() : null, at };
+  const keyword = m === "stop" ? message : k === "stop" ? kw : null;
+  return { phone, source, reason, keyword: keyword ? fold(keyword).toUpperCase() : null, at };
 }
 
 /**
@@ -149,3 +152,20 @@ export function roezanExportRows(text: string): { rows: Array<{ phone_e164: stri
   }
   return { rows: [...byPhone].map(([phone_e164, first_seen_at]) => ({ phone_e164, source: "roezan", reason: "stop", first_seen_at })), badPhone, duplicates };
 }
+
+/**
+ * The push to Roezan (Reed, Dec 13): a Katherine/GHL/manual opt-out goes to a Zapier catch hook whose Zap runs Roezan's
+ * "Opt Out Contact" (by phone; Roezan has no API). Behind SMS_OPTOUT_ROEZAN_PUSH_ENABLED (OFF by default) and
+ * SMS_OPTOUT_ROEZAN_PUSH_URL (unset = no push). Rows that came from Roezan never go back (no loop).
+ * true when the hook accepted it.
+ */
+export async function pushToRoezan(
+  row: { phone_e164: string; source: string; reason: OptOutReason | null },
+  enabled: boolean,
+  url: string,
+  post: (url: string, body: string) => Promise<boolean>,
+): Promise<boolean> {
+  if (!enabled || !url || row.source === "roezan") return false;
+  return post(url, JSON.stringify({ phone: row.phone_e164, source: row.source, reason: row.reason }));
+}
+export const roezanPushEnabled = (env: string | undefined = process.env.SMS_OPTOUT_ROEZAN_PUSH_ENABLED) => env === "1" || env === "true";
