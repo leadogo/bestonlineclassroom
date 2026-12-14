@@ -2,6 +2,7 @@
 // Katherine's GHL number) lands here, and both senders check it. It only ever blocks texts; nothing here sends one.
 // Item 7 (MAR-29): an exact list of soft phrases ("no thanks", "wrong number") counts too, as reason "soft".
 import { timingSafeEqual } from "node:crypto";
+import { parseCsv } from "./csv.ts";
 
 export const SOURCES = ["roezan", "ghl", "katherine", "manual", "soft"] as const;
 export type OptOutSource = (typeof SOURCES)[number];
@@ -118,4 +119,33 @@ export async function tagOptOut(phone: string, emails: string[], enabled: boolea
   let ok = false;
   for (const id of ids) if (await ac.tag(id)) ok = true;
   return ok;
+}
+
+/**
+ * Roezan's opt-out export (Reed, Dec 13: carrier-handled STOPs on the toll-free line; there is no Roezan API, so this
+ * CSV is the only way in). Columns: First Name, Last Name, Email, Phone, Opted In, Opt In Method, Created At, Opted Out At.
+ * Rows keyed by phone (first seen = Opted Out At, else Created At, read as UTC); bad phones are counted, not kept.
+ * Names and emails are never carried into the table.
+ */
+export function roezanExportRows(text: string): { rows: Array<{ phone_e164: string; source: "roezan"; reason: "stop"; first_seen_at: string }>; badPhone: number; duplicates: number } {
+  const [header, ...lines] = parseCsv(text);
+  const col = (name: string) => header?.findIndex((h) => h.trim().toLowerCase() === name) ?? -1;
+  const [phoneAt, outAt, createdAt] = [col("phone"), col("opted out at"), col("created at")];
+  if (phoneAt < 0) throw new Error("no Phone column");
+  const when = (v: string | undefined) => {
+    const ms = v?.trim() ? Date.parse(`${v.trim().replace(" ", "T")}Z`) : NaN;
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  };
+  const byPhone = new Map<string, string>();
+  let badPhone = 0, duplicates = 0;
+  for (const l of lines) {
+    if (l.every((c) => !c.trim())) continue;
+    const phone = toE164(l[phoneAt]);
+    if (!phone) { badPhone++; continue; }
+    const at = when(l[outAt]) ?? when(l[createdAt]) ?? new Date().toISOString();
+    const had = byPhone.get(phone);
+    if (had) duplicates++;
+    if (!had || at < had) byPhone.set(phone, at);
+  }
+  return { rows: [...byPhone].map(([phone_e164, first_seen_at]) => ({ phone_e164, source: "roezan", reason: "stop", first_seen_at })), badPhone, duplicates };
 }

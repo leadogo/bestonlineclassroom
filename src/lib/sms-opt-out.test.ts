@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { acTagEnabled, authorize, classify, flagLookup, last4, mergeReport, parseReport, tagOptOut, toE164, type OptOutReport } from "./sms-opt-out.ts";
+import { roezanExportRows, acTagEnabled, authorize, classify, flagLookup, last4, mergeReport, parseReport, tagOptOut, toE164, type OptOutReport } from "./sms-opt-out.ts";
 
 test("authorize: Bearer for Katherine, x-optout-secret for Zapier, 503 while Zapier's secret is unset", () => {
   assert.equal(authorize("Bearer k1", null, "k1", "z1"), "katherine");
@@ -106,4 +106,24 @@ test("tagOptOut: switch OFF = no AC call; ON tags by email first, else by phone"
   assert.equal(acTagEnabled(undefined), false, "default OFF");
   assert.equal(acTagEnabled(""), false);
   assert.equal(acTagEnabled("1"), true);
+});
+
+test("roezanExportRows: phones kept, names and emails dropped, earliest date wins, bad phones counted", () => {
+  const csv = [
+    "First Name,Last Name,Email,Phone,Opted In,Opt In Method,Created At,Opted Out At",
+    "Ana,Lee,ana@x.com,14155552671,Yes,Form,2026-01-02 10:00:00,2026-03-14 19:04:07",
+    "Ana,Lee,ana2@x.com,+1 415 555 2671,Yes,Form,2026-01-01 10:00:00,",
+    "Bo,Ray,bo@x.com,2125550123,Yes,Form,2026-02-01 08:00:00,",
+    "Cy,Oh,cy@x.com,123,Yes,Form,2026-02-01 08:00:00,",
+    "",
+  ].join("\n");
+  const r = roezanExportRows(csv);
+  assert.equal(r.badPhone, 1);
+  assert.equal(r.duplicates, 1);
+  assert.deepEqual(r.rows, [
+    { phone_e164: "+14155552671", source: "roezan", reason: "stop", first_seen_at: "2026-01-01T10:00:00.000Z" },
+    { phone_e164: "+12125550123", source: "roezan", reason: "stop", first_seen_at: "2026-02-01T08:00:00.000Z" },
+  ]);
+  assert.ok(!JSON.stringify(r).includes("@"), "no emails");
+  assert.throws(() => roezanExportRows("Name,Email\nA,a@x.com"));
 });
