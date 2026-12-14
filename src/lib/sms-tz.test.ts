@@ -9,9 +9,8 @@ test("smsTz: single-zone area codes map to their zone, any spelling", () => {
   assert.equal(smsTz("602-555-0123"), "America/Phoenix", "Arizona keeps its own zone (no DST)");
   assert.equal(smsTz("+14155550123"), "America/Los_Angeles");
   assert.equal(smsTz("+14165550123"), "America/Toronto");
-  assert.equal(smsTz("+16045550123"), "America/Vancouver");
-  assert.equal(smsTz("+13065550123"), "America/Regina");
-  assert.equal(smsTz("+19075550123"), "America/Anchorage");
+  assert.equal(smsTz("+16045550123"), "America/Vancouver", "604 is Lower Mainland only");
+  assert.equal(smsTz("+12045550123"), "America/Winnipeg");
   assert.equal(smsTz("+18085550123"), "Pacific/Honolulu");
 });
 

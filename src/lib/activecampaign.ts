@@ -84,7 +84,7 @@ export async function smsTzFieldId(create = true): Promise<string | null> {
   const made = await api<{ field: { id: string } }>("/fields", { method: "POST", body: JSON.stringify({ field: { type: "text", title: "sms_tz", perstag: SMS_TZ_PERSTAG, descript: "Recipient time zone from the phone's area code (bestonlineclassroom); unknown = do not text." } }) });
   const id = made?.field.id ? String(made.field.id) : null;
   if (!id) return null;
-  await api("/fieldRels", { method: "POST", body: JSON.stringify({ fieldRel: { field: id, relid: 0 } }) });
+  if (!(await api("/fieldRels", { method: "POST", body: JSON.stringify({ fieldRel: { field: id, relid: 0 } }) }))) console.error("[activecampaign] sms_tz field not linked to lists", { field: id });
   return (smsTzField = id);
 }
 
