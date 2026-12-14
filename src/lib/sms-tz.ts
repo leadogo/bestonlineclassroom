@@ -9,15 +9,14 @@ export const UNKNOWN = "unknown";
 /** SMS_TZ_AC_WRITE_ENABLED, OFF by default: whether registration writes `sms_tz` onto the AC contact. */
 export const smsTzWriteEnabled = (env: string | undefined = process.env.SMS_TZ_AC_WRITE_ENABLED) => env === "1" || env === "true";
 
-// Zone -> its area codes (space-separated). Split-zone codes are deliberately absent (22 of them in katherine-v5's SPLIT_ZONES).
+// Zone -> its area codes (space-separated). Split-zone codes are deliberately absent (SPLIT_CODES below).
 const ZONES: Record<string, string> = {
   "America/Vancouver": "236 250 257 604 672 778",
   "America/Edmonton": "368 403 568 587 780 825",
   "America/Regina": "306 474 639",
   "America/Winnipeg": "204 431 584",
-  "America/Toronto": "226 249 289 343 365 382 387 416 437 460 519 537 548 613 647 683 705 742 753 807 905 942 263 354 367 418 438 450 468 514 579 581 819 873",
+  "America/Toronto": "226 249 289 343 365 382 387 416 437 460 519 537 548 613 647 683 705 742 753 905 942 263 354 438 450 468 514 579 819 873",
   "America/Halifax": "428 506 782 851 902",
-  "America/St_Johns": "709 879",
   "America/Puerto_Rico": "787 939",
   "America/St_Thomas": "340",
   "Pacific/Guam": "671 670",
@@ -43,5 +42,9 @@ export function smsTz(phone: string | null | undefined): string {
   return BY_CODE.get(d.slice(0, 3)) ?? UNKNOWN;
 }
 
-/** The split-zone codes, for the test (each must stay "unknown"). */
-export const SPLIT_CODES = "208 986 541 458 775 928 701 605 308 620 785 850 448 906 574 812 930 270 364 423 931 606".split(" ");
+/**
+ * The codes that must stay "unknown", for the test: katherine-v5's split-zone codes, plus three it maps to one zone
+ * that actually span two (Opus review, Dec 13): 807 (NW Ontario is partly Central), 709 and its overlay 879
+ * (Labrador is mostly Atlantic), 418 and its overlays 581/367 (Blanc-Sablon is Atlantic).
+ */
+export const SPLIT_CODES = "807 709 879 418 581 367 208 986 541 458 775 928 701 605 308 620 785 850 448 906 574 812 930 270 364 423 931 606".split(" ");
