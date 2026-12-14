@@ -71,14 +71,18 @@ export function parseReport(body: Record<string, unknown>, trusted: boolean): { 
   if (!phone) return { error: "phone must be a US or Canada number" };
   const source = String(body.source ?? "").toLowerCase() as OptOutSource;
   if (!SOURCES.includes(source)) return { error: `source must be one of ${SOURCES.join(", ")}` };
-  const text = typeof body.message === "string" && body.message.trim() ? body.message : typeof body.keyword === "string" ? body.keyword : "";
-  let reason: OptOutReason | null = classify(text);
-  if (!reason && trusted && !text.trim()) reason = "dnd";
+  const message = typeof body.message === "string" ? body.message : "";
+  const kw = typeof body.keyword === "string" ? body.keyword : "";
+  // Both fields count and the stronger wins ("Stop please" + keyword STOP is a STOP).
+  const [m, k] = [classify(message), classify(kw)];
+  let reason: OptOutReason | null = m === "stop" || k === "stop" ? "stop" : (m ?? k);
+  // Katherine's GHL DND carries no reply text (or a keyword like "DND"): from her, no message means an opt-out.
+  if (!reason && trusted && !message.trim()) reason = "dnd";
   if (!reason) return { ignored: true };
   const atMs = typeof body.at === "string" || typeof body.at === "number" ? new Date(body.at).getTime() : NaN;
   const at = Number.isFinite(atMs) && atMs <= Date.now() + 60_000 ? new Date(atMs).toISOString() : new Date().toISOString();
   // Only a carrier keyword is stored: free text from a reply never is.
-  return { phone, source, reason, keyword: reason === "stop" ? fold(text).toUpperCase() : null, at };
+  return { phone, source, reason, keyword: reason === "stop" ? fold(m === "stop" ? message : kw).toUpperCase() : null, at };
 }
 
 /**

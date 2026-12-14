@@ -49,10 +49,14 @@ test("parseReport: phone and source checked, ordinary replies ignored, message n
   assert.ok("error" in parseReport({ phone: "+442079460958", source: "roezan", message: "STOP" }, false));
   assert.ok("error" in parseReport({ phone: "4155552671", source: "twilio", message: "STOP" }, false));
   assert.equal((parseReport({ phone: "4155552671", source: "ghl", keyword: "STOP" }, true) as OptOutReport).reason, "stop", "keyword alone works");
+  const both = parseReport({ phone: "4155552671", source: "roezan", message: "Stop please", keyword: "STOP" }, false) as OptOutReport;
+  assert.equal(both.reason, "stop", "an unmatched message never hides a matched keyword");
+  assert.equal(both.keyword, "STOP");
 });
 
 test("parseReport: a Katherine (Bearer) report with no text is a DND; a Zapier one is not", () => {
   assert.equal((parseReport({ phone: "4155552671", source: "ghl" }, true) as OptOutReport).reason, "dnd");
+  assert.equal((parseReport({ phone: "4155552671", source: "ghl", keyword: "DND" }, true) as OptOutReport).reason, "dnd", "a non-carrier keyword from Katherine is a DND");
   assert.deepEqual(parseReport({ phone: "4155552671", source: "roezan" }, false), { ignored: true });
 });
 

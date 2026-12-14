@@ -45,7 +45,7 @@ export async function POST(request: Request) {
   }
 }
 
-/** GET /api/hooks/sms-opt-out?since=<ISO> (Bearer only): the list now, cleared rows left out, changed since `since` when given. */
+/** GET /api/hooks/sms-opt-out?since=<ISO> (Bearer only): the list now, cleared rows left out, changed since `since` (less a minute) when given. A manual clear does not show up here: the phone stays blocked on the caller's side until a full read. */
 export async function GET(request: Request) {
   if (caller(request) !== "katherine") return Response.json({ error: "Unauthorized" }, { status: 401 });
   const since = new URL(request.url).searchParams.get("since");
@@ -53,7 +53,8 @@ export async function GET(request: Request) {
   try {
     const rows = await pageAll<{ phone_e164: string; source: string; reason: string | null; last_seen_at: string }>((from, to) => {
       let q = db().from("sms_opt_outs").select("phone_e164, source, reason, last_seen_at").is("cleared_at", null);
-      if (since) q = q.gte("last_seen_at", new Date(since).toISOString());
+      // The cursor overlaps by a minute: last_seen_at is stamped just before its write commits, so a strict cursor could skip a row. Repeats are harmless (keyed by phone).
+      if (since) q = q.gte("last_seen_at", new Date(Date.parse(since) - 60_000).toISOString());
       return q.order("last_seen_at").order("phone_e164").range(from, to);
     });
     return Response.json({ optOuts: rows.map((r) => ({ phone: r.phone_e164, source: r.source, reason: r.reason, at: r.last_seen_at })) }, { headers: { "cache-control": "no-store" } });
