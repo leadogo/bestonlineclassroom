@@ -36,3 +36,13 @@ export async function unblockIp(fd: FormData) {
   forgetBlockedIps();
   revalidatePath("/admin/blocked");
 }
+
+/** Manual undo on the shared STOP list (MAR-28): the row stays, cleared_at set, so texts may resume. Admins only. */
+export async function clearSmsOptOut(fd: FormData) {
+  const me = await getTeamMember().catch(() => null);
+  if (!me || me.role !== "admin") throw new Error("Admins only");
+  const phone = String(fd.get("phone") ?? "");
+  if (!/^\+1\d{10}$/.test(phone)) return;
+  await db().from("sms_opt_outs").update({ cleared_at: new Date().toISOString() }).eq("phone_e164", phone).is("cleared_at", null);
+  revalidatePath("/admin/blocked");
+}

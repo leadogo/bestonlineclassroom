@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { getEvent } from "@/lib/events";
 import { joinUrl } from "@/lib/registrants";
+import { optOutFlag } from "@/lib/sms-opt-out-store";
 
 export const dynamic = "force-dynamic";
 const SECRET = process.env.REGISTER_SECRET ?? "";
@@ -65,6 +66,7 @@ export async function GET(request: Request) {
     for (const b of bs ?? []) if (b.email) bookedEmails.add(String(b.email).toLowerCase());
   }
 
+  const optedOut = await optOutFlag();
   return Response.json(
     {
       event: { slug: event.slug, title: event.title, timezone: event.timezone },
@@ -82,6 +84,7 @@ export async function GET(request: Request) {
           email: o.email,
           source: o.source,
           phone: r.phone,
+          sms_opt_out: optedOut(r.phone),
           registered_at: r.created_at,
           blocked: r.blocked,
           join_url: joinUrl(r.token),
