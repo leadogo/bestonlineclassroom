@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SPLIT_CODES, smsTz, UNKNOWN } from "./sms-tz.ts";
+import { SPLIT_CODES, smsTz, smsTzWriteEnabled, UNKNOWN } from "./sms-tz.ts";
 
 test("smsTz: single-zone area codes map to their zone, any spelling", () => {
   assert.equal(smsTz("+12125550123"), "America/New_York");
@@ -19,4 +19,12 @@ test("smsTz: split, non-geographic, toll-free, foreign and junk numbers fail clo
   assert.ok(SPLIT_CODES.length >= 20);
   for (const c of SPLIT_CODES) assert.equal(smsTz(`+1${c}5550123`), UNKNOWN, c);
   for (const p of ["+18675550123", "+16005550123", "+18005550123", "+18885550123", "+15555550123", "+442079460958", "12345", "", null, undefined, "+11235550123"]) assert.equal(smsTz(p), UNKNOWN, String(p));
+});
+
+test("smsTzWriteEnabled: OFF unless set to 1 or true", () => {
+  assert.equal(smsTzWriteEnabled(undefined), false);
+  assert.equal(smsTzWriteEnabled(""), false);
+  assert.equal(smsTzWriteEnabled("0"), false);
+  assert.equal(smsTzWriteEnabled("1"), true);
+  assert.equal(smsTzWriteEnabled("true"), true);
 });

@@ -1,6 +1,6 @@
 // Tags in ActiveCampaign (SPEC-analytics.md): find the contact by email, find or create the tag, attach it.
 // Same account and key as the site (Doppler). Best-effort and idempotent: ActiveCampaign ignores a repeat.
-import { smsTz } from "./sms-tz.ts";
+import { smsTz, smsTzWriteEnabled } from "./sms-tz.ts";
 const BASE = (process.env.ACTIVECAMPAIGN_API_URL ?? "").replace(/\/$/, "");
 const KEY = process.env.ACTIVECAMPAIGN_API_KEY ?? "";
 
@@ -55,9 +55,9 @@ export async function tagId(name: string): Promise<string | null> {
   return id;
 }
 
-/** Creates or updates the contact so a tag can land even before the Zap has made it. With a phone it also writes `sms_tz` (MAR-30), in the same call. */
+/** Creates or updates the contact so a tag can land even before the Zap has made it. With a phone and SMS_TZ_AC_WRITE_ENABLED on, it also writes `sms_tz` (MAR-30) in the same call. */
 export async function ensureContact(email: string, firstName: string, phone: string | null): Promise<string | null> {
-  const tzField = phone ? await smsTzFieldId().catch(() => null) : null;
+  const tzField = phone && smsTzWriteEnabled() ? await smsTzFieldId().catch(() => null) : null;
   const fieldValues = tzField ? [{ field: tzField, value: smsTz(phone) }] : [];
   const r = await api<{ contact: { id: string } }>("/contact/sync", { method: "POST", body: JSON.stringify({ contact: { email, firstName, ...(phone ? { phone } : {}), ...(fieldValues.length ? { fieldValues } : {}) } }) });
   return r?.contact.id ?? null;

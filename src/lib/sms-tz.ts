@@ -6,6 +6,9 @@
 
 export const UNKNOWN = "unknown";
 
+/** SMS_TZ_AC_WRITE_ENABLED, OFF by default: whether registration writes `sms_tz` onto the AC contact. */
+export const smsTzWriteEnabled = (env: string | undefined = process.env.SMS_TZ_AC_WRITE_ENABLED) => env === "1" || env === "true";
+
 // Zone -> its area codes (space-separated). Split-zone codes are deliberately absent (22 of them in katherine-v5's SPLIT_ZONES).
 const ZONES: Record<string, string> = {
   "America/Vancouver": "236 250 257 604 672 778",
