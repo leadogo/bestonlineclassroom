@@ -138,3 +138,19 @@ export function fourZones(session: Session): Array<[string, string]> {
   const onTheHour = session.start.getUTCMinutes() === 0;
   return ZONES.map(([label, tz]) => [label, new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", ...(onTheHour ? {} : { minute: "2-digit" }) }).format(session.start)]);
 }
+
+/** Generic abbreviation for an IANA zone ("ET", "MT"), the same letters on both sides of a DST change. */
+export function zoneAbbrev(instant: Date, timezone: string): string {
+  const raw = new Intl.DateTimeFormat("en-US", { timeZone: timezone, timeZoneName: "shortGeneric" }).formatToParts(instant).find((p) => p.type === "timeZoneName")?.value;
+  // "MT (Canada)" after Alberta's clocks stop changing; the badge wants the short name.
+  return (raw ?? timezone).replace(/\s*\([^)]*\)$/, "");
+}
+
+/**
+ * The join-card clock in the event's own zone: "7:00 PM ET". The abbreviation comes from `timezone`,
+ * so a 7 PM Eastern session is never labeled MT, and a 5 PM Mountain session is never labeled ET.
+ */
+export function eventStartLabel(start: Date, timezone: string): string {
+  const time = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit" }).format(start).replace(/[\u202f\u00a0]/g, " ");
+  return `${time} ${zoneAbbrev(start, timezone)}`;
+}
