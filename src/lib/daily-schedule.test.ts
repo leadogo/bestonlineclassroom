@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { zoned } from "./tz.ts";
-import { AILG_R, currentOrNextSession, fourZones, nextSession, pickRunningOrNext, replayOpensAt, roomState, scheduleOf, sessionFor } from "./daily-schedule.ts";
+import { AILG_R, currentOrNextSession, eventStartLabel, fourZones, nextSession, pickRunningOrNext, replayOpensAt, roomState, scheduleOf, sessionFor } from "./daily-schedule.ts";
 
 test("replayOpensAt: the later of the session's end and the local opening time; blank means the end", () => {
   const s = sessionFor(AILG_R, "2026-09-21")!;
@@ -117,4 +117,53 @@ test("scheduleOf reads an events row; fourZones is computed from the start", () 
     ["Eastern", "7 PM"],
   ]);
   assert.deepEqual(fourZones(nextSession({ ...S, startMinute: 45 }, mt(2026, 9, 21, 14)))[1], ["Mountain", "5:45 PM"], "minutes show when the start is not on the hour");
+});
+
+test("7 PM ET daily: the start label is 7:00 PM ET, never 7:00 PM MT, on both sides of DST", () => {
+  // Fall back 2026-11-01 and spring forward 2027-03-14 are at 2 AM, so 7 PM is a normal wall time.
+  // The UTC instant shifts by an hour; the configured clock and its zone letter do not.
+  const cases: Array<[string, string]> = [
+    ["2026-09-21", "2026-09-21T23:00:00.000Z"], // EDT
+    ["2026-10-31", "2026-10-31T23:00:00.000Z"], // last EDT evening
+    ["2026-11-01", "2026-11-02T00:00:00.000Z"], // EST, the fall-back Sunday
+    ["2026-11-02", "2026-11-03T00:00:00.000Z"], // EST
+    ["2027-03-13", "2027-03-14T00:00:00.000Z"], // last EST evening
+    ["2027-03-14", "2027-03-14T23:00:00.000Z"], // EDT, the spring-forward Sunday
+  ];
+  const clock = (instant: Date, tz: string) => new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(instant).replace(/[\u202f\u00a0]/g, " ");
+  for (const [date, iso] of cases) {
+    const s = sessionFor(AILG_R, date)!;
+    assert.equal(s.start.toISOString(), iso, `${date} instant`);
+    const label = eventStartLabel(s.start, AILG_R.timezone);
+    assert.equal(label, "7:00 PM ET", date);
+    assert.doesNotMatch(label, /MT/, "an Eastern clock is never tagged MT");
+    assert.equal(clock(s.start, "America/Denver"), "5:00 PM", `${date} converts to 5 PM Mountain`);
+    assert.equal(clock(s.start, "America/Chicago"), "6:00 PM", `${date} converts to 6 PM Central`);
+    assert.equal(clock(s.start, "America/Los_Angeles"), "4:00 PM", `${date} converts to 4 PM Pacific`);
+    // The bug: print the unconverted Eastern clock and stamp the viewer's (or a leftover) MT on it.
+    assert.notEqual(label, `${clock(s.start, "America/New_York")} MT`);
+    assert.deepEqual(fourZones(s), [
+      ["Pacific", "4 PM"],
+      ["Mountain", "5 PM"],
+      ["Central", "6 PM"],
+      ["Eastern", "7 PM"],
+    ]);
+  }
+  const half = sessionFor({ ...AILG_R, startMinute: 30 }, "2026-11-01")!;
+  assert.equal(eventStartLabel(half.start, AILG_R.timezone), "7:30 PM ET");
+  assert.equal(clock(half.start, "America/Denver"), "5:30 PM", "a half hour converts, it is not dropped at the DST boundary");
+});
+
+test("other webinar zones label their own clock, not an Eastern time with a borrowed abbreviation", () => {
+  const mountain = scheduleOf({ timezone: "America/Denver", start_time: "17:00:00", video_seconds: 3600 });
+  const central = scheduleOf({ timezone: "America/Chicago", start_time: "18:00:00", video_seconds: 3600 });
+  const edmonton = scheduleOf({ timezone: "America/Edmonton", start_time: "17:00:00", video_seconds: 3600 });
+  for (const date of ["2026-09-21", "2026-11-02", "2027-03-14"]) {
+    assert.equal(eventStartLabel(sessionFor(mountain, date)!.start, mountain.timezone), "5:00 PM MT", date);
+    assert.equal(eventStartLabel(sessionFor(central, date)!.start, central.timezone), "6:00 PM CT", date);
+    assert.equal(eventStartLabel(sessionFor(edmonton, date)!.start, edmonton.timezone), "5:00 PM MT", `${date} Edmonton wall clock, not "MT (Canada)"`);
+    const etDigits = eventStartLabel(sessionFor(mountain, date)!.start, "America/New_York");
+    assert.equal(etDigits, "7:00 PM ET");
+    assert.notEqual(eventStartLabel(sessionFor(mountain, date)!.start, mountain.timezone), "7:00 PM MT");
+  }
 });

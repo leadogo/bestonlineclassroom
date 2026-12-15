@@ -7,6 +7,7 @@ const input = "mt-2 min-h-13 w-full rounded-xl border border-line bg-room px-4 t
 /**
  * The field on the join card. `name`: the name shown in chat (optional). `email` (SPEC-phase7.md): the email they
  * registered with, required, with the name optional under it. Creates a guest seat and opens their link.
+ * `startLabel` is the clock plus the event's zone ("7:00 PM ET"), computed on the server.
  */
 export function GuestForm({ slug, sessionDate, src, rid, passthrough, live, startLabel, field = "name" }: { slug: string; sessionDate: string; src: string; rid: string | null; passthrough: Record<string, string>; live: boolean; startLabel: string; field?: "name" | "email" }) {
   const [name, setName] = useState("");
@@ -67,7 +68,7 @@ export function GuestForm({ slug, sessionDate, src, rid, passthrough, live, star
       />
       {error && <p className="mt-2 text-base text-live">{error}</p>}
       <button type="submit" disabled={busy} className="mt-4 min-h-13 w-full rounded-xl bg-brand text-lg font-bold text-white shadow-[0_6px_24px_rgba(47,124,246,0.35)] disabled:opacity-40 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/50">
-        {busy ? "Joining…" : live ? "Join now" : `Save my seat for ${startLabel} MT`}
+        {busy ? "Joining…" : live ? "Join now" : `Save my seat for ${startLabel}`}
       </button>
     </form>
   );

@@ -3,7 +3,7 @@ import { isCrawlerAgent, isScannerAgent } from "@/lib/scanner";
 import { GuestForm } from "./guest-form";
 import { WaitingCount } from "./waiting-count";
 import { resolveForSession } from "@/lib/attendees";
-import { currentOrNextSession, fourZones, roomState, scheduleOf, sessionFor } from "@/lib/daily-schedule";
+import { currentOrNextSession, eventStartLabel, fourZones, roomState, scheduleOf, sessionFor } from "@/lib/daily-schedule";
 import { PRESENCE_GRACE_MS } from "@/lib/outcomes";
 import { crowdShare } from "@/lib/crowd";
 import { getEvent } from "@/lib/events";
@@ -71,8 +71,11 @@ export default async function OpenPage({ params, searchParams }: { params: Promi
   const minutesToStart = Math.max(0, Math.round((session.start.getTime() - now.getTime()) / 60_000));
   const elapsed = Math.max(0, Math.floor((now.getTime() - session.start.getTime()) / 1000));
   const clock = `${Math.floor(elapsed / 3600)}:${String(Math.floor((elapsed % 3600) / 60)).padStart(2, "0")}`;
-  // Led by Eastern, the zone every ad and email names (the session is pinned to 7 PM ET from 1 Nov 2026).
-  const startLabel = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(session.start);
+  // The schedule line stays Eastern-led, the zone every ad and email names (pinned to 7 PM ET from 1 Nov 2026).
+  const easternClock = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(session.start);
+  // Badge and button: the event's own zone, computed on the server and passed as text. The client does not
+  // reformat it, so server and client render the same abbreviation.
+  const startLabel = eventStartLabel(session.start, event.timezone);
   const others = zones.filter(([z]) => z !== "Eastern").map(([z, t]) => `${t} ${z}`).join(" · ");
   const crowd = 1 + (event.simulated_names ?? []).length;
   let watching: number | null = null;
@@ -85,7 +88,7 @@ export default async function OpenPage({ params, searchParams }: { params: Promi
     const { data } = await db().from("link_clicks").select("registrant_id").eq("event_id", event.id).eq("session_date", session.date).eq("outcome", "countdown").eq("bot", false).gte("at", new Date(session.start.getTime() - 15 * 60_000).toISOString()).limit(2000);
     realOpeners = new Set((data ?? []).map((c) => c.registrant_id).filter(Boolean)).size;
   }
-  const when = live ? `Started ${startLabel} Eastern · you'll join at the live minute` : `${isToday ? "Today" : dayLabel} · ${startLabel} Eastern · ${others}`;
+  const when = live ? `Started ${easternClock} Eastern · you'll join at the live minute` : `${isToday ? "Today" : dayLabel} · ${easternClock} Eastern · ${others}`;
 
   return (
     <main className="min-h-screen bg-room px-4 py-8 sm:py-12">
@@ -98,7 +101,7 @@ export default async function OpenPage({ params, searchParams }: { params: Promi
               {live ? (
                 <span className="inline-flex items-center gap-1.5 rounded-md bg-live px-2 py-0.5 text-xs font-bold tracking-wide"><span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden />Now playing <span className="font-normal text-white/85 tabular-nums">{clock}</span></span>
               ) : (
-                <span className="rounded-md bg-white/15 px-2 py-0.5 text-xs font-bold backdrop-blur">Starts {isToday ? "" : `${dayLabel.split(",")[0]} `}at {startLabel} MT{isToday && minutesToStart > 0 && minutesToStart <= 180 ? ` · in ${minutesToStart} min` : ""}</span>
+                <span className="rounded-md bg-white/15 px-2 py-0.5 text-xs font-bold backdrop-blur">Starts {isToday ? "" : `${dayLabel.split(",")[0]} `}at {startLabel}{isToday && minutesToStart > 0 && minutesToStart <= 180 ? ` · in ${minutesToStart} min` : ""}</span>
               )}
               {watching !== null && <span className="text-xs text-white/85 tabular-nums">In the room now: {watching}</span>}
             </div>
