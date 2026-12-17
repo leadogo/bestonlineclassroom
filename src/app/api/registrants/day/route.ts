@@ -2,6 +2,7 @@ import { db, pageAll } from "@/lib/db";
 import { getEvent } from "@/lib/events";
 import { currentOrNextSession, scheduleOf, sessionFor } from "@/lib/daily-schedule";
 import { joinUrl } from "@/lib/registrants";
+import { optOutFlag } from "@/lib/sms-opt-out-store";
 
 export const dynamic = "force-dynamic";
 const SECRET = process.env.REGISTER_SECRET ?? "";
@@ -49,6 +50,7 @@ export async function GET(request: Request) {
     for (const a of data ?? []) live.set(String(a.registrant_id), Number(a.seconds_watched ?? 0));
   }
 
+  const optedOut = await optOutFlag();
   return Response.json(
     {
       event: { slug: event.slug, title: event.title, timezone: event.timezone },
@@ -59,6 +61,7 @@ export async function GET(request: Request) {
         first_name: r.first_name,
         email: r.email,
         phone: r.phone,
+        sms_opt_out: optedOut(r.phone),
         source: r.source,
         registered_at: r.created_at,
         blocked: Boolean(r.blocked_at),
