@@ -34,7 +34,8 @@ export type UnlockDeps = {
   on: boolean;
 };
 
-const EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+// A plain address only: no `*` or `%` (PostgREST and SQL wildcards) can reach a lookup and match another buyer.
+const EMAIL = /^[A-Za-z0-9._+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
 export const cleanEmail = (v: unknown) => (typeof v === "string" && v.trim().length <= 254 && EMAIL.test(v.trim()) ? v.trim().toLowerCase() : null);
 /** A Whop receipt as CS pastes it ("rZQlnLv3K5KgEQ" or "pay_rZQlnLv3K5KgEQ") → its payment id. */
 export const receiptPaymentId = (r: string) => (/^[A-Za-z0-9]{6,60}$/.test(r) ? `pay_${r}` : /^pay_[A-Za-z0-9]{6,60}$/.test(r) ? r : null);
@@ -65,8 +66,8 @@ export async function unlock(input: UnlockInput, deps: UnlockDeps): Promise<Unlo
 
   let status: "resent" | "granted" = "resent";
   let firstName: string;
+  const found = row;
   if (row) {
-    await deps.saveEmail(row.payment_id, email);
     firstName = await deps.firstName(row.registrant_id);
   } else {
     const reg = await deps.registrant(email);
@@ -83,7 +84,14 @@ export async function unlock(input: UnlockInput, deps: UnlockDeps): Promise<Unlo
 
   const res = await deps.send(row.payment_id, email, firstName);
   const out = { link: link(row.payment_id), payment_id: row.payment_id };
-  if (res.ok) return { status, ...out };
+  if (res.ok) {
+    // Only after a send that worked, so a mistyped ask that bounces never redirects the buyer's recording email.
+    if (found) {
+      if (found.email !== email) console.log("[fast-start] unlock moved email", { payment_id: found.payment_id, from: found.email, to: email });
+      await deps.saveEmail(found.payment_id, email);
+    }
+    return { status, ...out };
+  }
   if (res.code === 406) return { status: "suppressed", ...out, reason: `Postmark won't send to ${email}: it bounced or marked us as spam before` };
   return { status: "failed", ...out, reason: res.error ?? "the email didn't send" };
 }
@@ -106,7 +114,8 @@ export function dbUnlockDeps(env: Record<string, string | undefined>): UnlockDep
       const regs = await db().from("registrants").select("id").ilike("email", exact(email)).limit(50);
       fail("registrants", regs.error);
       const ids = (regs.data ?? []).map((r) => r.id as string);
-      const own = await db().from("purchases").select(COLUMNS).eq("product", product).ilike("email", exact(email)).returns<PurchaseRow[]>();
+      // purchases.email is only ever written lower-cased (grants and saves), so an exact match is enough.
+      const own = await db().from("purchases").select(COLUMNS).eq("product", product).eq("email", email).returns<PurchaseRow[]>();
       fail("purchases", own.error);
       const viaReg = ids.length ? await db().from("purchases").select(COLUMNS).eq("product", product).in("registrant_id", ids).returns<PurchaseRow[]>() : { data: [], error: null };
       fail("purchases", viaReg.error);

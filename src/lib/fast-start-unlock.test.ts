@@ -107,8 +107,10 @@ test("Postmark 406 → suppressed, other failures → failed; the link comes bac
   assert.equal(s.status, "suppressed");
   assert.match(s.reason!, /bounced or marked us as spam/);
   assert.ok(s.link);
-  const f = await unlock(ask("jane@x.com"), fake([row({ payment_id: "pay_abc123" })], { sendOk: false }).deps);
+  const failed = fake([row({ payment_id: "pay_abc123" })], { sendOk: false });
+  const f = await unlock(ask("typo@x.com"), failed.deps);
   assert.deepEqual([f.status, Boolean(f.link)], ["failed", true]);
+  assert.deepEqual(failed.saved, [], "a send that failed never moves the buyer's stored address");
 });
 
 test("switched off: nothing read, written or sent", async () => {
@@ -121,7 +123,9 @@ test("bad input throws; emails and receipts are cleaned", async () => {
   await assert.rejects(unlock({ ...ask("jane@x.com"), product: "nope" }, fake([]).deps));
   await assert.rejects(unlock(ask("not-an-email"), fake([]).deps));
   assert.equal(cleanEmail(" Jane_Doe@X.com "), "jane_doe@x.com");
-  for (const bad of ["", "a@b", "a b@c.com", "<a@b.com>", 3, null]) assert.equal(cleanEmail(bad), null, String(bad));
+  // `*` and `%` are wildcards in PostgREST / SQL: "*@*.com" must never reach a lookup and match another buyer.
+  for (const bad of ["", "a@b", "a b@c.com", "<a@b.com>", "*@*.com", "jane*@gmail.com", "a%@b.com", "a@b*.com", 3, null]) assert.equal(cleanEmail(bad), null, String(bad));
+  assert.equal(cleanEmail("o'neil+fs@mail.co.uk"), "o'neil+fs@mail.co.uk");
   assert.equal(receiptPaymentId("rZQlnLv3K5KgEQ"), "pay_rZQlnLv3K5KgEQ");
   assert.equal(receiptPaymentId("pay_rZQlnLv3K5KgEQ"), "pay_rZQlnLv3K5KgEQ");
   assert.equal(receiptPaymentId("pay_x'); drop"), null);
