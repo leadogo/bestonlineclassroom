@@ -82,9 +82,10 @@ export async function unlock(input: UnlockInput, deps: UnlockDeps): Promise<Unlo
   }
 
   const res = await deps.send(row.payment_id, email, firstName);
-  if (res.ok) return { status, link: link(row.payment_id), payment_id: row.payment_id };
-  if (res.code === 406) return { status: "suppressed", link: link(row.payment_id), payment_id: row.payment_id, reason: `Postmark won't send to ${email}: it bounced or marked us as spam before` };
-  return { status: "failed", link: link(row.payment_id), payment_id: row.payment_id, reason: res.error ?? "the email didn't send" };
+  const out = { link: link(row.payment_id), payment_id: row.payment_id };
+  if (res.ok) return { status, ...out };
+  if (res.code === 406) return { status: "suppressed", ...out, reason: `Postmark won't send to ${email}: it bounced or marked us as spam before` };
+  return { status: "failed", ...out, reason: res.error ?? "the email didn't send" };
 }
 
 /** `%` and `_` are wildcards to ilike; an address like jane_doe@x.com must match only itself. */

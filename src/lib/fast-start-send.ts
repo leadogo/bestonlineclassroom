@@ -23,12 +23,13 @@ export async function sendFastStartWelcome(paymentId: string, copyTo?: string): 
   if (row.error || !row.data?.registrant_id) return "skipped";
   const reg = await db().from("registrants").select("first_name, email").eq("id", row.data.registrant_id).maybeSingle();
   const to = (row.data.email as string | null) ?? reg.data?.email;
+  const first = reg.data?.first_name ?? "";
   if (reg.error || !to) return "skipped";
   const claim = await db().from("purchases").update({ welcome_sent_at: new Date().toISOString() }).eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).is("welcome_sent_at", null).select("id");
   if (claim.error || !claim.data?.length) return "skipped";
-  const res = await sendWelcomeTo(paymentId, to, reg.data?.first_name ?? "");
+  const res = await sendWelcomeTo(paymentId, to, first);
   if (res.ok) {
-    if (copyTo) console.log("[fast-start] copy", copyTo, (await sendWelcomeTo(paymentId, copyTo, reg.data?.first_name ?? "")).ok ? "sent" : "failed");
+    if (copyTo) console.log("[fast-start] copy", copyTo, (await sendWelcomeTo(paymentId, copyTo, first)).ok ? "sent" : "failed");
     return "sent";
   }
   console.error("[fast-start] welcome failed", { paymentId, error: res.error });
