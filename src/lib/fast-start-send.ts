@@ -9,20 +9,26 @@ import { accessToken, fastStartOn, fastStartRecording, fastStartUrl, fastStartWe
 import { sendEmail } from "./postmark.ts";
 import { toHtml } from "./reminders.ts";
 
+/** The welcome email for one purchase, to any address, with no claim: the webhook's send (below) and Larry's resend
+ * (fast-start-unlock.ts) both go through here, so the email and its link are the same. */
+export function sendWelcomeTo(paymentId: string, to: string, firstName: string) {
+  const w = fastStartWelcome(firstName, fastStartUrl(accessToken(paymentId, process.env.FAST_START_SECRET ?? "")));
+  return sendEmail({ to, subject: w.subject, text: w.text, html: withLogo(toHtml(w.text)), tag: "fast-start-welcome", trackLinks: false });
+}
+
 /** `copyTo`: one identical copy to a teammate after the buyer's send (the resend script's --copy). */
 export async function sendFastStartWelcome(paymentId: string, copyTo?: string): Promise<"sent" | "off" | "skipped" | "failed"> {
   if (!fastStartOn(process.env)) return "off";
-  const row = await db().from("purchases").select("registrant_id").eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).maybeSingle();
+  const row = await db().from("purchases").select("registrant_id, email").eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).maybeSingle();
   if (row.error || !row.data?.registrant_id) return "skipped";
   const reg = await db().from("registrants").select("first_name, email").eq("id", row.data.registrant_id).maybeSingle();
-  if (reg.error || !reg.data?.email) return "skipped";
+  const to = (row.data.email as string | null) ?? reg.data?.email;
+  if (reg.error || !to) return "skipped";
   const claim = await db().from("purchases").update({ welcome_sent_at: new Date().toISOString() }).eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).is("welcome_sent_at", null).select("id");
   if (claim.error || !claim.data?.length) return "skipped";
-  const w = fastStartWelcome(reg.data.first_name ?? "", fastStartUrl(accessToken(paymentId, process.env.FAST_START_SECRET ?? "")));
-  const email = { subject: w.subject, text: w.text, html: withLogo(toHtml(w.text)), tag: "fast-start-welcome", trackLinks: false as const };
-  const res = await sendEmail({ ...email, to: reg.data.email });
+  const res = await sendWelcomeTo(paymentId, to, reg.data?.first_name ?? "");
   if (res.ok) {
-    if (copyTo) console.log("[fast-start] copy", copyTo, (await sendEmail({ ...email, to: copyTo })).ok ? "sent" : "failed");
+    if (copyTo) console.log("[fast-start] copy", copyTo, (await sendWelcomeTo(paymentId, copyTo, reg.data?.first_name ?? "")).ok ? "sent" : "failed");
     return "sent";
   }
   console.error("[fast-start] welcome failed", { paymentId, error: res.error });
@@ -53,10 +59,13 @@ export async function buyerSession(registrantId: string | null) {
 export async function sendFastStartRecordings(now: Date, dry = false) {
   const out = { sent: 0, waiting: 0, failed: 0, noVideo: [] as string[], due: [] as string[] };
   if (!fastStartOn(process.env)) return { ...out, off: true };
-  const rows = await db().from("purchases").select("payment_id, registrant_id").eq("status", "succeeded").is("refunded_at", null).not("welcome_sent_at", "is", null).is("recording_sent_at", null).limit(200);
+  // Whop sales only: a free grant from Larry (MAR-34) gets no recording email; the recording shows on its page.
+  const rows = await db().from("purchases").select("payment_id, registrant_id, email").eq("status", "succeeded").eq("source", "whop").is("refunded_at", null).not("welcome_sent_at", "is", null).is("recording_sent_at", null).limit(200);
   if (rows.error) throw rows.error;
-  for (const { payment_id: paymentId, registrant_id } of rows.data ?? []) {
-    const b = await buyerSession(registrant_id);
+  for (const { payment_id: paymentId, registrant_id, email } of rows.data ?? []) {
+    const found = await buyerSession(registrant_id);
+    // A resend to a corrected address (MAR-34) stored it on the purchase; the recording follows it.
+    const b = found && email ? { ...found, email: email as string } : found;
     const state = b?.email ? recordingState(b.availableAt, b.videoUrl, now) : "waiting";
     if (state === "waiting") { out.waiting++; continue; }
     if (state === "no-video") { out.noVideo.push(paymentId); continue; }

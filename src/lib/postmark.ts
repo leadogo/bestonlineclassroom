@@ -11,7 +11,7 @@ export function postmarkConfigured(): boolean {
 
 export type Attachment = { name: string; content: string; contentType: string };
 
-export async function sendEmail(input: { to: string; subject: string; text: string; html: string; tag?: string; attachments?: Attachment[]; trackLinks?: false }): Promise<{ ok: boolean; error?: string }> {
+export async function sendEmail(input: { to: string; subject: string; text: string; html: string; tag?: string; attachments?: Attachment[]; trackLinks?: false }): Promise<{ ok: boolean; error?: string; code?: number }> {
   if (!postmarkConfigured()) return { ok: false, error: "not_configured" };
   try {
     const res = await fetch("https://api.postmarkapp.com/email", {
@@ -33,7 +33,8 @@ export async function sendEmail(input: { to: string; subject: string; text: stri
       signal: AbortSignal.timeout(15_000),
     });
     const j = (await res.json().catch(() => ({}))) as { ErrorCode?: number; Message?: string };
-    if (!res.ok || (j.ErrorCode ?? 0) !== 0) return { ok: false, error: j.Message ?? `HTTP ${res.status}` };
+    // `code`: Postmark's ErrorCode (406 = an inactive recipient: bounced or marked us as spam before).
+    if (!res.ok || (j.ErrorCode ?? 0) !== 0) return { ok: false, error: j.Message ?? `HTTP ${res.status}`, ...(j.ErrorCode ? { code: j.ErrorCode } : {}) };
     return { ok: true };
   } catch (err) {
     return { ok: false, error: String(err) };

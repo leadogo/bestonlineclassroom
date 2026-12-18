@@ -24,7 +24,7 @@ export async function GET(request: Request) {
   let data: Row[];
   try {
     data = await pageAll<Row>((from, to) =>
-      db().from("purchases").select("product, status, refunded_at, purchased_at, created_at, registrant:registrants(attribution)").eq("product", product).eq("status", "succeeded").is("refunded_at", null).order("id").range(from, to) as unknown as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>,
+      db().from("purchases").select("product, status, refunded_at, purchased_at, created_at, registrant:registrants(attribution)").eq("product", product).eq("status", "succeeded").eq("source", "whop").is("refunded_at", null).order("id").range(from, to) as unknown as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>,
     );
   } catch {
     return Response.json({ error: "Lookup failed" }, { status: 500 });
