@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 /** Paid, unrefunded kit purchases with purchased_at in [from, to), with the registrant's name and email. */
 async function sales(from: Date, to: Date): Promise<KitSaleRow[]> {
-  const r = await db().from("purchases").select("payment_id, purchased_at, registrants(first_name, email)").eq("status", "succeeded").is("refunded_at", null).gte("purchased_at", from.toISOString()).lt("purchased_at", to.toISOString());
+  const r = await db().from("purchases").select("payment_id, purchased_at, registrants(first_name, email)").eq("status", "succeeded").eq("source", "whop").is("refunded_at", null).gte("purchased_at", from.toISOString()).lt("purchased_at", to.toISOString());
   if (r.error) throw r.error;
   return (r.data ?? []).map((x) => {
     const reg = (Array.isArray(x.registrants) ? x.registrants[0] : x.registrants) as { first_name?: string | null; email?: string | null } | null;

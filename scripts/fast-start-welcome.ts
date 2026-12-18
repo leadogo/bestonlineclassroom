@@ -7,7 +7,7 @@ const args = process.argv.slice(2);
 const copyAt = args.indexOf("--copy");
 const copyTo = copyAt >= 0 ? args.splice(copyAt, 2)[1] : undefined;
 const only = args[0];
-const q = db().from("purchases").select("payment_id").eq("status", "succeeded").is("refunded_at", null).is("welcome_sent_at", null);
+const q = db().from("purchases").select("payment_id").eq("status", "succeeded").eq("source", "whop").is("refunded_at", null).is("welcome_sent_at", null);
 const { data, error } = only ? await q.eq("payment_id", only) : await q;
 if (error) throw new Error(error.message);
 for (const { payment_id } of data ?? []) console.log(payment_id, await sendFastStartWelcome(payment_id, copyTo));
