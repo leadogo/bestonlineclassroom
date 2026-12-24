@@ -2,6 +2,7 @@ import { db, pageAll } from "@/lib/db";
 import { INTEL_CHANNEL, postNotice } from "@/lib/slack";
 import { pushNotice } from "@/lib/notices";
 import { activeCampaignConfigured, addTag, api } from "@/lib/activecampaign";
+import { isBlackoutDate } from "@/lib/daily-schedule";
 import { type PushOutcome, GROUP_TAGS, GROUPS, HOLD_DAYS, HOT_DAILY_CAP, HOT_TAGS, PUSH_TODAY_TAG, REENGAGEMENT_AUTOMATION, easternDate, groupFor, isPushMinute, pickHot, pickToday, smallestGroup } from "@/lib/push-day";
 
 export const dynamic = "force-dynamic";
@@ -57,6 +58,7 @@ export async function GET(request: Request) {
   const force = q.get("force") === "1";
   const now = new Date();
   const { date } = easternDate(now);
+  if (isBlackoutDate(date)) return Response.json({ skipped: "blackout", date });
   const forced = Number(q.get("group"));
   // `?group=N` previews another group; it never pushes one out of turn.
   const group = dry && forced >= 1 && forced <= GROUPS ? forced : groupFor(date);

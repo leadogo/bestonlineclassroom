@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { zoned } from "./tz.ts";
-import { AILG_R, currentOrNextSession, eventStartLabel, fourZones, nextSession, pickRunningOrNext, replayOpensAt, roomState, scheduleOf, sessionFor } from "./daily-schedule.ts";
+import { AILG_R, BLACKOUT_DATES, currentOrNextSession, eventStartLabel, fourZones, holidayNotice, isBlackoutDate, isBlackoutNow, liveVideoAllowed, nextSession, pickRunningOrNext, replayOpensAt, roomState, scheduleOf, sessionFor, signupSession } from "./daily-schedule.ts";
 
 test("replayOpensAt: the later of the session's end and the local opening time; blank means the end", () => {
   const s = sessionFor(AILG_R, "2026-09-21")!;
@@ -166,4 +166,77 @@ test("other webinar zones label their own clock, not an Eastern time with a borr
     assert.equal(etDigits, "7:00 PM ET");
     assert.notEqual(eventStartLabel(sessionFor(mountain, date)!.start, mountain.timezone), "7:00 PM MT");
   }
+});
+
+test("holiday blackout dates are the four Eastern calendar days William approved", () => {
+  assert.deepEqual([...BLACKOUT_DATES], ["2026-12-24", "2026-12-25", "2026-12-31", "2027-01-01"]);
+  for (const d of BLACKOUT_DATES) assert.equal(isBlackoutDate(d), true, d);
+  assert.equal(isBlackoutDate("2026-12-23"), false);
+  assert.equal(isBlackoutDate("2026-12-26"), false);
+  assert.equal(isBlackoutDate("2027-01-02"), false);
+  assert.equal(isBlackoutNow(mt(2026, 12, 24, 0, 0)), true, "midnight ET on Christmas Eve");
+  assert.equal(isBlackoutNow(mt(2026, 12, 24, 23, 59)), true);
+  assert.equal(isBlackoutNow(mt(2026, 12, 26, 0, 0)), false);
+  assert.equal(isBlackoutNow(new Date("2026-12-25T04:59:00Z")), true, "11:59 PM ET on Dec 24");
+  assert.equal(isBlackoutNow(new Date("2026-12-25T05:00:00Z")), true, "midnight ET on Dec 25");
+});
+
+test("nextSession skips blackout dates; sessionFor still returns the stored holiday session", () => {
+  assert.equal(nextSession(S, mt(2026, 12, 23, 18, 59)).date, "2026-12-23", "before 7 PM on the 23rd: tonight");
+  assert.equal(nextSession(S, mt(2026, 12, 23, 19, 0)).date, "2026-12-26", "7 PM on the 23rd rolls past Christmas Eve and Christmas");
+  assert.equal(nextSession(S, mt(2026, 12, 24, 14, 0)).date, "2026-12-26");
+  assert.equal(nextSession(S, mt(2026, 12, 25, 20, 0)).date, "2026-12-26");
+  assert.equal(nextSession(S, mt(2026, 12, 30, 19, 0)).date, "2027-01-02", "New Year's Eve rolls past Dec 31 and Jan 1");
+  assert.equal(nextSession(S, mt(2026, 12, 31, 12, 0)).date, "2027-01-02");
+  assert.equal(nextSession(S, mt(2027, 1, 1, 21, 0)).date, "2027-01-02");
+  assert.equal(sessionFor(S, "2026-12-24")?.date, "2026-12-24", "existing registrants keep their stored date");
+  assert.equal(sessionFor(S, "2026-12-25")?.date, "2026-12-25");
+  assert.equal(sessionFor(S, "2026-12-31")?.date, "2026-12-31");
+  assert.equal(sessionFor(S, "2027-01-01")?.date, "2027-01-01");
+});
+
+test("currentOrNextSession treats blackout nights as not running, so reminders skip them", () => {
+  assert.equal(currentOrNextSession(S, mt(2026, 12, 24, 19, 4)).date, "2026-12-26", "7:04 PM ET on Christmas Eve is not tonight's session");
+  assert.equal(currentOrNextSession(S, mt(2026, 12, 24, 18, 0)).date, "2026-12-26");
+  assert.equal(currentOrNextSession(S, mt(2026, 12, 25, 19, 30)).date, "2026-12-26");
+  assert.equal(currentOrNextSession(S, mt(2026, 12, 31, 19, 10)).date, "2027-01-02");
+  assert.equal(currentOrNextSession(S, mt(2027, 1, 1, 19, 10)).date, "2027-01-02");
+  assert.equal(currentOrNextSession(S, mt(2026, 12, 26, 19, 4)).date, "2026-12-26", "the next valid night still runs");
+  assert.equal(roomState(S, mt(2026, 12, 24, 19, 30)).state, "countdown", "undated room state is the next valid session, not live");
+  assert.equal(roomState(S, mt(2026, 12, 24, 19, 30)).session.date, "2026-12-26");
+});
+
+test("signupSession rolls a submitted blackout date forward; register and purchase share this", () => {
+  const at = mt(2026, 12, 23, 12, 0);
+  assert.equal(signupSession(S, "2026-12-24", at).date, "2026-12-23", "invalid blackout date rolls to nextSession() from now");
+  assert.equal(signupSession(S, "2026-12-24", mt(2026, 12, 23, 19, 0)).date, "2026-12-26");
+  assert.equal(signupSession(S, "2026-12-25", mt(2026, 12, 24, 14, 0)).date, "2026-12-26");
+  assert.equal(signupSession(S, "2026-12-31", mt(2026, 12, 30, 19)).date, "2027-01-02");
+  assert.equal(signupSession(S, "2027-01-01", mt(2026, 12, 31, 12)).date, "2027-01-02");
+  assert.equal(signupSession(S, "2026-12-26", at).date, "2026-12-26", "a valid date is kept");
+  assert.equal(signupSession(S, null, at).date, "2026-12-23");
+});
+
+test("live video is blocked on blackout Eastern dates; replay stays open", () => {
+  const eve = mt(2026, 12, 24, 19, 30);
+  const christmas = mt(2026, 12, 25, 12, 0);
+  const next = mt(2026, 12, 26, 19, 30);
+  assert.equal(liveVideoAllowed(eve), false);
+  assert.equal(liveVideoAllowed(eve, null), false);
+  assert.equal(liveVideoAllowed(eve, "replay"), true);
+  assert.equal(liveVideoAllowed(christmas, "replay"), true);
+  assert.equal(liveVideoAllowed(mt(2026, 12, 31, 20), "live"), false);
+  assert.equal(liveVideoAllowed(mt(2027, 1, 1, 20)), false);
+  assert.equal(liveVideoAllowed(next), true);
+  assert.equal(liveVideoAllowed(next, "replay"), true);
+});
+
+test("holiday notice uses William's approved wording and the next valid session", () => {
+  const next = nextSession(S, mt(2026, 12, 24, 19, 0));
+  const text = holidayNotice(next, S.timezone);
+  assert.equal(next.date, "2026-12-26");
+  assert.match(text, /^We're off for the holidays — no training session on Dec 24–25 or Dec 31–Jan 1\. Our next training session is /);
+  assert.match(text, /Saturday, December 26/);
+  assert.match(text, /7:00 PM ET/);
+  assert.doesNotMatch(text, /\blive\b/i);
 });

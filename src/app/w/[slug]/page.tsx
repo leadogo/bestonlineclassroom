@@ -2,8 +2,9 @@ import { notFound, redirect } from "next/navigation";
 import { isCrawlerAgent, isScannerAgent } from "@/lib/scanner";
 import { GuestForm } from "./guest-form";
 import { WaitingCount } from "./waiting-count";
+import { HolidayNotice } from "@/components/room/HolidayNotice";
 import { resolveForSession } from "@/lib/attendees";
-import { currentOrNextSession, eventStartLabel, fourZones, roomState, scheduleOf, sessionFor } from "@/lib/daily-schedule";
+import { currentOrNextSession, eventStartLabel, fourZones, isBlackoutNow, nextSession, roomState, scheduleOf, signupSession } from "@/lib/daily-schedule";
 import { PRESENCE_GRACE_MS } from "@/lib/outcomes";
 import { crowdShare } from "@/lib/crowd";
 import { getEvent } from "@/lib/events";
@@ -34,7 +35,12 @@ export default async function OpenPage({ params, searchParams }: { params: Promi
 
   const one = (k: string) => (Array.isArray(sp[k]) ? (sp[k] as string[])[0] : (sp[k] as string | undefined)) ?? "";
   const schedule = scheduleOf(event);
-  const sessionDate = sessionFor(schedule, one("sd"))?.date ?? currentOrNextSession(schedule).date;
+  const nowClock = new Date();
+  // Holiday blackout: show the notice and create no guest seats, including a known identity that would otherwise get a new row.
+  if (isBlackoutNow(nowClock)) {
+    return <HolidayNotice logoUrl={event.logo_url} next={nextSession(schedule, nowClock)} timezone={event.timezone} />;
+  }
+  const sessionDate = signupSession(schedule, one("sd") || null, nowClock).date;
   const srcRaw = one("src");
   const src = (["legacy", "skool", "sms", "email"].includes(srcRaw) ? srcRaw : !srcRaw ? "skool" : "guest") as "legacy" | "skool" | "sms" | "email" | "guest";
   const email = normalizeEmail(one("e"));

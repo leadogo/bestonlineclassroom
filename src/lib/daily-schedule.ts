@@ -19,6 +19,11 @@ export type Schedule = {
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 const runsOn = (s: Schedule, weekday: number) => (s.days && s.days.length ? s.days : ALL_DAYS).includes(weekday);
 
+/** Eastern calendar dates with no training session (William, Dec 2026 holidays). */
+export const BLACKOUT_DATES: readonly string[] = ["2026-12-24", "2026-12-25", "2026-12-31", "2027-01-01"];
+const BLACKOUT = new Set(BLACKOUT_DATES);
+const EASTERN = "America/New_York";
+
 export type Session = {
   start: Date;
   end: Date;
@@ -44,6 +49,26 @@ export function localDate(s: Schedule, d: Date): string {
   return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
 }
 
+/** YYYY-MM-DD in America/New_York, the zone the holiday blackout is keyed on. */
+export function easternCalendarDate(now: Date = new Date()): string {
+  const p = partsInTz(now, EASTERN);
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
+}
+
+export function isBlackoutDate(date: string | null | undefined): boolean {
+  return Boolean(date && BLACKOUT.has(date));
+}
+
+/** True when `now` falls on a blackout Eastern calendar date, whatever the clock time. */
+export function isBlackoutNow(now: Date = new Date()): boolean {
+  return isBlackoutDate(easternCalendarDate(now));
+}
+
+/** A session is blacked out when its local date or its Eastern calendar date is a holiday. */
+export function isBlackoutSession(session: Session): boolean {
+  return isBlackoutDate(session.date) || isBlackoutDate(easternCalendarDate(session.start));
+}
+
 function sessionAt(s: Schedule, year: number, month: number, day: number): Session {
   const start = zoned(year, month, day, s.startHour, s.startMinute, s.timezone);
   return { start, end: new Date(start.getTime() + s.seconds * 1000), date: localDate(s, start) };
@@ -55,9 +80,10 @@ function sessionAt(s: Schedule, year: number, month: number, day: number): Sessi
  */
 export function nextSession(s: Schedule, now: Date = new Date()): Session {
   const p = partsInTz(now, s.timezone);
-  for (let add = 0; add < 8; add++) {
+  for (let add = 0; add < 16; add++) {
     const c = sessionAt(s, p.year, p.month, p.day + add);
     if (!runsOn(s, partsInTz(c.start, s.timezone).weekday)) continue;
+    if (isBlackoutSession(c)) continue;
     if (add === 0 && now.getTime() >= c.start.getTime()) continue;
     return c;
   }
@@ -72,14 +98,36 @@ export function sessionFor(s: Schedule, date: string | null | undefined): Sessio
   return runsOn(s, partsInTz(c.start, s.timezone).weekday) ? c : null;
 }
 
-/** The session in progress right now (today's, or yesterday's still running past midnight), otherwise the next one. */
+/** The session in progress right now (today's, or yesterday's still running past midnight), otherwise the next one. Blackout nights are treated as not running. */
 export function currentOrNextSession(s: Schedule, now: Date = new Date()): Session {
   const running = (d: Session | null) => Boolean(d && d.start.getTime() <= now.getTime() && now.getTime() < d.end.getTime());
   const tonight = sessionFor(s, localDate(s, now));
-  if (running(tonight)) return tonight!;
+  if (tonight && running(tonight) && !isBlackoutSession(tonight)) return tonight;
   const yesterday = sessionFor(s, localDate(s, new Date(now.getTime() - 86_400_000)));
-  if (running(yesterday)) return yesterday!;
+  if (yesterday && running(yesterday) && !isBlackoutSession(yesterday)) return yesterday;
   return nextSession(s, now);
+}
+
+/**
+ * The session a new signup or guest seat may be booked onto. A submitted blackout date is treated as invalid
+ * and rolls forward to `nextSession()`, the same as a missing or malformed date. `sessionFor()` stays unchanged
+ * so existing registrants keep the date already stored on their row.
+ */
+export function signupSession(s: Schedule, date: string | null | undefined, now: Date = new Date()): Session {
+  const found = sessionFor(s, date);
+  if (found && !isBlackoutSession(found)) return found;
+  return nextSession(s, now);
+}
+
+/** Live playback is closed on a blackout Eastern date; `kind=replay` stays open. */
+export function liveVideoAllowed(now: Date = new Date(), kind?: string | null): boolean {
+  return kind === "replay" || !isBlackoutNow(now);
+}
+
+/** William's approved holiday wording. `next` is the next valid training session. */
+export function holidayNotice(next: Session, timezone: string): string {
+  const day = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "long", month: "long", day: "numeric" }).format(next.start);
+  return `We're off for the holidays — no training session on Dec 24–25 or Dec 31–Jan 1. Our next training session is ${day} at ${eventStartLabel(next.start, timezone)}.`;
 }
 
 /**

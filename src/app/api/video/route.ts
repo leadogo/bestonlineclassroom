@@ -1,4 +1,5 @@
 import { registrantByToken } from "@/lib/attendees";
+import { liveVideoAllowed } from "@/lib/daily-schedule";
 import { TOKEN_RE } from "@/lib/registrants";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +14,7 @@ export async function GET(request: Request) {
   if (!TOKEN_RE.test(token)) return Response.json({ error: "Bad token" }, { status: 400 });
   const r = await registrantByToken(token).catch(() => null);
   if (!r || !r.event.video_url) return Response.json({ error: "Not found" }, { status: 404 });
+  if (!liveVideoAllowed(new Date(), q.get("kind"))) return Response.json({ error: "Unavailable" }, { status: 403 });
   if (q.get("kind") === "replay" && r.replay_opened_at && r.event.replay_hours > 0) {
     const expiresAt = new Date(r.replay_opened_at).getTime() + r.event.replay_hours * 3_600_000;
     if (Date.now() >= expiresAt) return Response.json({ error: "Expired" }, { status: 410 });
