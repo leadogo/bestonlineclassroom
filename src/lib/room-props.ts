@@ -1,7 +1,7 @@
 // Everything the room page hands the browser, computed once on the server: the state and the instants (so the
 // phone's clock never decides the offset), the video, the finished CTA link, the names for the people panel.
 // A preview (`?at=<seconds>` with `key=<PREVIEW_KEY>` or a signed-in team member) forces the live state there.
-import { fourZones, roomState, scheduleOf } from "./daily-schedule.ts";
+import { fourZones, isBlackoutNow, nextSession, roomState, scheduleOf, type Session } from "./daily-schedule.ts";
 import { ctaHref } from "./cta.ts";
 import type { EventRow } from "./events.ts";
 import type { Registrant } from "./attendees.ts";
@@ -40,7 +40,7 @@ export type RoomProps = {
 };
 
 /** `rejoinDate` is set when an old link is used for a later session: the caller moves the registrant to that date. */
-export type RoomOutcome = { kind: "room"; props: RoomProps; rejoinDate?: string } | { kind: "ended"; to: string };
+export type RoomOutcome = { kind: "room"; props: RoomProps; rejoinDate?: string } | { kind: "ended"; to: string } | { kind: "holiday"; next: Session };
 
 /** A link is good for as long as the webinar runs: an old session's link joins the session running now, or waits for the next one. The end page only within a day of the person's own session. */
 const REJOIN_AFTER_MS = 24 * 3600_000;
@@ -51,6 +51,9 @@ export function buildRoom(event: EventRow, r: Registrant, sp: Record<string, str
   const schedule = scheduleOf(event);
   const seconds = event.video_seconds ?? 0;
   const preview = /^\d+$/.test(one("at")) && ((Boolean(PREVIEW_KEY) && one("key") === PREVIEW_KEY) || Boolean(opts.team));
+
+  // Holiday blackout is keyed on today's Eastern date and runs before rejoin, so a visit never rewrites session_date.
+  if (isBlackoutNow(now)) return { kind: "holiday", next: nextSession(schedule, now) };
 
   let rs = roomState(schedule, now, r.session_date);
   let rejoinDate: string | undefined;

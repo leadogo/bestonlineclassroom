@@ -4,6 +4,7 @@ import { after } from "next/server";
 import { db } from "@/lib/db";
 import { Room } from "@/components/room/Room";
 import { Removed } from "@/components/room/Removed";
+import { HolidayNotice } from "@/components/room/HolidayNotice";
 import { everGhosted, registrantByToken } from "@/lib/attendees";
 import { getTeamMember } from "@/lib/auth";
 import { TOKEN_RE } from "@/lib/registrants";
@@ -84,6 +85,11 @@ export default async function JoinPage({ params, searchParams }: { params: Promi
   }
   const outcome = buildRoom(r.event, r, sp, new Date(), { team });
   const src = typeof sp.src === "string" ? sp.src : null;
+  // Blackout is keyed on today's Eastern date and runs before rejoin, so session_date is never rewritten and room_join is skipped.
+  if (outcome.kind === "holiday") {
+    after(() => logClick({ path: "j", outcome: "holiday", token, registrantId: r.id, eventId: r.event_id, sessionDate: r.session_date, src, userAgent: ua, bot: scanner, ip }));
+    return <HolidayNotice logoUrl={r.event.logo_url} next={outcome.next} timezone={r.event.timezone} />;
+  }
   if (outcome.kind === "ended") {
     after(() => logClick({ path: "j", outcome: "ended", token, registrantId: r.id, eventId: r.event_id, sessionDate: r.session_date, src, userAgent: ua, bot: scanner, ip }));
     redirect(outcome.to);

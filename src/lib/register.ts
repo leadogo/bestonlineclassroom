@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { sendConfirmation } from "@/lib/mailer";
 import { tagNow } from "@/lib/tagging";
 import { getEvent, type EventRow } from "@/lib/events";
-import { nextSession, scheduleOf, sessionFor, type Session } from "@/lib/daily-schedule";
+import { scheduleOf, signupSession, type Session } from "@/lib/daily-schedule";
 import { emailHash, isTestIdentity, newToken, type RegisterInput } from "@/lib/registrants";
 
 export type Registered = { ok: true; id: string; token: string; event: EventRow; session: Session; created: boolean } | { ok: false; status: 404 | 500; error: string };
@@ -15,7 +15,7 @@ export async function register(input: RegisterInput): Promise<Registered> {
   const event = await getEvent(input.event).catch(() => null);
   if (!event) return { ok: false, status: 404, error: "Unknown event" };
   const schedule = scheduleOf(event);
-  const session = sessionFor(schedule, input.session_date) ?? nextSession(schedule);
+  const session = signupSession(schedule, input.session_date);
 
   const existing = await db().from("registrants").select("id, token").eq("event_id", event.id).eq("session_date", session.date).eq("email", input.email).maybeSingle();
   if (existing.error) return { ok: false, status: 500, error: "Lookup failed" };

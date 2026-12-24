@@ -1,5 +1,6 @@
 import { createGuest, type GuestSource } from "@/lib/attendees";
 import { cleanName } from "@/lib/chat-filter";
+import { scheduleOf, signupSession } from "@/lib/daily-schedule";
 import { getEvent } from "@/lib/events";
 import { emailHash, isTestIdentity, nameFromEmail, normalizeEmail } from "@/lib/registrants";
 
@@ -20,10 +21,11 @@ export async function POST(request: Request) {
   } catch {
     return Response.json({ error: "Invalid request." }, { status: 400 });
   }
-  const session_date = String(b.session_date ?? "");
-  if (!DATE_RE.test(session_date)) return Response.json({ error: "Invalid session." }, { status: 422 });
+  const submitted = String(b.session_date ?? "");
+  if (!DATE_RE.test(submitted)) return Response.json({ error: "Invalid session." }, { status: 422 });
   const event = await getEvent(String(b.slug ?? "")).catch(() => null);
   if (!event) return Response.json({ error: "Unknown event." }, { status: 404 });
+  const session_date = signupSession(scheduleOf(event), submitted).date;
   const email = normalizeEmail(b.email);
   if (event.open_link_field === "email" && !email) return Response.json({ error: "Enter the email you registered with." }, { status: 422 });
   const typed = cleanName(String(b.first_name ?? ""));

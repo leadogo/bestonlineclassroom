@@ -28,3 +28,22 @@ test("an old link joins the session running now, waits for the next one after a 
   const nextDay = buildRoom(event, reg("2026-09-21"), {}, mt(2026, 9, 22, 21, 0));
   assert.equal(nextDay.kind, "room", "more than a day later: the next session's countdown");
 });
+
+test("on a blackout Eastern date the room is closed before rejoin, so session_date is never rewritten", () => {
+  const liveWouldRejoin = buildRoom(event, reg("2026-12-20"), {}, mt(2026, 12, 24, 17, 30));
+  assert.equal(liveWouldRejoin.kind, "holiday");
+  if (liveWouldRejoin.kind === "holiday") {
+    assert.equal(liveWouldRejoin.next.date, "2026-12-26");
+    assert.equal("rejoinDate" in liveWouldRejoin, false);
+  }
+  const ownNight = buildRoom(event, reg("2026-12-24"), {}, mt(2026, 12, 24, 17, 30));
+  assert.equal(ownNight.kind, "holiday", "a registrant dated Christmas Eve still sees the holiday notice, not the room");
+  const preview = buildRoom(event, reg("2026-12-24"), { at: "30", key: "nope" }, mt(2026, 12, 25, 12, 0), { team: true });
+  assert.equal(preview.kind, "holiday", "preview does not play the recording on a holiday");
+  const newYear = buildRoom(event, reg("2026-12-30"), {}, mt(2026, 12, 31, 18, 0));
+  assert.equal(newYear.kind, "holiday");
+  if (newYear.kind === "holiday") assert.equal(newYear.next.date, "2027-01-02");
+  const after = buildRoom(event, reg("2026-12-24"), {}, mt(2026, 12, 26, 17, 30));
+  assert.equal(after.kind, "room", "the next valid night the old link can rejoin");
+  if (after.kind === "room") assert.equal(after.rejoinDate, "2026-12-26");
+});

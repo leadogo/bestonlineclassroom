@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { HOT_DAILY_CAP, pushTripwire, groupFor, isPushDay, isPushMinute, pickHot, pickToday, smallestGroup } from "./push-day.ts";
+import { isBlackoutDate } from "./daily-schedule.ts";
 
 test("groups run in order Mon–Thu from Nov 2 2026 and come back exactly 14 days later", () => {
   assert.equal(groupFor("2026-11-02"), 1); // Mon
@@ -76,6 +77,19 @@ test("edges: the push window is 17:47–17:55 ET; a cap of 0 invites nobody; two
   const r = pickHot([{ id: "a", watched40: true }, { id: "b", watched40: true }], new Map([["b", ["2026-10-20", "2026-10-27"]]]), new Set(["b"]), new Map(), "2026-11-10", 0);
   assert.deepEqual(r.first, []);
   assert.deepEqual(r.graduate, ["b"]);
+});
+
+test("Thu Dec 24 and Thu Dec 31 2026 are push days that the holiday blackout must skip", () => {
+  assert.equal(isPushDay("2026-12-24"), true);
+  assert.equal(isPushDay("2026-12-31"), true);
+  assert.notEqual(groupFor("2026-12-24"), null, "without the blackout skip this Thursday would push");
+  assert.notEqual(groupFor("2026-12-31"), null);
+  assert.equal(isBlackoutDate("2026-12-24"), true);
+  assert.equal(isBlackoutDate("2026-12-31"), true);
+  assert.equal(isBlackoutDate("2026-12-17"), false, "the Thursday before is a normal push day");
+  assert.equal(isPushDay("2026-12-25"), false);
+  assert.equal(isBlackoutDate("2026-12-25"), true);
+  assert.equal(isBlackoutDate("2027-01-01"), true);
 });
 
 test("a push is judged on clicks and unsubscribes: under 5% clicked or over 2.5% unsubscribed trips; small pushes never", () => {
