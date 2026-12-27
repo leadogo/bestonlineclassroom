@@ -1,3 +1,4 @@
+import { LIVE_SLUG_FILTER } from "@/lib/events";
 import { db, pageAll } from "@/lib/db";
 import { INTEL_CHANNEL, postNotice } from "@/lib/slack";
 import { pushNotice } from "@/lib/notices";
@@ -196,7 +197,7 @@ async function judgePreviousPush(date: string, unsubsNow: number | null): Promis
   if (!emails.length) return null;
   const ids: string[] = [];
   for (const part of chunks(emails)) {
-    const r = await db().from("registrants").select("id").in("email", part);
+    const r = await db().from("registrants").select("id, event:events!inner(slug)").not("event.slug", "in", LIVE_SLUG_FILTER).in("email", part);
     if (r.error) throw r.error;
     ids.push(...(r.data ?? []).map((x) => x.id as string));
   }

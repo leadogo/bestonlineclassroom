@@ -1,0 +1,89 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+type Claim = { id: string; email: string; first_name: string; webinar: string; occurrence: string; retry: boolean; lease: string };
+type Link = { zoom_registrant_id: string; zoom_join_url: string };
+export type ZoomClient = (claim: Claim, signal: AbortSignal, reserve: () => Promise<boolean>) => Promise<Link | null>;
+
+function link(id: unknown, url: unknown): Link | null {
+  if (typeof id !== "string" || !id || typeof url !== "string" || !URL.canParse(url)) return null;
+  const u = new URL(url);
+  if (u.protocol !== "https:" || u.username || u.password || u.port || !/(^|\.)zoom\.us$/.test(u.hostname)) return null;
+  return { zoom_registrant_id: id, zoom_join_url: url };
+}
+
+// No credentials means no outbound call and no attempt spent. Tests inject a fake.
+export function zoomClient(env: Record<string, string | undefined> = process.env, send = fetch): ZoomClient | null {
+  const { ZOOM_ACCOUNT_ID, ZOOM_CLIENT_ID, ZOOM_CLIENT_SECRET } = env;
+  if (!ZOOM_ACCOUNT_ID || !ZOOM_CLIENT_ID || !ZOOM_CLIENT_SECRET) return null;
+  const basic = Buffer.from(ZOOM_CLIENT_ID + ":" + ZOOM_CLIENT_SECRET).toString("base64");
+  return async ({ webinar, occurrence, email, first_name, retry }, signal, reserve) => {
+    if (!/^\d+$/.test(webinar) || !/^\d+$/.test(occurrence)) return null;
+    const options = { signal, redirect: "error", cache: "no-store" } as const;
+    const auth = await send("https://zoom.us/oauth/token", {
+      ...options, method: "POST", headers: { authorization: "Basic " + basic },
+      body: new URLSearchParams({ grant_type: "account_credentials", account_id: ZOOM_ACCOUNT_ID }),
+    });
+    if (!auth.ok) return null;
+    const { access_token } = await auth.json();
+    if (!access_token || typeof access_token !== "string") return null;
+    const headers = { authorization: "Bearer " + access_token, "content-type": "application/json" };
+    const endpoint = "https://api.zoom.us/v2/webinars/" + webinar + "/registrants";
+    if (retry) {
+      // A timed-out POST may have succeeded. Recover its personal URL before
+      // trying another POST. An inconclusive lookup stays pending.
+      const params = new URLSearchParams({ occurrence_id: occurrence, status: "approved", page_size: "300" });
+      for (;;) {
+        const res = await send(endpoint + "?" + params, { ...options, headers });
+        if (!res.ok) return null;
+        const page = await res.json();
+        if (!Array.isArray(page.registrants)) return null;
+        for (const row of page.registrants) {
+          if (row.email?.toLowerCase() === email) return link(row.id, row.join_url);
+        }
+        if (!page.next_page_token) break;
+        params.set("next_page_token", page.next_page_token);
+      }
+    }
+    if (!await reserve() || signal.aborted) return null;
+    const res = await send(endpoint + "?occurrence_ids=" + occurrence, {
+      ...options, method: "POST", headers, body: JSON.stringify({ email, first_name }),
+    });
+    if (!res.ok) return null;
+    const row = await res.json();
+    return link(row.registrant_id, row.join_url);
+  };
+}
+
+// Count claim, authentication, Zoom and persistence against one request budget.
+// A row is pending until both private fields have been committed together.
+export async function tryZoom(db: SupabaseClient, client: ZoomClient | null, id: string | null, budgetMs = 1500) {
+  if (!client) return "empty";
+  const controller = new AbortController();
+  const { signal } = controller;
+  async function run(register: ZoomClient) {
+    const claim = await db.rpc("claim_live_zoom", { p_id: id }).abortSignal(signal).maybeSingle<Claim>();
+    if (claim.error) return "error" as const;
+    if (!claim.data) return "empty" as const;
+    const { id: seat, lease } = claim.data;
+    const link = await register(claim.data, signal, async () => {
+      const result = await db.rpc("reserve_zoom_post", { p_id: seat, p_lease: lease }).abortSignal(signal);
+      return !result.error && result.data === true;
+    });
+    if (!link || signal.aborted) return "pending" as const;
+    const saved = await db.from("registrants").update({ ...link, zoom_retry_at: null })
+      .eq("id", seat).eq("zoom_retry_at", lease).is("zoom_join_url", null).select("id").abortSignal(signal).maybeSingle();
+    return saved.data && !saved.error ? "ready" as const : "pending" as const;
+  }
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<"pending">(resolve => {
+    timer = setTimeout(() => { resolve("pending"); controller.abort(); }, budgetMs);
+  });
+  try {
+    return await Promise.race([run(client), timeout]);
+  } catch {
+    // No provider body, URL or identity in logs or errors.
+    return "pending";
+  } finally {
+    clearTimeout(timer!);
+  }
+}

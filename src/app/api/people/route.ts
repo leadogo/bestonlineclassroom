@@ -1,3 +1,4 @@
+import { LIVE_SLUG_FILTER } from "@/lib/events";
 import { db } from "@/lib/db";
 import { TOKEN_RE } from "@/lib/registrants";
 
@@ -9,7 +10,7 @@ const WINDOW_MS = 120_000;
 export async function GET(request: Request) {
   const token = new URL(request.url).searchParams.get("token") ?? "";
   if (!TOKEN_RE.test(token)) return Response.json({ error: "Bad token" }, { status: 400 });
-  const reg = await db().from("registrants").select("event_id, session_date, event:events(katherine_enabled)").eq("token", token).maybeSingle();
+  const reg = await db().from("registrants").select("event_id, session_date, event:events!inner(katherine_enabled)").eq("token", token).not("event.slug", "in", LIVE_SLUG_FILTER).maybeSingle();
   if (reg.error || !reg.data) return Response.json({ error: "Not found" }, { status: 404 });
   const since = new Date(Date.now() - WINDOW_MS).toISOString();
   const { data, error } = await db()

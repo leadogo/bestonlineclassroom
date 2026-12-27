@@ -1,3 +1,4 @@
+import { AILG_LIVE, liveEventsEnabled, liveSession } from "@/lib/live-events";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { importSimulated, removeSimulatedName, saveConfirmation, saveCopy, saveNames, saveReminders, saveSettings, saveTags } from "./actions";
@@ -19,6 +20,14 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
   const { slug } = await params;
   const me = await getTeamMember();
   if (me?.role !== "admin") redirect("/admin");
+  if (slug === AILG_LIVE && liveEventsEnabled()) {
+    const session = await liveSession(db());
+    if (!session) return <PageHeader title="AILG Live" subtitle="No upcoming sessions." />;
+    const { title, session_date } = session.details;
+    const { count, error } = await db().from("registrants").select("id", { count: "exact", head: true })
+      .eq("event_id", session.eventId).eq("session_date", session_date);
+    return <PageHeader title={title} subtitle={<>Zoom webinar · {session_date} at 7 PM ET · {error ? "Count unavailable" : `${count} registrations`} (including tests)</>} />;
+  }
   const event = await getEvent(slug);
   if (!event) notFound();
   const next = currentOrNextSession(scheduleOf(event));

@@ -1,3 +1,4 @@
+import { LIVE_SLUG_FILTER } from "@/lib/events";
 import Link from "next/link";
 import { answerKb, approveKb, mergeKb, reopenKb, rewriteKb } from "./actions";
 import { btn, btnQuiet, Empty, PageHeader } from "../ui";
@@ -21,7 +22,7 @@ export default async function Knowledge({ searchParams }: { searchParams: Promis
   const me = (await getTeamMember())!;
   const { event: slugParam, q } = await searchParams;
   const ids = await assignedEventIds(me);
-  let evq = db().from("events").select("id, slug, title, timezone, captions_url, captions_offset_seconds").order("created_at");
+  let evq = db().from("events").select("id, slug, title, timezone, captions_url, captions_offset_seconds").not("slug", "in", LIVE_SLUG_FILTER).order("created_at");
   if (ids) evq = evq.in("id", ids);
   const events = ((await evq).data ?? []) as Array<{ id: string; slug: string; title: string; timezone: string; captions_url: string | null; captions_offset_seconds: number | string | null }>;
   const real = events.filter((e) => !e.slug.startsWith("test"));

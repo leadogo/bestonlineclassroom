@@ -2,7 +2,16 @@
 // costs one query. The admin UI (phase 2) will write these rows; tonight the seed script does.
 import { db } from "./db.ts";
 
+// Narrow legacy selects cannot ask for a column before 059 is applied.
+// Exclude the reserved slugs too, including while the live switch is off.
+const liveSlugs = ["ailg-l", "kai-live", "challenge"];
+export const LIVE_SLUG_FILTER = "(" + liveSlugs.join(",") + ")";
+export function roomEvent(event: { slug: string; join_mode?: string | null }) {
+  return event.join_mode !== "zoom" && !liveSlugs.includes(event.slug);
+}
+
 export type EventRow = {
+  join_mode?: "room" | "zoom" | null;
   id: string;
   slug: string;
   title: string;
@@ -68,7 +77,7 @@ export async function getEvent(slug: string): Promise<EventRow | null> {
   if (hit && Date.now() - hit.at < TTL_MS) return hit.row;
   const { data, error } = await db().from("events").select("*").eq("slug", slug).maybeSingle();
   if (error) throw error;
-  const row = (data as EventRow | null) ?? null;
+  const row = data && roomEvent(data) ? data as EventRow : null;
   cache.set(slug, { at: Date.now(), row });
   return row;
 }

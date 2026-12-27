@@ -1,0 +1,195 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { createClient } from "@supabase/supabase-js";
+import { AILG_R, nextSession } from "./daily-schedule.ts";
+import { roomEvent } from "./events.ts";
+import { liveEventsEnabled, liveSession, saveAnswer } from "./live-events.ts";
+import { liveConsent, registerLive } from "./live-registration.ts";
+import { joinUrl, parseRegisterBody, replayUrl } from "./registrants.ts";
+import { zoned } from "./tz.ts";
+import { tryZoom, zoomClient, type ZoomClient } from "./zoom-registration.ts";
+
+// Exercise the real Supabase query builder without credentials or a remote database.
+const dbWith = (send: typeof fetch) => createClient("https://db.invalid", "fixture", {
+  global: { fetch: send }, auth: { persistSession: false, autoRefreshToken: false },
+});
+const sql = readFileSync(new URL("../../supabase/migrations/059_live_events.sql", import.meta.url), "utf8");
+const dates = [...sql.matchAll(/\('([\w-]+)', '(2027-\d\d-\d\d)', '(\d+)'\)/g)];
+const event = { slug: "ailg-l", full_title: "Live title", short_name: "AI Appointments LIVE Training" };
+const sessions = dates.filter(row => row[1] === "ailg-l").map(([, , session_date]) => {
+  const [y, m, d] = session_date.split("-").map(Number);
+  const start = zoned(y, m, d, 19, 0, "America/New_York");
+  return { event, event_id: "live", session_date, starts_at: start.toISOString(), ends_at: new Date(+start + 7200000).toISOString() };
+});
+
+test("059 uses all listed dates, including moved occurrence IDs, and selects until the exclusive end", async () => {
+  assert.deepEqual(["ailg-l", "kai-live", "challenge"].map(slug => dates.filter(row => row[1] === slug).length), [24, 46, 44]);
+  assert.ok(dates.some(row => row[2] === "2027-07-08" && row[3] === "1814914800000"));
+  const db = dbWith(async url => {
+    const q = new URL(String(url)).searchParams;
+    assert.equal(q.get("event.slug"), "eq.ailg-l");
+    assert.equal(q.get("event.join_mode"), "eq.zoom");
+    assert.equal(q.get("order"), "starts_at.asc");
+    assert.equal(q.get("limit"), "1");
+    const date = q.get("session_date");
+    const after = q.get("ends_at");
+    if (!date) assert.ok(after?.startsWith("gt."));
+    const rows = sessions.filter(s => date ? date === "eq." + s.session_date : s.ends_at > (after ?? "").slice(3));
+    return Response.json(rows.slice(0, 1));
+  });
+  for (const [at, expected] of [
+    ["2027-01-05T23:59:59Z", "2027-01-05"], ["2027-01-06T00:00:00Z", "2027-01-05"],
+    ["2027-01-06T01:59:59Z", "2027-01-05"], ["2027-01-06T02:00:00Z", "2027-01-19"],
+    ["2027-07-06T23:00:00Z", "2027-07-08"], ["2027-07-09T01:00:00Z", "2027-07-20"],
+  ]) assert.equal((await liveSession(db, undefined, new Date(at)))?.details.session_date, expected);
+  assert.equal((await liveSession(db, "2027-01-05"))?.details.session_start_iso, "2027-01-06T00:00:00.000Z");
+  assert.equal((await liveSession(db, "2027-03-16"))?.details.session_start_iso, "2027-03-16T23:00:00.000Z");
+  assert.equal(await liveSession(db, undefined, new Date(sessions.at(-1)!.ends_at)), null);
+});
+
+test("the live gate is explicit and the recorded room retains its own schedule and URLs", () => {
+  assert.equal(liveEventsEnabled({}), false);
+  assert.equal(liveEventsEnabled({ live_events_enabled: "0" }), false);
+  assert.equal(liveEventsEnabled({ live_events_enabled: "1" }), true);
+  for (const slug of ["ailg-l", "kai-live", "challenge"]) assert.equal(roomEvent({ slug }), false);
+  assert.equal(roomEvent({ slug: "other", join_mode: "zoom" }), false);
+  assert.equal(roomEvent({ slug: "ailg-r", join_mode: null }), true);
+  assert.equal(nextSession(AILG_R, new Date("2027-01-06T00:00:00Z")).date, "2027-01-06");
+  assert.equal(joinUrl("abcdefghjkmn", "https://room.test"), "https://room.test/j/abcdefghjkmn");
+  assert.equal(replayUrl("abcdefghjkmn", "https://room.test"), "https://room.test/replay/abcdefghjkmn");
+});
+
+const consent = { consent_text: "Example opt-in", consent_version: "v4", sms_consent: false };
+const claim = { id: "seat", first_name: "Jordan", email: "test@example.invalid", webinar: "12345", occurrence: "1799193600000", lease: "2027-01-02T00:10:00Z", retry: false };
+const saved = { zoom_join_url: "https://example.zoom.us/w/private", zoom_registrant_id: "private-id" };
+
+test("live registration ignores requested date, stores exact consent and reuses one seat and Zoom registration", async () => {
+  assert.equal(liveConsent({ ...consent, sms_consent: "false" }), null);
+  assert.deepEqual(liveConsent(consent), consent);
+  const parsed = parseRegisterBody({ ...claim, event: "ailg-l", session_date: "2027-07-01" });
+  assert.ok(parsed.ok);
+  let seat: Record<string, unknown> | undefined;
+  let calls = 0;
+  const db = dbWith(async (url, init) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname.endsWith("/live_sessions")) return Response.json([sessions[0]]);
+    if (pathname.endsWith("/claim_live_zoom")) return Response.json(claim);
+    if (pathname.endsWith("/register_live")) {
+      const { p_registration: row } = JSON.parse(String(init?.body));
+      assert.equal(row.session_date, "2027-01-05");
+      assert.equal(row.event_id, "live");
+      assert.equal(row.email, claim.email);
+      const created = !seat;
+      seat ??= row as Record<string, unknown>;
+      return Response.json([{ seat_id: "seat", seat_token: seat.token, ready: !!seat.zoom_join_url, created }]);
+    }
+    assert.equal(init?.method, "PATCH");
+    assert.equal(searchParams.get("id"), "eq.seat");
+    Object.assign(seat!, JSON.parse(String(init?.body)));
+    return Response.json([{ id: "seat" }]);
+  });
+  const fake: ZoomClient = async () => { calls++; return saved; };
+  const first = await (await registerLive(db, parsed.input, consent, fake)).json();
+  const retry = await (await registerLive(db, parsed.input, consent, fake)).json();
+  assert.equal(calls, 1);
+  assert.deepEqual(retry, first);
+  assert.deepEqual(liveConsent(seat), consent);
+  assert.equal(seat?.zoom_join_url, saved.zoom_join_url);
+  assert.equal(first.join_url, "https://join.bookmoreshowings.com/" + first.token);
+  assert.equal(first.session_date, "2027-01-05");
+  assert.equal(first.replay_url, "");
+  assert.equal(first.zoom, "ready");
+  assert.doesNotMatch(JSON.stringify(first), /private|zoom\.us|@|Jordan/);
+});
+
+test("the one-tap answer updates only the live seat and the last answer wins", async () => {
+  let answer = "";
+  const db = dbWith(async (url, init) => {
+    assert.equal(new URL(String(url)).pathname, "/rest/v1/rpc/save_live_answer");
+    assert.equal(new URL(String(url)).search, "");
+    const { p_token, p_want } = JSON.parse(String(init?.body));
+    if (p_token !== "abcdefghjkmn") return Response.json(false);
+    answer = p_want;
+    return Response.json(true);
+  });
+  assert.ok(await saveAnswer(db, "abcdefghjkmn", "buyers"));
+  assert.ok(await saveAnswer(db, "abcdefghjkmn", "listings"));
+  assert.equal(await saveAnswer(db, "abcdefghjkm2", "learn_ai"), false);
+  assert.equal(answer, "listings");
+});
+
+test("missing configuration, a failed Zoom call and a hung client leave the signup retryable", async () => {
+  const db = dbWith(async () => Response.json(claim));
+  assert.equal(await tryZoom(db, zoomClient({}), claim.id), "empty");
+  assert.equal(await tryZoom(db, async () => { throw Error("provider error"); }, claim.id), "pending");
+  assert.equal(await tryZoom(db, async () => new Promise(() => {}), claim.id, 10), "pending");
+});
+
+test("Zoom targets one occurrence, respects quota and recovers a lost response without a second POST", async () => {
+  const env = { ZOOM_ACCOUNT_ID: "fixture", ZOOM_CLIENT_ID: "fixture", ZOOM_CLIENT_SECRET: "fixture" };
+  let posts = 0;
+  const client = zoomClient(env, async (url, init) => {
+    const u = new URL(String(url));
+    if (u.pathname === "/oauth/token") return Response.json({ access_token: "fixture" });
+    assert.equal(u.pathname, "/v2/webinars/12345/registrants");
+    if (init?.method === "POST") {
+      posts++;
+      assert.equal(u.searchParams.get("occurrence_ids"), claim.occurrence);
+      return Response.json({ join_url: saved.zoom_join_url, registrant_id: saved.zoom_registrant_id });
+    }
+    assert.equal(u.searchParams.get("occurrence_id"), claim.occurrence);
+    return Response.json({ registrants: [{ email: claim.email, id: saved.zoom_registrant_id, join_url: saved.zoom_join_url }] });
+  })!;
+  const signal = new AbortController().signal;
+  assert.equal(await client(claim, signal, async () => false), null);
+  assert.deepEqual(await client(claim, signal, async () => true), saved);
+  assert.deepEqual(await client({ ...claim, retry: true }, signal, async () => false), saved);
+  assert.equal(posts, 1);
+});
+
+test("Zoom failure returns a pending seat and the retry worker can finish it", async () => {
+  const parsed = parseRegisterBody({ ...claim, event: "ailg-l" });
+  assert.ok(parsed.ok);
+  const claims: Array<string | null> = [];
+  let persisted = false;
+  const db = dbWith(async (url, init) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname.endsWith("/live_sessions")) return Response.json([sessions[0]]);
+    if (pathname.endsWith("/register_live")) return Response.json([{ seat_id: claim.id, seat_token: "abcdefghjkmn", ready: false, created: true }]);
+    if (pathname.endsWith("/claim_live_zoom")) {
+      claims.push(JSON.parse(String(init?.body)).p_id);
+      return Response.json([{ ...claim, retry: claims.length > 1 }]);
+    }
+    assert.equal(init?.method, "PATCH");
+    assert.equal(searchParams.get("zoom_retry_at"), "eq." + claim.lease);
+    assert.deepEqual(JSON.parse(String(init?.body)), { ...saved, zoom_retry_at: null });
+    persisted = true;
+    return Response.json([{ id: claim.id }]);
+  });
+  const response = await registerLive(db, parsed.input, consent, async () => { throw Error("fake outage"); });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).zoom, "pending");
+  assert.equal(persisted, false);
+  assert.equal(await tryZoom(db, async job => job.retry ? saved : null, null), "ready");
+  assert.deepEqual(claims, [claim.id, null]);
+  assert.ok(persisted);
+});
+
+test("failed authentication and inconclusive recoveries never reserve a POST, and foreign URLs are rejected", async () => {
+  const env = { ZOOM_ACCOUNT_ID: "fixture", ZOOM_CLIENT_ID: "fixture", ZOOM_CLIENT_SECRET: "fixture" };
+  const signal = new AbortController().signal;
+  let reservations = 0;
+  const reserve = async () => { reservations++; return true; };
+  const failed = zoomClient(env, async () => new Response(null, { status: 401 }))!;
+  assert.equal(await failed(claim, signal, reserve), null);
+  const client = zoomClient(env, async (url, init) => {
+    if (String(url).endsWith("/oauth/token")) return Response.json({ access_token: "fixture" });
+    if (init?.method !== "POST") return new Response(null, { status: 503 });
+    return Response.json({ registrant_id: "id", join_url: "https://zoom.us.example.invalid/w/fixture" });
+  })!;
+  assert.equal(await client({ ...claim, retry: true }, signal, reserve), null);
+  assert.equal(reservations, 0);
+  assert.equal(await client(claim, signal, reserve), null);
+  assert.equal(reservations, 1);
+});

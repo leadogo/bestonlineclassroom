@@ -20,7 +20,7 @@ async function query(sql: string): Promise<unknown> {
 
 await query("create table if not exists public._migrations (name text primary key, applied_at timestamptz not null default now())");
 const applied = new Set(((await query("select name from public._migrations")) as Array<{ name: string }>).map((r) => r.name));
-const files = readdirSync("supabase/migrations").filter((f) => f.endsWith(".sql")).sort();
+const files = readdirSync("supabase/migrations").filter((f) => f.endsWith(".sql") && !f.endsWith(".rollback.sql")).sort();
 for (const f of files) {
   if (applied.has(f)) { console.log("skip", f); continue; }
   const sql = readFileSync(`supabase/migrations/${f}`, "utf8");

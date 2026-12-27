@@ -1,3 +1,4 @@
+import { roomEvent } from "@/lib/events";
 import { registrantByToken } from "@/lib/attendees";
 import { currentOrNextSession, scheduleOf, sessionFor } from "@/lib/daily-schedule";
 import { calendarInvite, calendarSession } from "@/lib/ics";
@@ -15,7 +16,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tok
   const { token } = await params;
   if (!TOKEN_RE.test(token)) return new Response("Not found", { status: 404 });
   const r = await registrantByToken(token).catch(() => null);
-  if (!r?.event) return new Response("Not found", { status: 404 });
+  if (!r?.event || !roomEvent(r.event)) return new Response("Not found", { status: 404 });
   const schedule = scheduleOf(r.event);
   const session = calendarSession(sessionFor(schedule, r.session_date), currentOrNextSession(schedule));
   const ics = calendarInvite({ token: r.token, first_name: r.first_name ?? "", email: r.email ?? null }, r.event, session, `${joinUrl(r.token)}?src=calendar`, REPLY_TO);

@@ -1,3 +1,4 @@
+import { roomEvent } from "@/lib/events";
 import { ReplayExpired, ReplayView } from "@/components/replay/ReplayView";
 import { isScannerAgent } from "@/lib/scanner";
 import { registrantByToken } from "@/lib/attendees";
@@ -29,6 +30,7 @@ export default async function ReplayPage({ params, searchParams }: { params: Pro
   const { token } = await params;
   const sp = await searchParams;
   const r = TOKEN_RE.test(token) ? await registrantByToken(token).catch(() => null) : null;
+  if (r && !roomEvent(r.event)) notFound();
   const ua = (await headers()).get("user-agent");
   // A scanner or crawler sees the page; it starts no clock, earns no tag and posts nothing.
   const bot = isScannerAgent(ua);

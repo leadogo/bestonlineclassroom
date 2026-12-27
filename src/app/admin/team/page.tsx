@@ -1,3 +1,4 @@
+import { LIVE_SLUG_FILTER } from "@/lib/events";
 import { redirect } from "next/navigation";
 import { InviteForm, InviteRow, MemberRow, type EventOption } from "./team-forms";
 import { getTeamMember, type Role } from "@/lib/auth";
@@ -13,7 +14,7 @@ export default async function TeamAdmin() {
     db().from("team_members").select("id, email, display_name, role").order("created_at"),
     db().from("team_assignments").select("member_id, event_id"),
     db().from("team_invites").select("token, email, display_name, role, expires_at").is("used_at", null).gt("expires_at", new Date().toISOString()).order("created_at"),
-    db().from("events").select("id, slug, title").order("created_at"),
+    db().from("events").select("id, slug, title").not("slug", "in", LIVE_SLUG_FILTER).order("created_at"),
   ]);
   const evs = (events.data ?? []) as EventOption[];
   const assignedTo = (id: string) => (assignments.data ?? []).filter((a) => a.member_id === id).map((a) => a.event_id as string);

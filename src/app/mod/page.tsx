@@ -1,3 +1,4 @@
+import { LIVE_SLUG_FILTER } from "@/lib/events";
 import { redirect } from "next/navigation";
 import { ModView } from "./mod-view";
 import { assignedEventIds, canModerate, getTeamMember } from "@/lib/auth";
@@ -21,7 +22,7 @@ export async function ModSeat({ slug, date }: { slug?: string; date?: string }) 
     if (ids === null) slug = "ailg-r";
     else {
       if (ids.length === 0) return <main className="p-6 text-base">You&rsquo;re on the team, but not assigned to a webinar yet. Ask an admin.</main>;
-      const mine = ((await db().from("events").select("slug, title, timezone, start_time, video_seconds, days").in("id", ids).order("created_at")).data ?? []) as Array<{ slug: string; title: string; timezone: string; start_time: string; video_seconds: number | null; days: number[] }>;
+      const mine = ((await db().from("events").select("slug, title, timezone, start_time, video_seconds, days").not("slug", "in", LIVE_SLUG_FILTER).in("id", ids).order("created_at")).data ?? []) as Array<{ slug: string; title: string; timezone: string; start_time: string; video_seconds: number | null; days: number[] }>;
       if (mine.length === 1) slug = mine[0].slug;
       else {
         const now = new Date();

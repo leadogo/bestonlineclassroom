@@ -1,3 +1,4 @@
+import { LIVE_SLUG_FILTER } from "./events.ts";
 // Tags the moment something happens (SPEC-analytics.md): registered, asked a question, clicked the offer, opened
 // the replay. The hourly job still runs behind this for the outcomes that only make sense once the session has
 // ended (attended, missed, left early, 40 minutes, saw offer no click), and as a safety net. Never throws.
@@ -9,7 +10,7 @@ export type InstantOutcome = "registered" | "asked_question" | "clicked_offer" |
 export async function tagNow(registrantId: string, outcome: InstantOutcome): Promise<void> {
   if (!activeCampaignConfigured()) return;
   try {
-    const { data: r } = await db().from("registrants").select("id, email, first_name, phone, source, token, event:events(tags)").eq("id", registrantId).maybeSingle();
+    const { data: r } = await db().from("registrants").select("id, email, first_name, phone, source, token, event:events!inner(tags)").eq("id", registrantId).not("event.slug", "in", LIVE_SLUG_FILTER).maybeSingle();
     if (!r || !r.email || r.source === "test") return;
     const tags = ((r.event as unknown as { tags?: Record<string, string> } | null)?.tags ?? {}) as Record<string, string>;
     const tag = tags[outcome];

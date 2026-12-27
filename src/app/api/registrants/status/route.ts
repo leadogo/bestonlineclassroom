@@ -1,3 +1,4 @@
+import { AILG_LIVE, liveEventsEnabled, liveJoinUrl, liveOff, liveSession } from "@/lib/live-events";
 import { db } from "@/lib/db";
 import { TOKEN_RE } from "@/lib/registrants";
 
@@ -17,14 +18,33 @@ export async function GET(request: Request) {
   const token = q.get("token") ?? "";
   const rid = q.get("rid") ?? "";
   if (!TOKEN_RE.test(token) && !UUID.test(rid)) return Response.json({ error: "Not found" }, { status: 404 });
-  const base = db().from("registrants").select("id, token, site_registration_id, session_date, first_name, email, phone, flags");
-  const reg = TOKEN_RE.test(token) ? await base.eq("token", token).maybeSingle() : await base.eq("site_registration_id", rid.toLowerCase()).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  const base = () => db().from("registrants").select("id, token, site_registration_id, session_date, first_name, email, phone, flags, event:events!inner(slug)");
+  let reg = TOKEN_RE.test(token)
+    ? await base().eq("token", token).maybeSingle()
+    : await base().eq("site_registration_id", rid.toLowerCase()).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  // A repeat opt-in can have a new site ID but still owns the original live seat.
+  if (!reg.error && !reg.data && !TOKEN_RE.test(token) && liveEventsEnabled()) {
+    const alias = await db().from("live_registration_aliases").select("registrant_id").eq("site_registration_id", rid.toLowerCase()).maybeSingle();
+    if (alias.data) {
+      reg = await base().eq("id", alias.data.registrant_id).eq("event.slug", AILG_LIVE).maybeSingle();
+      if (reg.data) reg.data.site_registration_id = rid.toLowerCase();
+    }
+  }
   if (reg.error || !reg.data) return Response.json({ error: "Not found" }, { status: 404 });
+  const event = reg.data.event as unknown as { slug: string };
+  let extra = {};
+  if (event.slug === AILG_LIVE) {
+    if (!liveEventsEnabled()) return liveOff();
+    const session = await liveSession(db(), reg.data.session_date).catch(() => null);
+    if (!session) return Response.json({ error: "Not found" }, { status: 404 });
+    const { title, short_name, session_start_iso } = session.details;
+    extra = { event: AILG_LIVE, title, short_name, session_start_iso, join_url: liveJoinUrl(reg.data.token) };
+  }
   const att = await db().from("attendance").select("seconds_watched").eq("registrant_id", reg.data.id).eq("kind", "live");
   const seconds = (att.data ?? []).reduce((s, a) => s + ((a.seconds_watched as number) ?? 0), 0);
   return Response.json(
     // email: the site's engagement Zap finds the sheet row by it; pin: the return-visit PIN the site shows once.
-    { token: reg.data.token, site_registration_id: reg.data.site_registration_id, session_date: reg.data.session_date, first_name: reg.data.first_name, email: reg.data.email ?? "", pin: (reg.data.phone ?? "").replace(/\D/g, "").slice(-4), attended: (att.data ?? []).length > 0, seconds_watched: seconds, flags: reg.data.flags ?? {} },
+    { token: reg.data.token, site_registration_id: reg.data.site_registration_id, session_date: reg.data.session_date, first_name: reg.data.first_name, email: reg.data.email ?? "", pin: (reg.data.phone ?? "").replace(/\D/g, "").slice(-4), attended: (att.data ?? []).length > 0, seconds_watched: seconds, flags: reg.data.flags ?? {}, ...extra },
     { headers: { "cache-control": "no-store" } },
   );
 }

@@ -1,3 +1,4 @@
+import { LIVE_SLUG_FILTER } from "@/lib/events";
 import { after } from "next/server";
 import { MAX_BODY, POST_GAP_MS, slackLine } from "@/lib/chat";
 import { autoGhostReason, checkMessage } from "@/lib/chat-filter";
@@ -23,7 +24,7 @@ const SELECT = "id, registrant_id, team_member_id, author_name, role, body, offs
 
 async function registrant(token: string) {
   if (!TOKEN_RE.test(token)) return null;
-  const { data } = await db().from("registrants").select("id, event_id, session_date, first_name, email, phone, blocked_at, ghosted_at, ip, source, token, site_registration_id, room_join_reported_at, event:events(timezone, start_time, video_seconds, days, katherine_enabled, belief_phrases, kaitlyn_mode, kaitlyn_facts, cta_at_seconds, autopilot, captions_url, captions_offset_seconds, chapters, outline)").eq("token", token).maybeSingle();
+  const { data } = await db().from("registrants").select("id, event_id, session_date, first_name, email, phone, blocked_at, ghosted_at, ip, source, token, site_registration_id, room_join_reported_at, event:events!inner(timezone, start_time, video_seconds, days, katherine_enabled, belief_phrases, kaitlyn_mode, kaitlyn_facts, cta_at_seconds, autopilot, captions_url, captions_offset_seconds, chapters, outline)").eq("token", token).not("event.slug", "in", LIVE_SLUG_FILTER).maybeSingle();
   if (!data) return null;
   const ev = data.event as unknown as { timezone: string; start_time: string; video_seconds: number | null; days: number[]; katherine_enabled?: boolean; belief_phrases?: string[]; kaitlyn_mode?: string | null; kaitlyn_facts?: string | null; cta_at_seconds?: number | null; autopilot?: string | null; captions_url?: string | null; captions_offset_seconds?: number | string | null; chapters?: Array<{ at: number; label: string }>; outline?: string | null } | null;
   // The date the room shows (SPEC-link-opens.md, B): the running session when it is live and this row still sits behind it (a scanner-looking open the render did not move, a Linux-desktop agent). Reads and lines use it; a POSTed line moves the row.

@@ -1,3 +1,4 @@
+import { LIVE_SLUG_FILTER } from "@/lib/events";
 import { nextAttendance, type AttendanceRow } from "@/lib/attendance";
 import { db } from "@/lib/db";
 import { clientIp } from "@/lib/ip";
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
   const ip = clientIp(request.headers);
   const [fleet, reg] = await Promise.all([
     ip ? isScannerAddress(ip, token, request.headers.get("user-agent")) : Promise.resolve(false),
-    db().from("registrants").select("id, event_id, session_date, ip, blocked_at, email, ghosted_at, auto_ghost_reason, event:events(id, katherine_enabled, prompts, cta_prompt_minutes, cta_at_seconds, cta_label, cta_href, kaitlyn_mode)").eq("token", token).maybeSingle(),
+    db().from("registrants").select("id, event_id, session_date, ip, blocked_at, email, ghosted_at, auto_ghost_reason, event:events!inner(id, katherine_enabled, prompts, cta_prompt_minutes, cta_at_seconds, cta_label, cta_href, kaitlyn_mode)").eq("token", token).not("event.slug", "in", LIVE_SLUG_FILTER).maybeSingle(),
   ]);
   if (fleet) return new Response(null, { status: 204 });
   if (reg.error || !reg.data) return new Response(null, { status: 404 });

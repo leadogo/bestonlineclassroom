@@ -1,3 +1,4 @@
+import { LIVE_SLUG_FILTER } from "./events.ts";
 // Every ActiveCampaign contact who registered holds a personal watch link (SPEC-friday-unattended.md, E2). The sweep
 // behind /api/cron/ac-links: the tagged contacts whose WebinarJoinLink is not a personal link get one, and a contact the
 // room has never seen gets a room row first (source legacy, dated yesterday, so tonight's count and the reminders are
@@ -82,7 +83,7 @@ export async function sweepLinks(opts: { apply: boolean; budgetMs?: number; even
   const t0 = Date.now();
   const budget = opts.budgetMs ?? 240_000;
   const now = opts.now ?? new Date();
-  const ev = await db().from("events").select("id, timezone").eq("slug", opts.eventSlug ?? "ailg-r").maybeSingle();
+  const ev = await db().from("events").select("id, timezone").not("slug", "in", LIVE_SLUG_FILTER).eq("slug", opts.eventSlug ?? "ailg-r").maybeSingle();
   if (!ev.data) throw new Error("event not found");
   const eventId = ev.data.id as string;
   const tz = (ev.data.timezone as string) || "America/Edmonton";

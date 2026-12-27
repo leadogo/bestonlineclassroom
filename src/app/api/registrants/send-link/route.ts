@@ -1,3 +1,4 @@
+import { roomEvent } from "@/lib/events";
 import { db } from "@/lib/db";
 import type { EventRow } from "@/lib/events";
 import { scheduleOf, sessionFor } from "@/lib/daily-schedule";
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
   if (done.data) return Response.json({ ok: true, already: true });
 
   const ev = await db().from("events").select("*").eq("id", reg.data.event_id).maybeSingle();
-  if (ev.error || !ev.data) return Response.json({ error: "Not found" }, { status: 404 });
+  if (ev.error || !ev.data || !roomEvent(ev.data)) return Response.json({ error: "Not found" }, { status: 404 });
   const event = ev.data as EventRow;
   const session = sessionFor(scheduleOf(event), reg.data.session_date as string);
   if (!session) return Response.json({ error: "Bad session" }, { status: 500 });
