@@ -18,3 +18,12 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npx tsc --noEmit
+      - run: npm run build
+      - name: Verify the AILG review page makes no outside requests
+        timeout-minutes: 3
+        run: |
+          node_modules/.bin/next start -H 127.0.0.1 -p 3192 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 -H 'Host: join.bookmoreshowings.com' http://127.0.0.1:3192/book/ailg-live -o /dev/null
+          node scripts/test-ailg-booking.mts 3192

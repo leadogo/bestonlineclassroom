@@ -29,8 +29,15 @@ test("the live event is fixed and only booking attribution passes through", () =
 
 test("only the exact live confirmation can replace the parent window", () => {
   const details = "?event_start_time=2027-01-06T16%3A30%3A00Z&timeZone=America%2FNew_York";
-  assert.equal(confirmationUrl(confirmation + details), confirmation + details);
-  for (const value of [null, {}, "bad", "javascript:alert(1)", confirmation + "/other", confirmation.replace(".com/", ".com.example.org/"),
+  for (const address of [confirmation, confirmation.replace("https://", "https://www.")]) {
+    for (const slash of ["", "/"]) {
+      assert.equal(confirmationUrl(address + slash), confirmation);
+      assert.equal(confirmationUrl(address + slash + details), confirmation + details);
+    }
+  }
+  for (const value of [null, {}, "bad", "javascript:alert(1)", confirmation + "/other", confirmation + "//",
+    confirmation.replace(".com/", ".com:444/"), confirmation.replace("https://", "https://other."),
+    confirmation.replace("/call-confirmed/", "/private/../call-confirmed/"), confirmation.replace(".com/", ".com.example.org/"),
     confirmation.replace("https:", "http:"), confirmation.replace("https://", "https://x@"), confirmation.replace("/ailg-live", "")]) {
     assert.equal(confirmationUrl(value), null);
   }
