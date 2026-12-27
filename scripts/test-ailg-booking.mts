@@ -56,10 +56,21 @@ try {
       assert.equal(await page.locator("iframe, form, input[name], :required, [href*='iclosed.io']").count(), 0);
       assert.match(await page.locator("meta[name=robots]").getAttribute("content") ?? "", /noindex/);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      if (index === 0) {
+        const details = page.getByRole("region", { name: "About the call" });
+        assert.match(await details.innerText(), /book, show up and join/);
+        assert.equal(await details.getByRole("listitem").count(), 3);
+        assert.ok(await page.locator("nav a").evaluateAll(links => links.every(link => link.getBoundingClientRect().height >= 44)));
+        const bookingBox = await page.locator("main section").first().boundingBox();
+        const copyBox = await details.boundingBox();
+        assert.ok(bookingBox && copyBox);
+        if (width < 768) assert.ok(bookingBox.y + bookingBox.height <= copyBox.y);
+        else assert.ok(bookingBox.x + bookingBox.width <= copyBox.x && bookingBox.y === copyBox.y);
+      }
       if (index === 0 && process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/review-" + width + ".png", fullPage: true });
       if (index === 6) {
         await page.getByLabel("Day").selectOption({ index: 1 });
-        await page.getByLabel("Time (ET)").selectOption({ index: 1 });
+        await page.getByLabel("Time (ET)").selectOption({ index: 2 });
         for (const input of await page.locator("input").all()) await input.fill("PrivateTest");
         assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length + document.cookie.length), 0);
       }

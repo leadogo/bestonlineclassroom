@@ -1,10 +1,10 @@
 export const confirmation = "https://bookmoreshowings.com/call-confirmed/ailg-live";
+const www = confirmation.replace("https://", "https://www.");
+const destinations = new Set([confirmation, confirmation + "/", www, www + "/"]);
 
-// iClosed posts the destination to its parent. Keep the call details for the
-// confirmation page, but never allow a different origin or path.
+// Match the address before URL normalization. Preserve the iClosed call details
+// but always take the parent window to our canonical confirmation page.
 export function confirmationUrl(value: unknown) {
-  if (typeof value !== "string" || !URL.canParse(value)) return null;
-  const url = new URL(value);
-  if (url.username || url.password || url.origin + url.pathname !== confirmation) return null;
-  return confirmation + url.search;
+  if (typeof value !== "string" || !destinations.has(value.split(/[?#]/, 1)[0])) return null;
+  return confirmation + new URL(value).search;
 }

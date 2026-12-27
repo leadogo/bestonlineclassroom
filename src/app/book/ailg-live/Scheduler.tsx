@@ -30,13 +30,13 @@ export function Scheduler({ href }: { href: string }) {
   return (
     <>
       {/* Cross-origin iframes can emit load even on failure. Keep the escape link visible above the frame. */}
-      <p className="mb-3 text-center text-sm text-muted">
-        Calendar not loading? <a href={href} referrerPolicy="no-referrer" className="text-ink underline underline-offset-2">Open iClosed directly</a>
+      <p className="mb-3 text-center text-sm text-[#52677d]">
+        Calendar not loading? <a href={href} referrerPolicy="no-referrer" className="font-semibold text-[#235d8e] underline underline-offset-2">Open iClosed directly</a>
       </p>
       <iframe
         ref={frame}
         title="Book a call with Book More Showings"
-        className="w-full border-0"
+        className="w-full rounded-xl border-0"
         height={height}
         sandbox="allow-forms allow-scripts allow-same-origin allow-popups"
         referrerPolicy="no-referrer"
