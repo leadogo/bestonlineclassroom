@@ -19,7 +19,13 @@ const nextConfig: NextConfig = {
   },
   // The desk is /mod; these are what people type (Akash, Sep 23).
   async redirects() {
-    return ["/moderate", "/moderator", "/desk"].map((source) => ({ source, destination: "/mod", permanent: false }));
+    return ["/moderate", "/moderator", "/desk"].map((source) => ({
+      source,
+      destination: "/mod",
+      permanent: false,
+      // Redirects run before src/proxy.ts. Let it return 404 on the join host.
+      missing: [{ type: "host" as const, value: "join\\.bookmoreshowings\\.com\\.?" }],
+    }));
   },
 };
 
