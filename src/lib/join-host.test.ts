@@ -5,7 +5,7 @@ import nextConfig from "../../next.config.ts";
 import { config, proxy } from "../proxy.ts";
 
 const join = "join.bookmoreshowings.com";
-const classroom = ["bestonlineclassroom.com", "watch.bookmoreshowings.com"];
+const classroom = ["bestonlineclassroom.com", "www.bestonlineclassroom.com", "watch.bookmoreshowings.com"];
 
 function request(host: string, path: string, method = "GET") {
   const url = "https://localhost" + path;

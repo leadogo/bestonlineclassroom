@@ -1,8 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-
-const input = "mt-2 min-h-13 w-full rounded-xl border border-line bg-room px-4 text-lg text-ink placeholder:text-muted/70 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/40";
+import { GuestInput } from "@/components/room/GuestInput";
 
 /**
  * The field on the join card. `name`: the name shown in chat (optional). `email` (SPEC-phase7.md): the email they
@@ -49,13 +48,13 @@ export function GuestForm({ slug, sessionDate, src, rid, passthrough, live, star
           <label htmlFor="email" className="block text-sm font-bold">
             Your email
           </label>
-          <input id="email" name="email" type="email" inputMode="email" autoComplete="email" autoFocus required maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} className={input} placeholder="sarah@example.com" />
+          <GuestInput id="email" name="email" type="email" inputMode="email" autoComplete="email" autoFocus required maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="sarah@example.com" />
         </>
       )}
       <label htmlFor="first_name" className={`block text-sm font-bold ${asksEmail ? "mt-4" : ""}`}>
         First name <span className="font-normal text-muted">(optional, shown in the chat)</span>
       </label>
-      <input
+      <GuestInput
         id="first_name"
         name="first_name"
         autoComplete="given-name"
@@ -63,7 +62,6 @@ export function GuestForm({ slug, sessionDate, src, rid, passthrough, live, star
         maxLength={40}
         value={name}
         onChange={(e) => setName(e.target.value)}
-        className={input}
         placeholder="Sarah"
       />
       {error && <p className="mt-2 text-base text-live">{error}</p>}
