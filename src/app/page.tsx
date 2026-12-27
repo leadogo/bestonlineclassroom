@@ -1,8 +1,56 @@
-/** Nothing public lives at the root: attendees arrive on their own link (/j/<token>) or the open link (/w/<slug>). */
-export default function Home() {
+import { headers } from "next/headers";
+import { db } from "@/lib/db";
+import { liveEventsEnabled, liveSession } from "@/lib/live-events";
+import { onJoinHost } from "@/lib/live-links";
+
+const messages = {
+  sent: ["Check your inbox", "If you have a seat, we’ll email your private link. Check your spam folder too."],
+  ended: ["This session has ended", "You can register for the next training below."],
+  invalid: ["Find your join link", "This link didn’t work. Enter the email you used to sign up."],
+  pending: ["Your link is being prepared", "Open your original link again in a minute."],
+  unavailable: ["We couldn’t open your link", "Try your original link again in a minute."],
+  lookup: ["Find your join link", "Enter the email you used to sign up. We’ll send your private link to that inbox."],
+};
+
+export default async function Home({ searchParams }: { searchParams: Promise<{ state?: string }> }) {
+  if (!onJoinHost(await headers()) || !liveEventsEnabled()) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-6">
+        <p className="text-sm text-slate-400">Your session link is in your email and calendar invite.</p>
+      </main>
+    );
+  }
+  const value = (await searchParams).state;
+  const state = typeof value === "string" && Object.hasOwn(messages, value) ? value as keyof typeof messages : "lookup";
+  const [title, note] = messages[state];
+  const next = state === "ended" ? await liveSession(db()).catch(() => null) : null;
+  const date = next && new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
+  }).format(new Date(next.details.session_start_iso));
   return (
-    <main className="flex min-h-screen items-center justify-center p-6">
-      <p className="text-sm text-slate-400">Your session link is in your email and calendar invite.</p>
+    <main className="grid min-h-dvh place-items-center bg-[#f4f7fb] px-5 py-10 text-[#0b1f33] scheme-light">
+      <section className="w-full max-w-md overflow-hidden rounded-2xl border border-[#cbd5e0] bg-white shadow-sm">
+        <div className="bg-[#0b1f33] p-6 sm:p-8">
+          <p className="text-sm font-bold tracking-wide text-[#9cc8ee]">AI Appointments LIVE Training</p>
+          <h1 className="mt-2 text-3xl leading-tight font-bold text-white">{title}</h1>
+        </div>
+        <div className="grid gap-5 p-6 sm:p-8">
+          <p className="text-lg text-[#33475b]">{note}</p>
+          {state === "ended" && <p className="font-bold">{date ? `Next session · ${date} ET` : "Next date coming soon"}</p>}
+          {(state === "lookup" || state === "invalid") && (
+            <form action="/recover" method="post" className="grid gap-4">
+              <label className="font-bold">Email address
+                <input type="email" required maxLength={254} name="email" autoComplete="email"
+                  className="mt-1 min-h-12 w-full rounded-lg border border-slate-400 px-3 font-normal focus:outline-2 focus:outline-[#357ebb]" />
+              </label>
+              <button className="min-h-13 cursor-pointer rounded-xl border-b-4 border-green-700 bg-green-400 font-bold">Email my link</button>
+            </form>
+          )}
+          <a href="https://thefuturerealestateagent.com/live-training" className="inline-flex min-h-11 items-center justify-center font-bold text-[#215f94] underline underline-offset-4">
+            Sign up for the training
+          </a>
+        </div>
+      </section>
     </main>
   );
 }

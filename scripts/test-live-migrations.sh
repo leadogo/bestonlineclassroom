@@ -34,7 +34,10 @@ for pass in apply reapply; do
   echo "$pass 060"
   apply_migration 060_live_sessions.sql
   sql -f supabase/tests/060_live_sessions.sql
+  apply_migration 061_live_links.sql
+  sql -f supabase/tests/061_live_links.sql
   if [[ $pass == apply ]]; then
+    sql -f supabase/migrations/061_live_links.rollback.sql
     # A rollback with a live seat must fail without dropping the schedule.
     sql -c "insert into registrants(event_id,session_date,token,first_name,source)
       select id,'2027-01-05','abcdefghjkmn','Fixture','test' from events where slug='ailg-l'"

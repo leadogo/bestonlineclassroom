@@ -1,5 +1,5 @@
 // Run with a local production build in review mode: node scripts/test-ailg-booking.mts [port]
-// The browser can only fetch the local document and its assets. All five destinations are intercepted.
+// The browser can only fetch the local document and its assets. All review destinations are intercepted.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 
@@ -8,7 +8,7 @@ const host = "join.bookmoreshowings.com";
 const booking = "https://" + host + "/book/ailg-live";
 const training = "https://thefuturerealestateagent.com/live-training";
 const after = "https://bookmoreshowings.com/call-confirmed/ailg-live";
-const destinations = [training, training + "/kit", training + "/confirmed", booking, after];
+const destinations = [training, training + "/kit", training + "/confirmed", booking, after, "https://bookmoreshowings.com/before-your-call/ailg-live"];
 const browser = await chromium.launch({ channel: "chrome" });
 try {
   const api = await browser.newContext();
@@ -68,13 +68,13 @@ try {
         else assert.ok(bookingBox.x + bookingBox.width <= copyBox.x && bookingBox.y === copyBox.y);
       }
       if (index === 0 && process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/review-" + width + ".png", fullPage: true });
-      if (index === 6) {
+      if (index === destinations.length + 1) {
         await page.getByLabel("Day").selectOption({ index: 1 });
         await page.getByLabel("Time (ET)").selectOption({ index: 2 });
         for (const input of await page.locator("input").all()) await input.fill("PrivateTest");
         assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length + document.cookie.length), 0);
       }
-      const link = index < 5 ? page.locator("nav a").nth(index) : page.getByRole("link", { name: "Book my call" });
+      const link = index < destinations.length ? page.locator("nav a").nth(index) : page.getByRole("link", { name: "Book my call" });
       await link.click();
       await page.waitForURL(destination);
       assert.equal(visits.at(-1), destination);
