@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getTeamMember } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { forgetEvent } from "@/lib/events";
+import { forgetEvent, roomEvent } from "@/lib/events";
 
 export type DashState = { error?: string } | null;
 
@@ -70,7 +70,7 @@ export async function deleteEvent(_prev: DashState, fd: FormData): Promise<DashS
   await admin();
   const slug = String(fd.get("slug") ?? "");
   if (slug !== String(fd.get("confirm") ?? "").trim()) return { error: "Type the slug to confirm." };
-  if (slug === "ailg-r") return { error: "Not the main webinar." };
+  if (slug === "ailg-r" || !roomEvent({ slug })) return { error: "Not the main webinar." };
   const ev = await db().from("events").select("id").eq("slug", slug).maybeSingle();
   if (!ev.data) return { error: "No such webinar." };
   const id = ev.data.id as string;

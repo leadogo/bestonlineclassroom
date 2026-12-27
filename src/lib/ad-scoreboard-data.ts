@@ -1,5 +1,6 @@
 // The ad scoreboard's reads (LOG-23): sign-ups and bookings from the classroom, spend from Meta. Read only.
 // META_ADS_READ_TOKEN is Leadogo's system-user token, which can also write: this file only ever GETs insights.
+import { LIVE_SLUG_FILTER } from "./events.ts";
 import { db, pageAll } from "./db.ts";
 import { AD_TZ, insightsNext, scoreboard, WINDOWS, windowDays, type BookingRow, type RegistrantRow, type ScoreRow, type SpendRow, type WindowKey } from "./ad-scoreboard.ts";
 
@@ -38,12 +39,21 @@ export async function loadSpend(since: string, until: string, nowMs = Date.now()
 
 export type Scoreboard = { window: WindowKey; since: string; until: string; tz: string; rows: ScoreRow[]; spendNote: string | null; spendReadAt: number | null };
 
+// Filter before paging so an earlier Zoom signup cannot take first-touch credit.
+export function scoreboardRegistrants(client: ReturnType<typeof db>, from: string) {
+  return pageAll<RegistrantRow>((a, b) => client.from("registrants")
+    .select("id, email_hash, created_at, ad:attribution->>utm_content, event:events!inner(slug)")
+    .not("event.slug", "in", LIVE_SLUG_FILTER)
+    .gte("created_at", from).is("blocked_at", null).not("source", "in", "(test,guest)")
+    .order("created_at").order("id").range(a, b));
+}
+
 export async function loadScoreboard(window: WindowKey, nowMs = Date.now()): Promise<Scoreboard> {
   const { since, until } = windowDays(window, nowMs);
   // A day of slack on the cut; scoreboard() trims to the window's Edmonton days.
   const from = new Date(nowMs - (WINDOWS[window] + 1) * 86_400_000).toISOString();
   const [registrants, bookings, spend] = await Promise.all([
-    pageAll<RegistrantRow>((a, b) => db().from("registrants").select("id, email_hash, created_at, ad:attribution->>utm_content").gte("created_at", from).is("blocked_at", null).not("source", "in", "(test,guest)").order("created_at").order("id").range(a, b)),
+    scoreboardRegistrants(db(), from),
     // A booking is always made after its sign-up, so the same cut finds every booking a window's sign-up holds.
     pageAll<BookingRow>((a, b) => db().from("bookings").select("registrant_id, status").gte("created_at", from).not("registrant_id", "is", null).order("id").range(a, b)),
     loadSpend(since, until, nowMs),

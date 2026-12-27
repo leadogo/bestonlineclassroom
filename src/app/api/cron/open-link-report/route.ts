@@ -1,3 +1,4 @@
+import { roomEvent } from "@/lib/events";
 import { db } from "@/lib/db";
 import { localDate, scheduleOf, sessionFor } from "@/lib/daily-schedule";
 import type { EventRow } from "@/lib/events";
@@ -55,6 +56,7 @@ export async function GET(request: Request) {
   const { data: events } = await db().from("events").select("*");
   const notices: Notice[] = [];
   for (const e of ((events ?? []) as EventRow[]).filter((x) => !x.slug.startsWith("test"))) {
+    if (!roomEvent(e)) continue;
     const schedule = scheduleOf(e);
     const today = localDate(schedule, now);
     if (!sessionFor(schedule, today)) continue;

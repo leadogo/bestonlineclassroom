@@ -1,3 +1,4 @@
+import { LIVE_SLUG_FILTER, roomEvent } from "@/lib/events";
 import { notFound, redirect } from "next/navigation";
 import { tellWallHit, walledDevice } from "@/lib/client-wall";
 import { after } from "next/server";
@@ -33,12 +34,13 @@ export default async function JoinPage({ params, searchParams }: { params: Promi
   const scanner = isScannerAgent(ua) || (ip && TOKEN_RE.test(token) ? await isScannerAddress(ip, token, ua) : false);
   if (await ipBlocked(ip)) return <main className="flex min-h-screen items-center justify-center p-6 text-center text-base text-muted">This room isn&apos;t available.</main>;
   const r = TOKEN_RE.test(token) ? await registrantByToken(token).catch(() => null) : null;
+  if (r && !roomEvent(r.event)) notFound();
   if (!r) {
     after(() => logClick({ path: "j", outcome: "invalid", token, userAgent: ua, bot: scanner, ip }));
     // A real-looking token nobody holds any more (an old email after a cleanup): into the webinar as a guest
     // rather than a wall. Garbage in the address still gets the page below.
     if (TOKEN_RE.test(token)) {
-      const { data } = await db().from("events").select("slug, timezone, start_time, video_seconds, days");
+      const { data } = await db().from("events").select("slug, timezone, start_time, video_seconds, days").not("slug", "in", LIVE_SLUG_FILTER);
       const target = pickRunningOrNext((data ?? []) as Array<{ slug: string; timezone: string; start_time: string; video_seconds: number | null; days: number[] }>);
       if (target) redirect(`/w/${target.slug}?src=oldlink`);
     }

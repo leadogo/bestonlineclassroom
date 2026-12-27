@@ -1,3 +1,4 @@
+import { LIVE_SLUG_FILTER } from "@/lib/events";
 import { after } from "next/server";
 import { db } from "@/lib/db";
 import { moveIn, reportRoomJoin, roomDateFor, type Movable } from "@/lib/move-in";
@@ -21,7 +22,7 @@ export async function POST(request: Request) {
     return new Response(null, { status: 400 });
   }
   if (!TOKEN_RE.test(token)) return new Response(null, { status: 400 });
-  const reg = await db().from("registrants").select("id, session_date, first_name, phone, source, event_id, token, site_registration_id, room_join_reported_at, event:events(cta_label, timezone, start_time, video_seconds, days)").eq("token", token).maybeSingle();
+  const reg = await db().from("registrants").select("id, session_date, first_name, phone, source, event_id, token, site_registration_id, room_join_reported_at, event:events!inner(cta_label, timezone, start_time, video_seconds, days)").eq("token", token).not("event.slug", "in", LIVE_SLUG_FILTER).maybeSingle();
   if (reg.error || !reg.data) return new Response(null, { status: 404 });
   const registrantId = reg.data.id;
   const now = new Date().toISOString();

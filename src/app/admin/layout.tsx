@@ -1,3 +1,4 @@
+import { LIVE_SLUG_FILTER } from "@/lib/events";
 import { redirect } from "next/navigation";
 import { AdminNav, type NavWebinar } from "./admin-nav";
 import { setAutopilot } from "./actions";
@@ -32,7 +33,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const member = await getTeamMember().catch(() => null);
   if (!member) redirect("/login");
   const ids = await assignedEventIds(member);
-  let q = db().from("events").select("id, slug, title, timezone, start_time, video_seconds, days, logo_url, autopilot, kaitlyn_mode").order("created_at");
+  let q = db().from("events").select("id, slug, title, timezone, start_time, video_seconds, days, logo_url, autopilot, kaitlyn_mode").not("slug", "in", LIVE_SLUG_FILTER).order("created_at");
   if (ids) q = q.in("id", ids);
   const { data } = await q;
   const now = new Date();

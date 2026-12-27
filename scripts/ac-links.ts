@@ -3,6 +3,7 @@
 // replay links; anyone else gets the open link with their email hash, which lets them in (name prompt if we
 // don't know them). Run: npm run ac:links -- --list 4740 [--dry] [--max 500]
 import { parseArgs } from "node:util";
+import { LIVE_SLUG_FILTER } from "../src/lib/events.ts";
 import { db } from "../src/lib/db.ts";
 import { emailHash, joinUrl, normalizeEmail, replayUrl } from "../src/lib/registrants.ts";
 
@@ -28,7 +29,7 @@ type FieldValue = { id: string; contact: string; field: string; value: string };
 // Our registrants by email: the latest row per email
 const ours = new Map<string, { token: string }>();
 for (let from = 0; ; from += 1000) {
-  const { data, error } = await db().from("registrants").select("email, token, created_at").not("email", "is", null).order("created_at", { ascending: false }).range(from, from + 999);
+  const { data, error } = await db().from("registrants").select("email, token, created_at, event:events!inner(slug)").not("event.slug", "in", LIVE_SLUG_FILTER).not("email", "is", null).order("created_at", { ascending: false }).range(from, from + 999);
   if (error) throw error;
   for (const r of data ?? []) if (r.email && !ours.has(r.email)) ours.set(r.email, { token: r.token });
   if (!data || data.length < 1000) break;

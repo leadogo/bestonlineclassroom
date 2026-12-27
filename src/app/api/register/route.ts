@@ -1,3 +1,8 @@
+import { bearerOk } from "@/lib/purchases";
+import { db } from "@/lib/db";
+import { AILG_LIVE, liveEventsEnabled, liveOff } from "@/lib/live-events";
+import { liveConsent, registerLive } from "@/lib/live-registration";
+import { zoomClient } from "@/lib/zoom-registration";
 import { register } from "@/lib/register";
 import { joinUrl, parseRegisterBody, replayUrl } from "@/lib/registrants";
 
@@ -11,7 +16,7 @@ const SECRET = process.env.REGISTER_SECRET ?? "";
  * Idempotent on event + session date + email: a retry returns the existing token. Never counts a Test Sample.
  */
 export async function POST(request: Request) {
-  if (!SECRET || request.headers.get("authorization") !== `Bearer ${SECRET}`) {
+  if (!bearerOk(request.headers.get("authorization"), SECRET)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
   let body: unknown;
@@ -20,9 +25,22 @@ export async function POST(request: Request) {
   } catch {
     return Response.json({ error: "Invalid JSON" }, { status: 400 });
   }
+  if (typeof body === "object" && body && "event" in body && String(body.event).trim() === AILG_LIVE && !liveEventsEnabled()) {
+    return liveOff();
+  }
   const parsed = parseRegisterBody(body);
   if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 422 });
   const input = parsed.input;
+
+  if (input.event === AILG_LIVE) {
+    const consent = liveConsent(body);
+    if (!consent) return Response.json({ error: "Invalid consent" }, { status: 422 });
+    try {
+      return await registerLive(db(), input, consent, zoomClient());
+    } catch {
+      return Response.json({ error: "Could not register" }, { status: 500 });
+    }
+  }
 
   const r = await register(input);
   if (!r.ok) return Response.json({ error: r.error }, { status: r.status });

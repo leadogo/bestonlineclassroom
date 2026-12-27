@@ -1,3 +1,4 @@
+import { AILG_LIVE, liveEventsEnabled } from "@/lib/live-events";
 import Link from "next/link";
 import { setAutopilot, setKaitlynAssist } from "./actions";
 import { DeleteWebinar, NewWebinar } from "./dash-forms";
@@ -6,7 +7,7 @@ import { btn, btnQuiet, Empty, PageHeader, Stat } from "./ui";
 import { assignedEventIds, getTeamMember } from "@/lib/auth";
 import { currentOrNextSession, scheduleOf } from "@/lib/daily-schedule";
 import { db } from "@/lib/db";
-import type { EventRow } from "@/lib/events";
+import { type EventRow, roomEvent } from "@/lib/events";
 
 const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 type Last = { session_date: string; registered: number; joined: number; live_at_pitch: number; clicked_offer: number };
@@ -21,7 +22,7 @@ export default async function AdminHome() {
   let q = db().from("events").select("*").order("created_at");
   if (ids) q = q.in("id", ids);
   const [{ data }, team, assigns] = await Promise.all([q, db().from("team_members").select("id, display_name, role"), db().from("team_assignments").select("member_id, event_id")]);
-  const events = (data ?? []) as EventRow[];
+  const events = ((data ?? []) as EventRow[]).filter(roomEvent);
   const now = new Date();
   const cards = await Promise.all(
     events.map(async (e) => {
@@ -40,6 +41,9 @@ export default async function AdminHome() {
   return (
     <div className="flex flex-col gap-8">
       <PageHeader title="Webinars" subtitle={me.role === "admin" ? "Everything that runs on BestOnlineClassroom, what is happening now, and how the last session went." : "The webinars you moderate."} />
+      {me.role === "admin" && liveEventsEnabled() && data?.some(e => e.slug === AILG_LIVE) && (
+        <Link className={btnQuiet} href={`/admin/events/${AILG_LIVE}`}>AILG Live · Zoom registrations</Link>
+      )}
       {cards.length === 0 && <Empty>No webinars yet.</Empty>}
       <ul className="flex flex-col gap-5">
         {cards.map(({ e, session, live, registrants, inRoom, last, mods }) => (

@@ -5,6 +5,7 @@
 // Run: doppler run -p bestonlineclassroom -c prd -- node --no-warnings scripts/sms-tz-backfill.ts [--apply]
 import { parseArgs } from "node:util";
 import { acApi, activeCampaignConfigured, contactId, smsTzFieldId } from "../src/lib/activecampaign.ts";
+import { LIVE_SLUG_FILTER } from "../src/lib/events.ts";
 import { db, pageAll } from "../src/lib/db.ts";
 import { smsTz, UNKNOWN } from "../src/lib/sms-tz.ts";
 
@@ -13,7 +14,7 @@ const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" })
 
 type Reg = { email: string | null; phone: string | null; created_at: string };
 const regs = await pageAll<Reg>((from, to) =>
-  db().from("registrants").select("email, phone, created_at").gte("session_date", today).neq("source", "test").not("email", "is", null).not("phone", "is", null).order("created_at").order("id").range(from, to),
+  db().from("registrants").select("email, phone, created_at, event:events!inner(slug)").not("event.slug", "in", LIVE_SLUG_FILTER).gte("session_date", today).neq("source", "test").not("email", "is", null).not("phone", "is", null).order("created_at").order("id").range(from, to),
 );
 // One value per contact: the newest registration's phone.
 const byEmail = new Map<string, string>();

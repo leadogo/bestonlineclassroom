@@ -1,3 +1,4 @@
+import { LIVE_SLUG_FILTER } from "./events.ts";
 // Larry's "unlock fast track 1 for jane@x.com" (MAR-34, William Dec 17): anyone in Slack can resend a buyer's Fast-Start
 // welcome to any address, and an address with no purchase gets the product as a free grant. A grant is a purchases row
 // (source 'grant', amount 0, payment_id grant_<uuid>) so the buyer page accepts it unchanged; every sales reader filters
@@ -111,7 +112,7 @@ export function dbUnlockDeps(env: Record<string, string | undefined>): UnlockDep
       return r.data;
     },
     byEmail: async (product, email) => {
-      const regs = await db().from("registrants").select("id").ilike("email", exact(email)).limit(50);
+      const regs = await db().from("registrants").select("id, event:events!inner(slug)").not("event.slug", "in", LIVE_SLUG_FILTER).ilike("email", exact(email)).limit(50);
       fail("registrants", regs.error);
       const ids = (regs.data ?? []).map((r) => r.id as string);
       // purchases.email is only ever written lower-cased (grants and saves), so an exact match is enough.
@@ -123,7 +124,7 @@ export function dbUnlockDeps(env: Record<string, string | undefined>): UnlockDep
       return [...all.values()];
     },
     registrant: async (email) => {
-      const r = await db().from("registrants").select("id, first_name").ilike("email", exact(email)).order("created_at", { ascending: false }).limit(1).maybeSingle<{ id: string; first_name: string | null }>();
+      const r = await db().from("registrants").select("id, first_name, event:events!inner(slug)").not("event.slug", "in", LIVE_SLUG_FILTER).ilike("email", exact(email)).order("created_at", { ascending: false }).limit(1).maybeSingle<{ id: string; first_name: string | null }>();
       fail("registrant", r.error);
       return r.data;
     },

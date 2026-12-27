@@ -1,3 +1,4 @@
+import { roomEvent } from "./events.ts";
 // The outcome tags to ActiveCampaign, planned and pushed under a time budget (SPEC-post-session.md, A). Oct 20's 770
 // registrants left about 2,700 tags; two unpaced requests per tag met the 5-a-second limit and every run died at 300 s.
 // Now: newest session first, the session-end tags (they fire the replay and follow-up automations) before the rest, one
@@ -63,7 +64,8 @@ export async function planOutcomeTags(now = Date.now()): Promise<Planned[]> {
   const today = etDate(new Date(now).toISOString());
   const { data: events } = await db().from("events").select("*");
   const out: Planned[] = [];
-  for (const e of (events ?? []) as Array<{ id: string; timezone: string; start_time: string; video_seconds: number | null; days?: number[] | null; tags?: TagNames | null }>) {
+  for (const e of (events ?? []) as Array<{ id: string; slug: string; timezone: string; start_time: string; video_seconds: number | null; days?: number[] | null; tags?: TagNames | null }>) {
+    if (!roomEvent(e)) continue;
     const names = (e.tags ?? {}) as TagNames;
     const endNames = new Set(SESSION_END_KEYS.map((k) => names[k]).filter((n): n is string => Boolean(n)));
     // Paged: a Tuesday night alone can put the 8-day window past the 1,000-row answer cap.

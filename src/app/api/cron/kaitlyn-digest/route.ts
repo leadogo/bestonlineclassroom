@@ -1,3 +1,4 @@
+import { roomEvent } from "@/lib/events";
 import { db } from "@/lib/db";
 import { answeredWithin, digestDue, digestNotice, postedFrom } from "@/lib/kaitlyn-kb";
 import { planOutcomeTags } from "@/lib/outcome-push";
@@ -21,11 +22,12 @@ export async function GET(request: Request) {
   const dry = params.get("dry") === "1";
   const force = params.get("force") === "1";
   const now = new Date();
-  const { data: events } = await db().from("events").select("id, slug, kaitlyn_mode, kaitlyn_digest_on, timezone, ac_links_last").neq("kaitlyn_mode", "off");
+  const { data: events } = await db().from("events").select("*").neq("kaitlyn_mode", "off");
   const report: Array<{ event: string; due: boolean; text: string | null }> = [];
   // The outcome push's backlog, once per run (SPEC-post-session.md, B): the plan covers every event.
   let owed: number | undefined;
   for (const e of events ?? []) {
+    if (!roomEvent(e)) continue;
     if (e.slug.startsWith("test")) continue;
     const { due, today } = digestDue(now, e.kaitlyn_digest_on, e.timezone || "America/Edmonton");
     if (!due && !force && !dry) { report.push({ event: e.slug, due: false, text: null }); continue; }

@@ -1,3 +1,4 @@
+import { LIVE_SLUG_FILTER } from "@/lib/events";
 import { roomState, scheduleOf } from "@/lib/daily-schedule";
 import { db } from "@/lib/db";
 import { FLAG_CAP, MIN_SNAPSHOT, normalizeClients } from "@/lib/client-wall";
@@ -48,7 +49,7 @@ export async function POST(request: Request) {
   // Anyone not in this snapshot has left the directory; test rows (seeded by hand for a walk) stay.
   const gone = await db().from("client_wall").update({ released_at: now }).lt("seen_at", now).is("released_at", null).neq("status", "test").select("client_id");
   // The apply is a 3 to 8 s query; while a session is live it waits for the next push (SPEC-post-session.md, D), the wall rows and the market counts are stored now.
-  const { data: events } = await db().from("events").select("slug, timezone, start_time, video_seconds, days");
+  const { data: events } = await db().from("events").select("slug, timezone, start_time, video_seconds, days").not("slug", "in", LIVE_SLUG_FILTER);
   if ((events ?? []).some((e) => !String(e.slug).startsWith("test") && roomState(scheduleOf(e), new Date()).state === "live")) {
     const markets = body.markets === undefined ? undefined : await storeMarkets(body.markets, now).catch((e: unknown) => String(e));
     return Response.json({ deferred: true, clients: rows.length, released_clients: gone.data?.length ?? 0, markets }, { status: 202, headers: { "cache-control": "no-store" } });

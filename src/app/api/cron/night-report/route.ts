@@ -1,3 +1,4 @@
+import { roomEvent } from "@/lib/events";
 import { localDate, scheduleOf, sessionFor } from "@/lib/daily-schedule";
 import { db, pageAll } from "@/lib/db";
 import { isScannerAgent } from "@/lib/scanner";
@@ -21,9 +22,10 @@ export async function GET(request: Request) {
   const dry = params.get("dry") === "1";
   const force = params.get("force") === "1";
   const now = new Date();
-  const { data: events } = await db().from("events").select("id, slug, timezone, start_time, video_seconds, days, cta_at_seconds, night_report_on");
+  const { data: events } = await db().from("events").select("*");
   const report: Array<{ event: string; due: boolean; text: string | null }> = [];
   for (const e of events ?? []) {
+    if (!roomEvent(e)) continue;
     if (e.slug.startsWith("test")) continue;
     const schedule = scheduleOf(e);
     const today = localDate(schedule, now);
