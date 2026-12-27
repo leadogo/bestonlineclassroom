@@ -4,10 +4,14 @@ type Claim = { id: string; email: string; first_name: string; webinar: string; o
 type Link = { zoom_registrant_id: string; zoom_join_url: string };
 export type ZoomClient = (claim: Claim, signal: AbortSignal, reserve: () => Promise<boolean>, checkpoint: (cursor: string | null) => Promise<boolean>) => Promise<Link | null>;
 
-function link(id: unknown, url: unknown): Link | null {
-  if (typeof id !== "string" || !id || typeof url !== "string" || !URL.canParse(url)) return null;
+export function validZoomUrl(url: unknown): url is string {
+  if (typeof url !== "string" || !URL.canParse(url) || /[\s\\]/.test(url)) return false;
   const u = new URL(url);
-  if (u.protocol !== "https:" || u.username || u.password || u.port || !/(^|\.)zoom\.us$/.test(u.hostname)) return null;
+  return u.protocol === "https:" && !u.username && !u.password && !u.port && /(^|\.)zoom\.us$/.test(u.hostname);
+}
+
+function link(id: unknown, url: unknown): Link | null {
+  if (typeof id !== "string" || !id || !validZoomUrl(url)) return null;
   return { zoom_registrant_id: id, zoom_join_url: url };
 }
 

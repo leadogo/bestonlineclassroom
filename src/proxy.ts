@@ -7,8 +7,8 @@ export const config = {
 
 export function proxy(request: Request) {
   const { pathname } = new URL(request.url);
+  if (request.method === "POST" && pathname === "/recover") return;
   if (request.method === "GET" || request.method === "HEAD") {
-    // Reserve the no-code landing page and personal link for MAR-38b.
     if (pathname === "/" || TOKEN_RE.test(pathname.slice(1)) || pathname === "/book/ailg-live") return;
     if (pathname.startsWith("/_next/static/") || ["/favicon.ico", "/icon.png", "/apple-icon.png"].includes(pathname)) return;
   }

@@ -1,0 +1,45 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { liveEventsEnabled } from "./live-events.ts";
+import { TOKEN_RE } from "./registrants.ts";
+import { isCrawlerAgent, isScannerAgent } from "./scanner.ts";
+
+export const joinOrigin = "https://join.bookmoreshowings.com";
+export const privateHeaders = {
+  "Cache-Control": "private, no-store",
+  "X-Robots-Tag": "noindex, nofollow, noarchive",
+  "Referrer-Policy": "no-referrer",
+};
+
+export function onJoinHost(headers: Pick<Headers, "get">) {
+  return /^join\.bookmoreshowings\.com\.?(?::\d+)?$/i.test(headers.get("host") ?? "");
+}
+
+export function linkUnavailable(request: Request, code: string) {
+  if (!onJoinHost(request.headers) || !liveEventsEnabled() || !TOKEN_RE.test(code)) {
+    return new Response("Not Found", { status: 404, headers: privateHeaders });
+  }
+  const h = request.headers;
+  const agent = h.get("user-agent");
+  // The scanner heuristic also matches Linux desktops. Honor an explicit user navigation there.
+  const scanner = isScannerAgent(agent) && h.get("sec-fetch-user") !== "?1";
+  if (request.method === "HEAD" || !agent || isCrawlerAgent(agent) || scanner || /bot|crawler|spider|preview|unfurl/i.test(agent) ||
+      h.has("next-router-prefetch") || h.has("x-middleware-prefetch") ||
+      ["purpose", "sec-purpose", "x-purpose"].some(key => /prefetch|preview|prerender/i.test(h.get(key) ?? ""))) {
+    return new Response(null, { status: 204, headers: privateHeaders });
+  }
+}
+
+type Seat = {
+  seat_id: string; event_id: string; session_date: string; starts_at: string; ends_at: string;
+  short_name: string; destination: string | null;
+};
+
+export async function linkSeat(db: SupabaseClient, code: string, zoom = false) {
+  const result = await db.rpc("live_link", { p_token: code, p_zoom: zoom }).maybeSingle<Seat>();
+  if (result.error) throw new Error("Session unavailable");
+  return result.data;
+}
+
+export function joinMessage(state: "ended" | "pending" | "invalid" | "sent" | "unavailable") {
+  return new Response(null, { status: 303, headers: { ...privateHeaders, Location: joinOrigin + "/?state=" + state } });
+}
