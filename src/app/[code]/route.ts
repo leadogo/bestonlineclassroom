@@ -9,7 +9,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ code
   try {
     const seat = await linkSeat(db(), code, true);
     if (!seat) return joinMessage("invalid");
-    if (!(Date.parse(seat.ends_at) > Date.now())) return joinMessage("ended");
+    if (seat.ended) return joinMessage("ended");
     if (!validZoomUrl(seat.destination)) return joinMessage("pending");
 
     // A count failure must never keep someone out of the webinar.

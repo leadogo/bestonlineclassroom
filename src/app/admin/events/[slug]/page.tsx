@@ -1,3 +1,4 @@
+import { dailyCalendarCounts, providers, type CalendarTap } from "@/lib/live-calendar";
 import { AILG_LIVE, liveEventsEnabled, liveSession } from "@/lib/live-events";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -22,12 +23,13 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
   if (me?.role !== "admin") redirect("/admin");
   if (slug === AILG_LIVE && liveEventsEnabled()) {
     const session = await liveSession(db());
-    const taps = await pageAll<{ session_date: string }>((from, to) => db().from("link_clicks")
-      .select("session_date, event:events!inner(slug)").eq("event.slug", AILG_LIVE)
-      .eq("path", "zoom").eq("bot", false).order("id").range(from, to)).catch(() => null);
+    const taps = await pageAll<CalendarTap & { path: string; session_date: string }>((from, to) => db().from("link_clicks")
+      .select("path, session_date, at, src, event:events!inner(slug)").eq("event.slug", AILG_LIVE)
+      .in("path", ["zoom", "calendar"]).eq("bot", false).order("id").range(from, to)).catch(() => null);
     const counts = new Map<string, number>();
     if (session) counts.set(session.details.session_date, 0);
-    for (const tap of taps ?? []) counts.set(tap.session_date, (counts.get(tap.session_date) ?? 0) + 1);
+    const days = dailyCalendarCounts((taps ?? []).filter(t => t.path === "calendar"));
+    for (const tap of taps ?? []) if (tap.path === "zoom") counts.set(tap.session_date, (counts.get(tap.session_date) ?? 0) + 1);
     const regs = session && await db().from("registrants").select("id", { count: "exact", head: true })
       .eq("event_id", session.eventId).eq("session_date", session.details.session_date);
     return (
@@ -35,6 +37,18 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
         <PageHeader title={session?.details.title ?? "AILG Live"} subtitle={session
           ? <>Zoom webinar · {session.details.session_date} at 7 PM ET · {regs?.count ?? "—"} registrations (including tests)</>
           : "No upcoming sessions."} />
+        <h2 className="my-4 text-xl font-bold">Calendar button taps by day (ET)</h2>
+        {days.length ? <div className="overflow-x-auto">
+          <table className="w-full text-right tabular-nums">
+            <thead><tr><th className="text-left">Date</th>{Object.values(providers).map(label => <th key={label}>{label}</th>)}</tr></thead>
+            <tbody>{days.map(([day, totals]) => (
+              <tr key={day} className="border-t border-line">
+                <th scope="row" className="py-2 text-left whitespace-nowrap">{day}</th>
+                {Object.entries(totals).map(([provider, count]) => <td key={provider} className="pl-4">{count}</td>)}
+              </tr>
+            ))}</tbody>
+          </table>
+        </div> : <p>{taps ? "No calendar taps yet." : "Counts unavailable"}</p>}
         <h2 className="my-4 text-xl font-bold">Zoom join taps by session</h2>
         {taps ? <ul>{[...counts.keys()].sort().reverse().map(date => (
           <li key={date} className="flex max-w-sm justify-between border-b border-line py-2">

@@ -24,8 +24,10 @@ const fixture = http.createServer(async (req, res) => {
   switch (req.url.split("?")[0].split("/").at(-1)) {
     case "live_link":
       lookups++;
-      assert.deepEqual(JSON.parse(body), { p_token: path.slice(1), p_zoom: true });
-      return send(result ? [result] : []);
+      const { p_token, p_zoom } = JSON.parse(body);
+      assert.equal(p_token, path.slice(1));
+      assert.equal(typeof p_zoom, "boolean");
+      return send(result ? [{ ...result, destination: p_zoom ? result.destination : null }] : []);
     case "link_clicks":
       taps.push(JSON.parse(body));
       return send([]);
@@ -68,13 +70,18 @@ async function run(enabled) {
     assert.match((await call("/", { host: "watch.bookmoreshowings.com" })).html, /Your session link is in your email/);
     assert.equal((await call(path, { host: "bestonlineclassroom.com" })).status, 404);
     assert.equal((await call("/admin")).status, 404);
+    const calendar = "/calendar" + path;
     if (!enabled) {
+      assert.equal((await call(calendar)).status, 404);
+      assert.equal((await call(calendar + "/apple")).status, 404);
       assert.equal((await call(path)).status, 404);
       assert.equal((await recover("fixture@example.invalid")).status, 404);
       assert.equal(lookups + limits, 0);
       return;
     }
-    assert.match((await call("/")).html, /Email my link/);
+    const home = await call("/");
+    assert.match(home.html, /Email my link/);
+    assert.match(home.html, /name="robots" content="noindex, nofollow"/);
     for (const res of [await call(path, {}, "HEAD"), await call(path, { "user-agent": "Slackbot" }),
       await call(path, { "sec-purpose": "prefetch" })]) {
       assert.equal(res.status, 204);
@@ -97,6 +104,34 @@ async function run(enabled) {
     assert.match(ended.html, /This session has ended/);
     assert.match(ended.html, /January 5/);
     assert.deepEqual(taps, [{ path: "zoom", outcome: "live", event_id: "live", registrant_id: "s", session_date: seat.session_date }]);
+    assert.equal((await call(calendar + "/ics")).location, origin + "/?state=ended");
+    result = seat;
+    assert.equal((await call(calendar + "/external")).status, 404);
+    assert.equal((await call(calendar + "/ics", { "user-agent": "Slackbot" })).status, 204);
+    assert.equal((await call(calendar + "/google", {}, "HEAD")).status, 204);
+    assert.equal((await call(calendar + "/ics", { host: "watch.bookmoreshowings.com" })).status, 404);
+    const choose = await call(calendar);
+    assert.equal(choose.status, 200);
+    assert.match(choose.html, /Add to your calendar/);
+    assert.equal(taps.length, 1);
+    for (const provider of ["apple", "ics", "google", "outlook"]) {
+      assert.ok(choose.html.includes(calendar + "/" + provider));
+      const entry = await call(calendar + "/" + provider);
+      assert.equal(entry.headers["referrer-policy"], "no-referrer");
+      assert.match(entry.headers["cache-control"], /no-store/);
+      if (provider === "ics" || provider === "apple") {
+        assert.equal(entry.status, 200);
+        assert.match(entry.headers["content-type"], /text\/calendar/);
+        assert.match(entry.html, /TRIGGER:-PT15M/);
+        assert.ok(entry.html.includes("LOCATION:" + origin + path));
+      } else {
+        assert.equal(entry.status, 302);
+        assert.equal(new URL(entry.location).searchParams.get("location"), origin + path);
+      }
+      assert.deepEqual(taps.at(-1), { path: "calendar", src: provider, outcome: "add",
+        event_id: "live", session_date: session.session_date, registrant_id: "s" });
+    }
+    assert.equal(taps.length, 5);
     assert.equal((await recover("fixture@example.invalid", "https://other.invalid")).status, 404);
     for (const address of ["fixture@example.invalid", "nobody@example.invalid"]) {
       const res = await recover(address);

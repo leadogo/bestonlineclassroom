@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac, hkdfSync } from "node:crypto";
 import test from "node:test";
 import { createClient } from "@supabase/supabase-js";
 import { recoverLink } from "./live-recovery.ts";
@@ -14,7 +15,11 @@ test("only HTTPS Zoom hosts without credentials or unusual ports can receive a j
 
 test("recovery limits before looking up the current seat and mails only its branded link", async () => {
   const email = "fixture@example.invalid";
-  let allowed = true;
+  let networkAllowed = true;
+  let recipientAllowed = true;
+  const calls: string[] = [];
+  const key = hkdfSync("sha256", "test", "", "bestonlineclassroom/live-recovery/v1", 32);
+  const digest = (value: string) => createHmac("sha256", Buffer.from(key)).update(value).digest("hex");
   let found = true;
   let lookups = 0;
   let sent = 0;
@@ -23,9 +28,14 @@ test("recovery limits before looking up the current seat and mails only its bran
     assert.ok(!String(url).includes("fixture%40"));
     if (pathname.endsWith("/allow_live_recovery")) {
       const keys = JSON.parse(String(init?.body));
-      assert.match(keys.p_network, /^[0-9a-f]{64}$/);
-      assert.match(keys.p_recipient, /^[0-9a-f]{64}$/);
-      return Response.json(allowed);
+      if (keys.p_network !== null) {
+        assert.deepEqual(keys, { p_network: digest("192.0.2.1"), p_recipient: null });
+        calls.push("network");
+        return Response.json(networkAllowed);
+      }
+      calls.push("recipient");
+      assert.deepEqual(keys, { p_network: null, p_recipient: digest(email) });
+      return Response.json(recipientAllowed);
     }
     if (pathname.endsWith("/live_sessions")) {
       lookups++;
@@ -37,9 +47,11 @@ test("recovery limits before looking up the current seat and mails only its bran
     assert.equal(q.get("session_date"), "eq.2099-01-05");
     assert.equal(q.get("blocked_at"), "is.null");
     assert.equal(q.get("select"), "email,token");
+    calls.push("lookup");
     return Response.json(found ? [{ email, token: "abcdefghjkmn" }] : []);
   } } });
   const recover = (address: string) => recoverLink(db, address, "192.0.2.1", "test", async mail => {
+    calls.push("send");
     sent++;
     assert.equal(mail.to, email);
     assert.ok(mail.text.includes("https://join.bookmoreshowings.com/abcdefghjkmn"));
@@ -48,11 +60,18 @@ test("recovery limits before looking up the current seat and mails only its bran
   });
   await recover("  FIXTURE@example.invalid ");
   assert.equal(sent, 1);
+  assert.deepEqual(calls.splice(0), ["network", "lookup", "recipient", "send"]);
   found = false;
   await recover("unknown@example.invalid");
-  allowed = false;
+  assert.deepEqual(calls.splice(0), ["network", "lookup"]);
+  found = true;
+  recipientAllowed = false;
+  await recover(email);
+  assert.deepEqual(calls.splice(0), ["network", "lookup", "recipient"]);
+  networkAllowed = false;
   await recover(email);
   await recover("other," + email);
-  assert.equal(lookups, 2);
+  assert.deepEqual(calls, ["network"]);
+  assert.equal(lookups, 3);
   assert.equal(sent, 1);
 });

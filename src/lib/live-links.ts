@@ -37,7 +37,8 @@ type Seat = {
 export async function linkSeat(db: SupabaseClient, code: string, zoom = false) {
   const result = await db.rpc("live_link", { p_token: code, p_zoom: zoom }).maybeSingle<Seat>();
   if (result.error) throw new Error("Session unavailable");
-  return result.data;
+  const seat = result.data;
+  return seat && { ...seat, ended: !(Date.parse(seat.ends_at) > Date.now()) };
 }
 
 export function joinMessage(state: "ended" | "pending" | "invalid" | "sent" | "unavailable") {

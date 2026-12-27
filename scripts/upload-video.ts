@@ -48,9 +48,14 @@ const blob = await put(date ? `videos/${event.slug}/${date}.mp4` : `videos/${eve
   allowOverwrite: !date,
 });
 if (date) {
-  const saved = await db().from("live_sessions").update({ recording_url: blob.url })
-    .eq("event_id", event.id).eq("session_date", date).select("session_date").single();
-  if (saved.error) throw new Error("Could not save the live recording");
+  try {
+    const saved = await db().from("live_sessions").update({ recording_url: blob.url })
+      .eq("event_id", event.id).eq("session_date", date).select("session_date").single();
+    if (saved.error) throw saved.error;
+  } catch {
+    console.error(`Recording uploaded but database save failed for ${event.slug} on ${date}. Recover the upload at ${blob.url}`);
+    throw new Error("Could not save the live recording");
+  }
   console.log(`event ${event.slug} on ${date}: recording saved`);
 } else {
   console.log(`uploaded in ${Math.round((Date.now() - started) / 1000)}s → ${blob.url}`);
