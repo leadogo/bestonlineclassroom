@@ -24,6 +24,9 @@ let created = false;
 let lastAnswer;
 let noDates = false;
 const requests = [];
+const payments = new Map();
+let aliasCreated = false;
+let failLookup = false;
 
 const fixture = http.createServer(async (request, response) => {
   const { pathname, searchParams: q } = new URL(request.url, "http://localhost");
@@ -35,7 +38,32 @@ const fixture = http.createServer(async (request, response) => {
   };
   let text = "";
   for await (const chunk of request) text += chunk;
+  if (request.method === "HEAD") {
+    response.statusCode = 500; // Optional sale counts unavailable.
+    return response.end();
+  }
   switch (table) {
+    case "purchases": {
+      if (request.method === "POST") {
+        const row = JSON.parse(text);
+        if (payments.has(row.payment_id)) return send([]);
+        payments.set(row.payment_id, row);
+        return send([{ id: row.payment_id }]);
+      }
+      const row = payments.get(q.get("payment_id")?.slice(3));
+      if (!row) return send([]);
+      if (request.method === "GET") {
+        assert.match(q.get("select"), /buyer:registrants\(.*event:events!inner\(slug\)/);
+        if (failLookup) { response.statusCode = 400; return send({}); }
+        return send([{ buyer: [old, seat].find(r => r.id === row.registrant_id) ?? null }]);
+      }
+      for (const [key, value] of q) {
+        if (value === "is.null" && row[key] != null) return send([]);
+        if (value.startsWith("eq.") && row[key] !== value.slice(3)) return send([]);
+      }
+      Object.assign(row, JSON.parse(text));
+      return send([row]);
+    }
     case "events":
       if (q.get("slug") === "eq.ailg-r") return send([recorded]);
       // No valid room schedule. Any cron that tries to use it fails this test.
@@ -53,6 +81,7 @@ const fixture = http.createServer(async (request, response) => {
       const { p_registration: row } = JSON.parse(text);
       assert.equal(row.session_date, undefined);
       assert.equal(row.sms_consent, false);
+      if (created && row.site_registration_id === alias) aliasCreated = true;
       if (!created) seat = { ...seat, ...row };
       send([{ seat_id: seat.id, seat_token: seat.token, created: !created, ready: false,
         seat_date: session_date, starts_at, ends_at, title: event.full_title, short_name: event.short_name }]);
@@ -60,7 +89,8 @@ const fixture = http.createServer(async (request, response) => {
       return;
     }
     case "live_registration_aliases":
-      return send(q.get("site_registration_id") === "eq." + alias ? [{ registrant_id: seat.id }] : []);
+      if (failLookup) { response.statusCode = 400; return send({}); }
+      return send(aliasCreated && q.get("site_registration_id") === "eq." + alias ? [{ registrant_id: seat.id }] : []);
     case "registrants":
       if (q.get("event_id") === "eq.rec" || q.get("token") === "eq." + token || q.get("site_registration_id") === "eq." + recordedRid) return send([old]);
       if (q.get("site_registration_id") === "eq." + rid || (q.get("id") === "eq.s" && q.get("event.slug") === "eq.ailg-l")) return send([seat]);
@@ -76,7 +106,7 @@ async function testRoutes(on) {
     env: {
       PATH: process.env.PATH, NEXT_TELEMETRY_DISABLED: "1", REGISTER_SECRET: "fixture", CRON_SECRET: "fixture",
       SUPABASE_URL: "http://127.0.0.1:" + fixture.address().port, SUPABASE_SERVICE_ROLE_KEY: "fixture",
-      live_events_enabled: on ? "1" : "0", ZOOM_ACCOUNT_ID: "", ZOOM_CLIENT_ID: "", ZOOM_CLIENT_SECRET: "",
+      VIP_WELCOME_ON: "0", live_events_enabled: on ? "1" : "0", ZOOM_ACCOUNT_ID: "", ZOOM_CLIENT_ID: "", ZOOM_CLIENT_SECRET: "",
     },
     stdio: "ignore",
   });
@@ -93,6 +123,34 @@ async function testRoutes(on) {
   const answer = "live/answer";
   const status = "registrants/status?rid=";
   const cron = "cron/live-zoom";
+  const purchase = "registrants/purchase";
+  async function checkPayment(id, expected) {
+    const payment = { payment_id: "payment_" + id + on, product: "katherine_starter_kit" };
+    const sale = { ...payment, status: "succeeded", rid: id, amount: 9.97, currency: "USD" };
+    const refund = { ...payment, status: "refunded" };
+    const buyer = { first_name: person.first_name, email: person.email, utm_campaign: null, utm_content: null, variant: null, fbclid: null };
+    const extra = expected === seat ? { event: event.slug } : {};
+    if (id === alias) {
+      failLookup = true;
+      await call(purchase, sale, 500);
+      assert.equal(payments.has(payment.payment_id), false);
+      failLookup = false;
+    }
+    assert.equal(await call(purchase, sale), JSON.stringify({ ok: true, registrant: true, first: true, buyer, stats: null, ...extra }));
+    const stored = payments.get(payment.payment_id);
+    assert.equal(stored.registrant_id, expected.id);
+    assert.equal(stored.site_registration_id, id);
+    if (id === alias) {
+      failLookup = true;
+      await call(purchase, refund, 500);
+      assert.equal(stored.refund_announced_at, undefined);
+      failLookup = false;
+    }
+    assert.equal(await call(purchase, refund), JSON.stringify({ ok: true, first: true, buyer, stats: null, ...extra }));
+    assert.equal(await call(purchase, refund), JSON.stringify({ ok: true, first: false, buyer: null, stats: null, ...extra }));
+    assert.equal(JSON.parse(await call(purchase, sale)).first, false);
+    assert.equal(stored.status, "refunded");
+  }
   try {
     for (let i = 0; i < 100; i++) {
       if (child.exitCode !== null) throw Error("Next server exited early");
@@ -100,7 +158,7 @@ async function testRoutes(on) {
       await delay(100);
     }
     requests.length = 0;
-    for (const [path, body] of [[next], ["register", signup], [answer, signup], [status + rid], [cron]]) {
+    for (const [path, body] of [[next], ["register", signup], [answer, signup], [status + rid], [purchase, signup], [cron]]) {
       await call(path, body, 401, false);
     }
     assert.deepEqual(requests, []);
@@ -121,6 +179,9 @@ async function testRoutes(on) {
       assert.equal(first.zoom, "pending");
       assert.equal(first.session_date, session_date);
       assert.deepEqual(JSON.parse(await call("register", signup)), first);
+      assert.deepEqual(JSON.parse(await call("register", { ...signup, registration_id: alias })), first);
+      await checkPayment(alias, seat);
+      await checkPayment(rid, seat);
       const live = JSON.parse(await call(status + rid));
       assert.deepEqual(JSON.parse(await call(status + alias)), { ...live, site_registration_id: alias });
       assert.equal(live.event, event.slug);
@@ -137,6 +198,7 @@ async function testRoutes(on) {
       await call(next, null, 404);
       await call("register", signup, 404);
     }
+    await checkPayment(recordedRid, old);
     await call(status + rid.replace("12345", "12349"), null, 404);
     const body = await call("register", { ...person, event: "ailg-r", session_date, registration_id: recordedRid });
     assert.equal(body, JSON.stringify({
@@ -157,7 +219,7 @@ async function testRoutes(on) {
       assert.deepEqual(result[field], [], name);
       assert.deepEqual(requests, ["events"], name);
     }
-    console.log("Registration, status, answer, next and cron checks passed with live events " + (on ? "on" : "off"));
+    console.log("Registration, purchase, refund, status, answer, next and cron checks passed with live events " + (on ? "on" : "off"));
   } finally {
     child.kill();
     await exited;

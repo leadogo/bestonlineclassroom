@@ -1,6 +1,7 @@
 begin;
 set local lock_timeout = '3s';
 -- Manual rollback only, in a transaction. Refuse to orphan registrations.
+-- The 060 rollback guard requires live registrations to be archived before removing their events.
 do $$
 begin
   if exists (select 1 from events where join_mode = 'zoom') or exists (select 1 from live_sessions) then

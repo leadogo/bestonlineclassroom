@@ -2,14 +2,15 @@ import { after } from "next/server";
 import { db } from "@/lib/db";
 import { bearerOk, parsePurchaseReport, type KitBuyerReport } from "@/lib/purchases";
 import { sendFastStartWelcome } from "@/lib/fast-start-send";
-import { getEvent } from "@/lib/events";
+import { getEvent, roomEvent } from "@/lib/events";
+import { AILG_LIVE, liveEventsEnabled } from "@/lib/live-events";
 import { register } from "@/lib/register";
 import { saleStats } from "@/lib/sale-stats";
 
 export const dynamic = "force-dynamic";
 
-const BUYER_COLUMNS = "id, first_name, email, ip, attribution, session_date, event_id";
-type RegistrantRow = { id: string; first_name: string | null; email: string | null; ip: string | null; attribution: Record<string, unknown> | null; session_date: string | null; event_id: string | null };
+const BUYER_COLUMNS = "id, first_name, email, ip, attribution, session_date, event_id, event:events!inner(slug)";
+type RegistrantRow = { id: string; first_name: string | null; email: string | null; ip: string | null; attribution: Record<string, unknown> | null; session_date: string | null; event_id: string | null; event: { slug: string } };
 const str = (v: unknown) => (typeof v === "string" && v ? v.slice(0, 200) : null);
 
 /** What the site needs to announce a sale (Slack) and send it to Hyros: the buyer as they registered, and their ad. */
@@ -38,9 +39,19 @@ async function registrantForBuyer(buyer: KitBuyerReport): Promise<{ data: Regist
   return db().from("registrants").select(BUYER_COLUMNS).eq("id", r.id).maybeSingle<RegistrantRow>();
 }
 
-async function buyerById(id: string) {
-  const r = await db().from("registrants").select(BUYER_COLUMNS).eq("id", id).maybeSingle<RegistrantRow>();
-  return r.data ?? null;
+async function buyerByRid(rid: string) {
+  const buyers = () => db().from("registrants").select(BUYER_COLUMNS);
+  const direct = await buyers().eq("site_registration_id", rid).order("created_at", { ascending: false }).limit(1).maybeSingle<RegistrantRow>();
+  if (direct.error || direct.data || !liveEventsEnabled()) return direct;
+
+  // Like status, only resolve repeat IDs to an AILG Live seat. Fail before saving on a transient read error.
+  const alias = await db().from("live_registration_aliases").select("registrant_id").eq("site_registration_id", rid).maybeSingle();
+  if (!alias.data || alias.error) return { data: null, error: alias.error };
+  return buyers().eq("id", alias.data.registrant_id).eq("event.slug", AILG_LIVE).maybeSingle<RegistrantRow>();
+}
+
+function liveEvent(r: RegistrantRow | null) {
+  return r && !roomEvent(r.event) ? { event: r.event.slug } : {};
 }
 
 /** The take-rate counts for the Slack line, for the buyer's session and the day; null when unknown or a read fails. */
@@ -76,16 +87,20 @@ export async function POST(request: Request) {
     // A second (partial) refund of the same payment keeps the first refund's time; a $9.97 kit gets one refund.
     const up = await db().from("purchases").update({ status: "refunded", refunded_at: report.at }).eq("payment_id", report.paymentId).is("refunded_at", null);
     if (up.error) return Response.json({ error: "Update failed" }, { status: 500 });
+    // Read the stored seat before claiming. A failed lookup must not announce a live refund as recorded.
+    const purchase = await db().from("purchases").select(`buyer:registrants(${BUYER_COLUMNS})`).eq("payment_id", report.paymentId)
+      .maybeSingle<{ buyer: RegistrantRow | null }>();
+    if (purchase.error) return Response.json({ error: "Lookup failed" }, { status: 500 });
+    const reg = purchase.data?.buyer ?? null;
     // Last step: `first` for the one call that claims the refund's announcement. Another product's refund has no row here.
     const claim = await db().from("purchases").update({ refund_announced_at: new Date().toISOString() }).eq("payment_id", report.paymentId).eq("status", "refunded").is("refund_announced_at", null).select("registrant_id");
     if (claim.error) return Response.json({ error: "Update failed" }, { status: 500 });
     const row = claim.data?.[0];
-    const reg = row?.registrant_id ? await buyerById(row.registrant_id) : null;
-    return Response.json({ ok: true, first: Boolean(row), buyer: reg ? toBuyer(reg) : null, stats: row ? await statsFor(reg) : null });
+    return Response.json({ ok: true, first: Boolean(row), buyer: row && reg ? toBuyer(reg) : null, stats: row ? await statsFor(reg) : null, ...liveEvent(reg) });
   }
 
   const reg = report.rid
-    ? await db().from("registrants").select(BUYER_COLUMNS).eq("site_registration_id", report.rid).order("created_at", { ascending: false }).limit(1).maybeSingle<RegistrantRow>()
+    ? await buyerByRid(report.rid)
     : await registrantForBuyer(report.buyer!);
   if (reg.error) return Response.json({ error: "Lookup failed" }, { status: 500 });
   // A retry (or a success after its refund) writes nothing, so a refunded row stays refunded.
@@ -108,5 +123,5 @@ export async function POST(request: Request) {
   const claim = await db().from("purchases").update({ announced_at: new Date().toISOString() }).eq("payment_id", report.paymentId).eq("status", "succeeded").is("announced_at", null).select("id");
   if (claim.error) return Response.json({ error: "Save failed" }, { status: 500 });
   const first = (claim.data ?? []).length > 0;
-  return Response.json({ ok: true, registrant: Boolean(reg.data), first, buyer: r ? toBuyer(r) : null, stats: first ? await statsFor(r) : null });
+  return Response.json({ ok: true, registrant: Boolean(reg.data), first, buyer: r ? toBuyer(r) : null, stats: first ? await statsFor(r) : null, ...liveEvent(r) });
 }
