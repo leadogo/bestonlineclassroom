@@ -70,7 +70,7 @@ function ReviewScheduler() {
   );
 }
 
-export default async function BookingPage({ searchParams }: PageProps<"/book/ailg-live">) {
+export default async function BookingPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const host = (await headers()).get("host")?.split(":")[0].toLowerCase().replace(/\.$/, "");
   if (host !== "join.bookmoreshowings.com") notFound();
 
