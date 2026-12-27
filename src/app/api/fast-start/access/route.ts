@@ -8,8 +8,8 @@ export const dynamic = "force-dynamic";
 /**
  * POST /api/fast-start/access (Bearer REGISTER_SECRET, called by the site's /fast-start page): a buyer's token → what
  * their page shows. The signature is checked here (FAST_START_SECRET never leaves the classroom) and the purchase row is
- * read every time, so a refund ends access at once. The workshop recording is the event's hosted video, shown from
- * three hours after the buyer's own session ends.
+ * read every time, so a refund ends access at once. The workshop recording unlocks three hours after the buyer's own
+ * session ends. Live sessions each have a separate upload.
  */
 export async function POST(request: Request) {
   const secret = process.env.FAST_START_SECRET ?? "";

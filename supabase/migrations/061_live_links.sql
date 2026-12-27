@@ -1,5 +1,9 @@
 set local lock_timeout = '3s';
 
+-- A paid recording belongs to one occurrence and stays private to the kit delivery path.
+alter table live_sessions add column recording_url text
+  check (recording_url ~ '^https://[a-zA-Z0-9-]+[.]public[.]blob[.]vercel-storage[.]com/[^[:space:]]+[.]mp4$');
+
 -- Pass codes in the RPC body, never in PostgREST URLs. A calendar lookup
 -- needs the same occurrence but must never fetch the personal Zoom URL.
 create function live_link(p_token text, p_zoom boolean default false)

@@ -23,6 +23,13 @@ begin
     values(e, '2099-01-05', 'fixture', now(), now() + interval '2 hours');
   insert into registrants(event_id,session_date,token,first_name,source,zoom_registrant_id,zoom_join_url)
     values(e, '2099-01-05', 'abcdefghjkmn', 'Fixture', 'test', 'test', 'https://zoom.us/w/123');
+  update live_sessions set recording_url = 'https://fixture.public.blob.vercel-storage.com/videos/fixture.mp4'
+    where event_id=e and session_date='2099-01-05';
+  begin
+    update live_sessions set recording_url = 'https://zoom.us/w/123' where event_id=e and session_date='2099-01-05';
+    raise exception 'Unexpected recording destination accepted';
+  exception when check_violation then null;
+  end;
   assert (select destination is null from live_link('abcdefghjkmn'));
   assert (select destination = 'https://zoom.us/w/123' from live_link('abcdefghjkmn',true));
   update live_sessions set starts_at=now()-interval '2 hours', ends_at=now() where event_id=e and session_date='2099-01-05';

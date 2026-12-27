@@ -9,8 +9,15 @@ import { saleStats } from "@/lib/sale-stats";
 
 export const dynamic = "force-dynamic";
 
-const BUYER_COLUMNS = "id, first_name, email, ip, attribution, session_date, event_id, event:events!inner(slug)";
-type RegistrantRow = { id: string; first_name: string | null; email: string | null; ip: string | null; attribution: Record<string, unknown> | null; session_date: string | null; event_id: string | null; event: { slug: string } };
+const BUYER_COLUMNS = "id, first_name, email, ip, attribution, session_date, event_id, event:events!inner(slug, join_mode)";
+type RegistrantRow = { id: string; first_name: string | null; email: string | null; ip: string | null; attribution: Record<string, unknown> | null; session_date: string | null; event_id: string | null; event: { slug: string; join_mode?: string | null } };
+// Keep recorded purchases working if this deployment precedes 059.
+async function readBuyer<T>(read: (columns: string) => PromiseLike<{ data: T | null; error: { code: string } | null }>) {
+  const result = await read(BUYER_COLUMNS);
+  if (result.error?.code === "42703" && !liveEventsEnabled()) return read(BUYER_COLUMNS.replace(", join_mode", ""));
+  return result;
+}
+
 const str = (v: unknown) => (typeof v === "string" && v ? v.slice(0, 200) : null);
 
 /** What the site needs to announce a sale (Slack) and send it to Hyros: the buyer as they registered, and their ad. */
@@ -32,22 +39,21 @@ async function registrantForBuyer(buyer: KitBuyerReport): Promise<{ data: Regist
   const event = await getEvent(KIT_EVENT).catch(() => null);
   if (!event) return { data: null, error: "unknown event" };
   const since = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-  const found = await db().from("registrants").select(BUYER_COLUMNS).eq("event_id", event.id).eq("email", buyer.email).gte("session_date", since).order("session_date", { ascending: false }).limit(1).maybeSingle<RegistrantRow>();
+  const found = await readBuyer(columns => db().from("registrants").select(columns).eq("event_id", event.id).eq("email", buyer.email).gte("session_date", since).order("session_date", { ascending: false }).limit(1).maybeSingle<RegistrantRow>());
   if (found.error || found.data) return found;
   const r = await register({ event: KIT_EVENT, first_name: buyer.first_name, email: buyer.email, phone: "", session_date: buyer.session_date && buyer.session_date >= since ? buyer.session_date : null, registration_id: null, source: "site", attribution: {} });
   if (!r.ok) return { data: null, error: r.error };
-  return db().from("registrants").select(BUYER_COLUMNS).eq("id", r.id).maybeSingle<RegistrantRow>();
+  return readBuyer(columns => db().from("registrants").select(columns).eq("id", r.id).maybeSingle<RegistrantRow>());
 }
 
 async function buyerByRid(rid: string) {
-  const buyers = () => db().from("registrants").select(BUYER_COLUMNS);
-  const direct = await buyers().eq("site_registration_id", rid).order("created_at", { ascending: false }).limit(1).maybeSingle<RegistrantRow>();
+  const direct = await readBuyer(columns => db().from("registrants").select(columns).eq("site_registration_id", rid).order("created_at", { ascending: false }).limit(1).maybeSingle<RegistrantRow>());
   if (direct.error || direct.data || !liveEventsEnabled()) return direct;
 
   // Like status, only resolve repeat IDs to an AILG Live seat. Fail before saving on a transient read error.
   const alias = await db().from("live_registration_aliases").select("registrant_id").eq("site_registration_id", rid).maybeSingle();
   if (!alias.data || alias.error) return { data: null, error: alias.error };
-  return buyers().eq("id", alias.data.registrant_id).eq("event.slug", AILG_LIVE).maybeSingle<RegistrantRow>();
+  return db().from("registrants").select(BUYER_COLUMNS).eq("id", alias.data.registrant_id).eq("event.slug", AILG_LIVE).maybeSingle<RegistrantRow>();
 }
 
 function liveEvent(r: RegistrantRow | null) {
@@ -88,8 +94,8 @@ export async function POST(request: Request) {
     const up = await db().from("purchases").update({ status: "refunded", refunded_at: report.at }).eq("payment_id", report.paymentId).is("refunded_at", null);
     if (up.error) return Response.json({ error: "Update failed" }, { status: 500 });
     // Read the stored seat before claiming. A failed lookup must not announce a live refund as recorded.
-    const purchase = await db().from("purchases").select(`buyer:registrants(${BUYER_COLUMNS})`).eq("payment_id", report.paymentId)
-      .maybeSingle<{ buyer: RegistrantRow | null }>();
+    const purchase = await readBuyer(columns => db().from("purchases").select(`buyer:registrants(${columns})`).eq("payment_id", report.paymentId)
+      .maybeSingle<{ buyer: RegistrantRow | null }>());
     if (purchase.error) return Response.json({ error: "Lookup failed" }, { status: 500 });
     const reg = purchase.data?.buyer ?? null;
     // Last step: `first` for the one call that claims the refund's announcement. Another product's refund has no row here.

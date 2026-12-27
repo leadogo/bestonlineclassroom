@@ -5,6 +5,7 @@
 import { db } from "./db.ts";
 import { scheduleOf, sessionFor } from "./daily-schedule.ts";
 import { getEvent } from "./events.ts";
+import { AILG_LIVE, liveEventsEnabled } from "./live-events.ts";
 import { accessToken, fastStartOn, fastStartRecording, fastStartUrl, fastStartWelcome, recordingAvailableAt, recordingState, withLogo } from "./fast-start.ts";
 import { sendEmail } from "./postmark.ts";
 import { toHtml } from "./reminders.ts";
@@ -38,19 +39,35 @@ export async function sendFastStartWelcome(paymentId: string, copyTo?: string): 
   return "failed";
 }
 
-/** A buyer's registrant and their session's recording: the event's hosted MP4 (the session plays it), theirs from end + 3h. */
+/** The kit unlocks three hours after the buyer's own session, even if the upload comes later. */
 export async function buyerSession(registrantId: string | null) {
   if (!registrantId) return null;
   const reg = await db().from("registrants").select("first_name, email, session_date, event_id").eq("id", registrantId).maybeSingle();
   if (reg.error) throw reg.error;
   if (!reg.data) return null;
+  const buyer = {
+    firstName: (reg.data.first_name as string | null) ?? null,
+    email: (reg.data.email as string | null) ?? null,
+  };
   const ev = await db().from("events").select("slug").eq("id", reg.data.event_id).maybeSingle();
   if (ev.error) throw ev.error;
+  if (ev.data?.slug === AILG_LIVE) {
+    // Live buyers keep the recording of their occurrence. Never substitute a room video or Zoom join URL.
+    if (!liveEventsEnabled()) return { ...buyer, availableAt: null, videoUrl: null };
+    const live = await db().from("live_sessions").select("ends_at, recording_url")
+      .eq("event_id", reg.data.event_id).eq("session_date", reg.data.session_date)
+      .maybeSingle<{ ends_at: string; recording_url: string | null }>();
+    if (live.error) throw live.error;
+    return {
+      ...buyer,
+      availableAt: live.data ? recordingAvailableAt(new Date(live.data.ends_at)) : null,
+      videoUrl: live.data?.recording_url ?? null,
+    };
+  }
   const event = ev.data ? await getEvent(ev.data.slug) : null;
   const session = event ? sessionFor(scheduleOf(event), reg.data.session_date) : null;
   return {
-    firstName: (reg.data.first_name as string | null) ?? null,
-    email: (reg.data.email as string | null) ?? null,
+    ...buyer,
     availableAt: session ? recordingAvailableAt(session.end) : null,
     videoUrl: event?.video_url ?? null,
   };
