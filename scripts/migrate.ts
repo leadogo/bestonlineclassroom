@@ -23,8 +23,13 @@ const applied = new Set(((await query("select name from public._migrations")) as
 const files = readdirSync("supabase/migrations").filter((f) => f.endsWith(".sql") && !f.endsWith(".rollback.sql")).sort();
 for (const f of files) {
   if (applied.has(f)) { console.log("skip", f); continue; }
+  if (f === "060_live_sessions.sql" && !process.argv.includes("--after-live-deploy")) {
+    console.log("Stopped before 060. After deploying the Zoom exclusions, run npm run db:migrate -- --after-live-deploy");
+    break;
+  }
   const sql = readFileSync(`supabase/migrations/${f}`, "utf8");
   await query(`begin;\n${sql}\ninsert into public._migrations (name) values ('${f.replace(/'/g, "''")}');\ncommit;`);
+  applied.add(f);
   console.log("applied", f);
 }
-console.log(`${files.length} migration(s) on record`);
+console.log(`${applied.size} migration(s) on record`);

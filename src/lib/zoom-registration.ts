@@ -1,8 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-type Claim = { id: string; email: string; first_name: string; webinar: string; occurrence: string; retry: boolean; lease: string };
+type Claim = { id: string; email: string; first_name: string; webinar: string; occurrence: string; retry: boolean; lease: string; recovery_cursor?: string | null };
 type Link = { zoom_registrant_id: string; zoom_join_url: string };
-export type ZoomClient = (claim: Claim, signal: AbortSignal, reserve: () => Promise<boolean>) => Promise<Link | null>;
+export type ZoomClient = (claim: Claim, signal: AbortSignal, reserve: () => Promise<boolean>, checkpoint: (cursor: string | null) => Promise<boolean>) => Promise<Link | null>;
 
 function link(id: unknown, url: unknown): Link | null {
   if (typeof id !== "string" || !id || typeof url !== "string" || !URL.canParse(url)) return null;
@@ -16,7 +16,7 @@ export function zoomClient(env: Record<string, string | undefined> = process.env
   const { ZOOM_ACCOUNT_ID, ZOOM_CLIENT_ID, ZOOM_CLIENT_SECRET } = env;
   if (!ZOOM_ACCOUNT_ID || !ZOOM_CLIENT_ID || !ZOOM_CLIENT_SECRET) return null;
   const basic = Buffer.from(ZOOM_CLIENT_ID + ":" + ZOOM_CLIENT_SECRET).toString("base64");
-  return async ({ webinar, occurrence, email, first_name, retry }, signal, reserve) => {
+  return async ({ webinar, occurrence, email, first_name, retry, recovery_cursor }, signal, reserve, checkpoint) => {
     if (!/^\d+$/.test(webinar) || !/^\d+$/.test(occurrence)) return null;
     const options = { signal, redirect: "error", cache: "no-store" } as const;
     const auth = await send("https://zoom.us/oauth/token", {
@@ -32,15 +32,27 @@ export function zoomClient(env: Record<string, string | undefined> = process.env
       // A timed-out POST may have succeeded. Recover its personal URL before
       // trying another POST. An inconclusive lookup stays pending.
       const params = new URLSearchParams({ occurrence_id: occurrence, status: "approved", page_size: "300" });
-      for (;;) {
+      if (recovery_cursor) params.set("next_page_token", recovery_cursor);
+      // Checkpoint every completed page under our lease. The next worker can
+      // resume even if the following fetch hangs until the deadline.
+      for (let pages = 1; ; pages++) {
         const res = await send(endpoint + "?" + params, { ...options, headers });
-        if (!res.ok) return null;
+        if (!res.ok) {
+          // Restart an expired cursor on a fresh run. Never POST on a failed search.
+          if (res.status === 400 && params.has("next_page_token")) await checkpoint(null);
+          return null;
+        }
         const page = await res.json();
         if (!Array.isArray(page.registrants)) return null;
         for (const row of page.registrants) {
           if (row.email?.toLowerCase() === email) return link(row.id, row.join_url);
         }
-        if (!page.next_page_token) break;
+        if (!page.next_page_token) {
+          if (params.has("next_page_token") && !await checkpoint(null)) return null;
+          break;
+        }
+        if (typeof page.next_page_token !== "string" || !await checkpoint(page.next_page_token)) return null;
+        if (pages >= 5 || signal.aborted) return null;
         params.set("next_page_token", page.next_page_token);
       }
     }
@@ -68,9 +80,13 @@ export async function tryZoom(db: SupabaseClient, client: ZoomClient | null, id:
     const link = await register(claim.data, signal, async () => {
       const result = await db.rpc("reserve_zoom_post", { p_id: seat, p_lease: lease }).abortSignal(signal);
       return !result.error && result.data === true;
+    }, async cursor => {
+      const result = await db.from("registrants").update({ zoom_recovery_cursor: cursor })
+        .eq("id", seat).eq("zoom_retry_at", lease).is("zoom_join_url", null).select("id").abortSignal(signal).maybeSingle();
+      return !!result.data && !result.error;
     });
     if (!link || signal.aborted) return "pending" as const;
-    const saved = await db.from("registrants").update({ ...link, zoom_retry_at: null })
+    const saved = await db.from("registrants").update({ ...link, zoom_retry_at: null, zoom_recovery_cursor: null })
       .eq("id", seat).eq("zoom_retry_at", lease).is("zoom_join_url", null).select("id").abortSignal(signal).maybeSingle();
     return saved.data && !saved.error ? "ready" as const : "pending" as const;
   }

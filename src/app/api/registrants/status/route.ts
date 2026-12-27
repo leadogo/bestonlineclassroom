@@ -1,4 +1,5 @@
 import { AILG_LIVE, liveEventsEnabled, liveJoinUrl, liveOff, liveSession } from "@/lib/live-events";
+import { bearerOk } from "@/lib/purchases";
 import { db } from "@/lib/db";
 import { TOKEN_RE } from "@/lib/registrants";
 
@@ -13,7 +14,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * attendance row) and for how long. The rid form lets the thank-you page open the course without a token in its URL.
  */
 export async function GET(request: Request) {
-  if (!SECRET || request.headers.get("authorization") !== `Bearer ${SECRET}`) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!bearerOk(request.headers.get("authorization"), SECRET)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const q = new URL(request.url).searchParams;
   const token = q.get("token") ?? "";
   const rid = q.get("rid") ?? "";

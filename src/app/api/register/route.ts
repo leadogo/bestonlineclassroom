@@ -1,3 +1,4 @@
+import { bearerOk } from "@/lib/purchases";
 import { db } from "@/lib/db";
 import { AILG_LIVE, liveEventsEnabled, liveOff } from "@/lib/live-events";
 import { liveConsent, registerLive } from "@/lib/live-registration";
@@ -15,7 +16,7 @@ const SECRET = process.env.REGISTER_SECRET ?? "";
  * Idempotent on event + session date + email: a retry returns the existing token. Never counts a Test Sample.
  */
 export async function POST(request: Request) {
-  if (!SECRET || request.headers.get("authorization") !== `Bearer ${SECRET}`) {
+  if (!bearerOk(request.headers.get("authorization"), SECRET)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
   let body: unknown;

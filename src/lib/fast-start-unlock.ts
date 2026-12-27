@@ -112,7 +112,7 @@ export function dbUnlockDeps(env: Record<string, string | undefined>): UnlockDep
       return r.data;
     },
     byEmail: async (product, email) => {
-      const regs = await db().from("registrants").select("id").ilike("email", exact(email)).limit(50);
+      const regs = await db().from("registrants").select("id, event:events!inner(slug)").not("event.slug", "in", LIVE_SLUG_FILTER).ilike("email", exact(email)).limit(50);
       fail("registrants", regs.error);
       const ids = (regs.data ?? []).map((r) => r.id as string);
       // purchases.email is only ever written lower-cased (grants and saves), so an exact match is enough.

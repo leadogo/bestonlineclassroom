@@ -15,10 +15,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Verify live schema, seed, rollback and reapply on isolated PostgreSQL
+        run: bash scripts/test-live-migrations.sh
       - run: npm ci
       - run: npm test
       - run: npx tsc --noEmit
       - run: npm run build
+      - name: Test the live and recorded APIs against local fixtures
+        timeout-minutes: 2
+        run: node scripts/test-live-routes.mjs
       - name: Verify the AILG review page makes no outside requests
         timeout-minutes: 3
         run: |
