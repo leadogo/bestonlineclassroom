@@ -15,7 +15,14 @@ const security = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   async headers() {
-    return [{ source: "/(.*)", headers: security }];
+    return [
+      { source: "/(.*)", headers: security },
+      {
+        source: "/:code([abcdefghjkmnpqrstuvwxyz23456789]{12})",
+        has: [{ type: "host", value: "join\\.bookmoreshowings\\.com\\.?" }],
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+    ];
   },
   // The desk is /mod; these are what people type (Akash, Sep 23).
   async redirects() {

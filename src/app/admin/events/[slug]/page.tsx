@@ -9,7 +9,7 @@ import { btnQuiet, PageHeader, Section } from "../../ui";
 import { chaptersText, secondsText } from "@/lib/admin";
 import { getTeamMember } from "@/lib/auth";
 import { currentOrNextSession, scheduleOf } from "@/lib/daily-schedule";
-import { db } from "@/lib/db";
+import { db, pageAll } from "@/lib/db";
 import { CONFIRMATION_BODY, CONFIRMATION_SUBJECT } from "@/lib/email-templates";
 import { getEvent } from "@/lib/events";
 import { REPLAY_COPY, replayCopy } from "@/lib/replay-content";
@@ -22,11 +22,27 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
   if (me?.role !== "admin") redirect("/admin");
   if (slug === AILG_LIVE && liveEventsEnabled()) {
     const session = await liveSession(db());
-    if (!session) return <PageHeader title="AILG Live" subtitle="No upcoming sessions." />;
-    const { title, session_date } = session.details;
-    const { count, error } = await db().from("registrants").select("id", { count: "exact", head: true })
-      .eq("event_id", session.eventId).eq("session_date", session_date);
-    return <PageHeader title={title} subtitle={<>Zoom webinar · {session_date} at 7 PM ET · {error ? "Count unavailable" : `${count} registrations`} (including tests)</>} />;
+    const taps = await pageAll<{ session_date: string }>((from, to) => db().from("link_clicks")
+      .select("session_date, event:events!inner(slug)").eq("event.slug", AILG_LIVE)
+      .eq("path", "zoom").eq("bot", false).order("id").range(from, to)).catch(() => null);
+    const counts = new Map<string, number>();
+    if (session) counts.set(session.details.session_date, 0);
+    for (const tap of taps ?? []) counts.set(tap.session_date, (counts.get(tap.session_date) ?? 0) + 1);
+    const regs = session && await db().from("registrants").select("id", { count: "exact", head: true })
+      .eq("event_id", session.eventId).eq("session_date", session.details.session_date);
+    return (
+      <>
+        <PageHeader title={session?.details.title ?? "AILG Live"} subtitle={session
+          ? <>Zoom webinar · {session.details.session_date} at 7 PM ET · {regs?.count ?? "—"} registrations (including tests)</>
+          : "No upcoming sessions."} />
+        <h2 className="my-4 text-xl font-bold">Zoom join taps by session</h2>
+        {taps ? <ul>{[...counts.keys()].sort().reverse().map(date => (
+          <li key={date} className="flex max-w-sm justify-between border-b border-line py-2">
+            <span>{date}</span><strong>{counts.get(date)}</strong>
+          </li>
+        ))}</ul> : <p>Counts unavailable</p>}
+      </>
+    );
   }
   const event = await getEvent(slug);
   if (!event) notFound();

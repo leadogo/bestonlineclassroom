@@ -1,12 +1,13 @@
 // Run after next build. Only loopback fixtures, no inherited credentials.
 import assert from "node:assert/strict";
+import { accessToken } from "../src/lib/fast-start.ts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import http from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 
-const recorded = { id: "rec", slug: "ailg-r", timezone: "America/New_York", start_time: "19:00", video_seconds: 8386, days: [] };
-const event = { slug: "ailg-l", full_title: "Test title", short_name: "Live" };
+const recorded = { video_url: "https://fixture.invalid/room.mp4", id: "rec", slug: "ailg-r", timezone: "America/New_York", start_time: "19:00", video_seconds: 8386, days: [] };
+const event = { slug: "ailg-l", join_mode: "zoom", full_title: "Test title", short_name: "Live" };
 const starts_at = "2027-01-06T00:00:00.000Z";
 const ends_at = "2027-01-06T02:00:00.000Z";
 const session_date = "2027-01-05";
@@ -25,8 +26,12 @@ let lastAnswer;
 let noDates = false;
 const requests = [];
 const payments = new Map();
+const recording = "https://fixture.public.blob.vercel-storage.com/videos/ailg-l/fixture.mp4";
+const past = { ends_at: "2020-07-10T01:00:00Z", recording_url: recording };
+let upload = past;
 let aliasCreated = false;
 let failLookup = false;
+let before059 = false;
 
 const fixture = http.createServer(async (request, response) => {
   const { pathname, searchParams: q } = new URL(request.url, "http://localhost");
@@ -42,6 +47,10 @@ const fixture = http.createServer(async (request, response) => {
     response.statusCode = 500; // Optional sale counts unavailable.
     return response.end();
   }
+  if (before059 && q.get("select")?.includes("join_mode")) {
+    response.statusCode = 400;
+    return send({ code: "42703", message: "column does not exist" });
+  }
   switch (table) {
     case "purchases": {
       if (request.method === "POST") {
@@ -53,7 +62,8 @@ const fixture = http.createServer(async (request, response) => {
       const row = payments.get(q.get("payment_id")?.slice(3));
       if (!row) return send([]);
       if (request.method === "GET") {
-        assert.match(q.get("select"), /buyer:registrants\(.*event:events!inner\(slug\)/);
+        if (q.get("select") === "status,refunded_at,registrant_id") return send([row]);
+        assert.ok(q.get("select").includes(before059 ? "event:events!inner(slug)" : "event:events!inner(slug,join_mode)"));
         if (failLookup) { response.statusCode = 400; return send({}); }
         return send([{ buyer: [old, seat].find(r => r.id === row.registrant_id) ?? null }]);
       }
@@ -65,10 +75,18 @@ const fixture = http.createServer(async (request, response) => {
       return send([row]);
     }
     case "events":
+      if (q.get("id") === "eq.live") return send([{ slug: "ailg-l" }]);
+      if (q.get("id") === "eq.rec") return send([{ slug: "ailg-r" }]);
       if (q.get("slug") === "eq.ailg-r") return send([recorded]);
       // No valid room schedule. Any cron that tries to use it fails this test.
       return send(["ailg-l", "kai-live", "challenge", "future"].map(slug => ({ slug, join_mode: "zoom", timezone: "invalid" })));
-    case "live_sessions": return send(noDates ? [] : [session]);
+    case "live_sessions":
+      if (q.get("select") === "ends_at,recording_url") {
+        assert.equal(q.get("event_id"), "eq.live");
+        assert.equal(q.get("session_date"), "eq.2020-07-09");
+        return send(upload ? [upload] : []);
+      }
+      return send(noDates ? [] : [session]);
     case "attendance": return send([]);
     case "save_live_answer": {
       const { p_token, p_want } = JSON.parse(text);
@@ -92,6 +110,10 @@ const fixture = http.createServer(async (request, response) => {
       if (failLookup) { response.statusCode = 400; return send({}); }
       return send(aliasCreated && q.get("site_registration_id") === "eq." + alias ? [{ registrant_id: seat.id }] : []);
     case "registrants":
+      if (q.get("select") === "first_name,email,session_date,event_id") {
+        if (q.get("id") === "eq.s") return send([{ ...person, event_id: "live", session_date: "2020-07-09" }]);
+        if (q.get("id") === "eq.old") return send([{ ...person, event_id: "rec", session_date: "2020-07-09" }]);
+      }
       if (q.get("event_id") === "eq.rec" || q.get("token") === "eq." + token || q.get("site_registration_id") === "eq." + recordedRid) return send([old]);
       if (q.get("site_registration_id") === "eq." + rid || (q.get("id") === "eq.s" && q.get("event.slug") === "eq.ailg-l")) return send([seat]);
       return send([]);
@@ -106,7 +128,7 @@ async function testRoutes(on) {
     env: {
       PATH: process.env.PATH, NEXT_TELEMETRY_DISABLED: "1", REGISTER_SECRET: "fixture", CRON_SECRET: "fixture",
       SUPABASE_URL: "http://127.0.0.1:" + fixture.address().port, SUPABASE_SERVICE_ROLE_KEY: "fixture",
-      VIP_WELCOME_ON: "0", live_events_enabled: on ? "1" : "0", ZOOM_ACCOUNT_ID: "", ZOOM_CLIENT_ID: "", ZOOM_CLIENT_SECRET: "",
+      FAST_START_SECRET: "fixture", VIP_WELCOME_ON: "0", live_events_enabled: on ? "1" : "0", ZOOM_ACCOUNT_ID: "", ZOOM_CLIENT_ID: "", ZOOM_CLIENT_SECRET: "",
     },
     stdio: "ignore",
   });
@@ -124,6 +146,9 @@ async function testRoutes(on) {
   const status = "registrants/status?rid=";
   const cron = "cron/live-zoom";
   const purchase = "registrants/purchase";
+  async function access(paymentId) {
+    return JSON.parse(await call("fast-start/access", { t: accessToken(paymentId, "fixture") }));
+  }
   async function checkPayment(id, expected) {
     const payment = { payment_id: "payment_" + id + on, product: "katherine_starter_kit" };
     const sale = { ...payment, status: "succeeded", rid: id, amount: 9.97, currency: "USD" };
@@ -140,6 +165,20 @@ async function testRoutes(on) {
     const stored = payments.get(payment.payment_id);
     assert.equal(stored.registrant_id, expected.id);
     assert.equal(stored.site_registration_id, id);
+    const kit = await access(payment.payment_id);
+    assert.equal(kit.status, "active");
+    if (expected === seat) {
+      assert.deepEqual(kit.recording, { available_at: "2020-07-10T04:00:00.000Z", url: recording });
+      upload = { ...past, recording_url: null };
+      assert.deepEqual((await access(payment.payment_id)).recording, { ...kit.recording, url: null });
+      upload = { ...past, ends_at: "2099-01-06T02:00:00Z" };
+      assert.equal((await access(payment.payment_id)).recording.url, null);
+      upload = null;
+      assert.deepEqual((await access(payment.payment_id)).recording, { available_at: null, url: null });
+      upload = past;
+    } else {
+      assert.deepEqual(kit.recording, { available_at: "2020-07-10T04:19:46.000Z", url: recorded.video_url });
+    }
     if (id === alias) {
       failLookup = true;
       await call(purchase, refund, 500);
@@ -150,6 +189,7 @@ async function testRoutes(on) {
     assert.equal(await call(purchase, refund), JSON.stringify({ ok: true, first: false, buyer: null, stats: null, ...extra }));
     assert.equal(JSON.parse(await call(purchase, sale)).first, false);
     assert.equal(stored.status, "refunded");
+    assert.deepEqual(await access(payment.payment_id), { status: "refunded" });
   }
   try {
     for (let i = 0; i < 100; i++) {
@@ -170,6 +210,20 @@ async function testRoutes(on) {
       assert.deepEqual(requests, []);
       await call(status + rid, null, 503);
       assert.deepEqual(requests, ["registrants"]);
+      // A real alias exists, but the switch is off. A direct miss must stay unlinked.
+      aliasCreated = true;
+      const sale = { status: "succeeded", rid: alias, amount: 9.97, currency: "USD",
+        payment_id: "off_alias", product: "katherine_starter_kit" };
+      const result = JSON.parse(await call(purchase, sale));
+      assert.equal(result.registrant, false);
+      assert.equal(result.buyer, null);
+      assert.equal(payments.get(sale.payment_id).registrant_id, null);
+      assert.equal(requests.includes("live_registration_aliases"), false);
+      aliasCreated = false;
+      payments.set("off_live", { status: "succeeded", registrant_id: "s" });
+      assert.deepEqual((await access("off_live")).recording, { available_at: null, url: null });
+      assert.equal(requests.includes("live_sessions"), false);
+      before059 = true;
     } else {
       await call("live/next?event=challenge", null, 404);
       assert.deepEqual(JSON.parse(await call(next)), { event: event.slug, title: event.full_title,
@@ -199,6 +253,7 @@ async function testRoutes(on) {
       await call("register", signup, 404);
     }
     await checkPayment(recordedRid, old);
+    before059 = false;
     await call(status + rid.replace("12345", "12349"), null, 404);
     const body = await call("register", { ...person, event: "ailg-r", session_date, registration_id: recordedRid });
     assert.equal(body, JSON.stringify({

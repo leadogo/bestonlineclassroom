@@ -31,10 +31,15 @@ for pass in apply reapply; do
   echo "$pass 059"
   apply_migration 059_live_events.sql
   sql -f supabase/tests/059_live_events.sql
+  # Exercise both rollout orders. 061 needs 059 but never the 060 seed.
+  if [[ $pass == apply ]]; then apply_migration 061_live_links.sql; fi
   echo "$pass 060"
   apply_migration 060_live_sessions.sql
   sql -f supabase/tests/060_live_sessions.sql
+  if [[ $pass == reapply ]]; then apply_migration 061_live_links.sql; fi
+  sql -f supabase/tests/061_live_links.sql
   if [[ $pass == apply ]]; then
+    sql -f supabase/migrations/061_live_links.rollback.sql
     # A rollback with a live seat must fail without dropping the schedule.
     sql -c "insert into registrants(event_id,session_date,token,first_name,source)
       select id,'2027-01-05','abcdefghjkmn','Fixture','test' from events where slug='ailg-l'"

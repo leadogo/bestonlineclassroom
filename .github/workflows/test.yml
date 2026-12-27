@@ -24,6 +24,7 @@ jobs:
       - name: Test the live and recorded APIs against local fixtures
         timeout-minutes: 2
         run: node scripts/test-live-routes.mjs
+      - run: node scripts/test-live-links.mjs
       - name: Verify the AILG review page makes no outside requests
         timeout-minutes: 3
         run: |

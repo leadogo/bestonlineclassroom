@@ -25,6 +25,7 @@ const pages = [
   ["Confirmed", training + "/confirmed"],
   ["Booking", "https://join.bookmoreshowings.com/book/ailg-live"],
   ["After booking", confirmation],
+  ["Prep page", "https://bookmoreshowings.com/before-your-call/ailg-live"],
 ];
 
 function ReviewBar() {

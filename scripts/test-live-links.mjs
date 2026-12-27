@@ -1,0 +1,121 @@
+// A built Next server and a loopback PostgREST fixture. Never follow a redirect.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import http from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
+
+const host = "join.bookmoreshowings.com";
+const origin = "https://" + host;
+const path = "/abcdefghjkmn";
+const destination = "https://us06web.zoom.us/w/123?tk=fixture";
+const session = { starts_at: "2099-01-06T00:00:00Z", ends_at: "2099-01-06T02:00:00Z",
+  event_id: "live", session_date: "2099-01-05", short_name: "AI Appointments LIVE Training" };
+const seat = { ...session, seat_id: "s", destination };
+let result = seat;
+let lookups = 0;
+let limits = 0;
+const taps = [];
+const fixture = http.createServer(async (req, res) => {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  res.setHeader("Content-Type", "application/json");
+  const send = value => res.end(JSON.stringify(value));
+  switch (req.url.split("?")[0].split("/").at(-1)) {
+    case "live_link":
+      lookups++;
+      assert.deepEqual(JSON.parse(body), { p_token: path.slice(1), p_zoom: true });
+      return send(result ? [result] : []);
+    case "link_clicks":
+      taps.push(JSON.parse(body));
+      return send([]);
+    case "live_sessions": return send([{ ...session, event: { slug: "ailg-l", short_name: seat.short_name } }]);
+    case "allow_live_recovery":
+      limits++;
+      return send(false);
+    default: throw Error("Unexpected database request");
+  }
+});
+
+async function run(enabled) {
+  const port = 3197;
+  const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], {
+    env: { PATH: process.env.PATH, NEXT_TELEMETRY_DISABLED: "1", POSTMARK_SERVER_TOKEN: "", REGISTER_SECRET: "fixture",
+      SUPABASE_URL: "http://127.0.0.1:" + fixture.address().port, SUPABASE_SERVICE_ROLE_KEY: "fixture",
+      live_events_enabled: enabled ? "1" : "0" }, stdio: "ignore",
+  });
+  const exited = once(child, "exit");
+  async function call(url, headers = {}, method = "GET", body) {
+    const req = http.request({ hostname: "127.0.0.1", port, path: url, method, headers: { host, "user-agent": "Mozilla/5.0 (iPhone)", ...headers } });
+    const response = once(req, "response");
+    req.end(body);
+    const [res] = await response;
+    let html = "";
+    for await (const chunk of res) html += chunk;
+    assert.ok(!html.includes("zoom.us") && !html.includes("fixture@example"));
+    return { status: res.statusCode, location: res.headers.location, headers: res.headers, html };
+  }
+  const recover = (email, from = origin) => {
+    const body = new URLSearchParams({ email }).toString();
+    return call("/recover", { origin: from, "content-type": "application/x-www-form-urlencoded", "content-length": body.length }, "POST", body);
+  };
+  try {
+    for (let i = 0; i < 100; i++) {
+      if (child.exitCode !== null) throw Error("Next exited early");
+      if (await call("/").catch(() => null)) break;
+      await delay(100);
+    }
+    assert.match((await call("/", { host: "watch.bookmoreshowings.com" })).html, /Your session link is in your email/);
+    assert.equal((await call(path, { host: "bestonlineclassroom.com" })).status, 404);
+    assert.equal((await call("/admin")).status, 404);
+    if (!enabled) {
+      assert.equal((await call(path)).status, 404);
+      assert.equal((await recover("fixture@example.invalid")).status, 404);
+      assert.equal(lookups + limits, 0);
+      return;
+    }
+    assert.match((await call("/")).html, /Email my link/);
+    for (const res of [await call(path, {}, "HEAD"), await call(path, { "user-agent": "Slackbot" }),
+      await call(path, { "sec-purpose": "prefetch" })]) {
+      assert.equal(res.status, 204);
+      assert.equal(res.location, undefined);
+    }
+    assert.equal(lookups, 0);
+    const live = await call(path + "?next=ignore");
+    assert.equal(live.status, 302);
+    assert.equal(live.location, destination);
+    assert.match(live.headers["cache-control"], /no-store/);
+    assert.match(live.headers["x-robots-tag"], /noindex/);
+    assert.equal(live.headers["referrer-policy"], "no-referrer");
+    result = null;
+    assert.equal((await call(path)).location, origin + "/?state=invalid");
+    result = { ...seat, destination: null };
+    assert.equal((await call(path)).location, origin + "/?state=pending");
+    result = { ...seat, ends_at: "2020-01-01T00:00:00Z" };
+    assert.equal((await call(path)).location, origin + "/?state=ended");
+    const ended = await call("/?state=ended");
+    assert.match(ended.html, /This session has ended/);
+    assert.match(ended.html, /January 5/);
+    assert.deepEqual(taps, [{ path: "zoom", outcome: "live", event_id: "live", registrant_id: "s", session_date: seat.session_date }]);
+    assert.equal((await recover("fixture@example.invalid", "https://other.invalid")).status, 404);
+    for (const address of ["fixture@example.invalid", "nobody@example.invalid"]) {
+      const res = await recover(address);
+      assert.equal(res.status, 303);
+      assert.equal(res.location, origin + "/?state=sent");
+    }
+    for (let i = 0; i < 50 && limits !== 2; i++) await delay(50);
+    assert.equal(limits, 2);
+  } finally {
+    child.kill();
+    await exited;
+  }
+}
+fixture.listen(0, "127.0.0.1");
+await once(fixture, "listening");
+try {
+  await run(false);
+  await run(true);
+  console.log("Join host, personal redirects, private tap counts and recovery passed");
+} finally {
+  fixture.close();
+}
