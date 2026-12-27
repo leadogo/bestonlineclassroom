@@ -62,7 +62,19 @@ test("the live gate is explicit and the recorded room retains its own schedule a
   assert.equal(replayUrl("abcdefghjkmn", "https://room.test"), "https://room.test/replay/abcdefghjkmn");
 });
 
-const consent = { consent_text: "Example opt-in", consent_version: "v4", sms_consent: false };
+const baseConsent = { consent_text: "Example opt-in", consent_version: "v4", sms_consent: false };
+const consent = { ...baseConsent, consent_at: "2027-01-01T00:00:00.000Z", consent_ip: "2001:db8::1",
+  consent_user_agent: "Mozilla/5.0", consent_page_url: "https://thefuturerealestateagent.com/live-training" };
+
+test("live consent accepts missing evidence from older callers and validates supplied fields", () => {
+  const missing = { ...baseConsent, consent_at: null, consent_ip: null, consent_user_agent: null, consent_page_url: null };
+  assert.deepEqual(liveConsent(baseConsent), missing);
+  assert.deepEqual(liveConsent({ ...baseConsent, consent_ip: "", consent_user_agent: "" }), missing);
+  for (const invalid of [{ consent_at: "yesterday" }, { consent_ip: "192.0.2.2, 192.0.2.3" },
+    { consent_user_agent: "x".repeat(513) }, { consent_page_url: "javascript:alert(1)" }]) {
+    assert.equal(liveConsent({ ...consent, ...invalid }), null);
+  }
+});
 const claim = { id: "seat", first_name: "Jordan", email: "test@example.invalid", webinar: "12345", occurrence: "1799193600000", lease: "2027-01-02T00:10:00Z", retry: false };
 const seatDetails = { seat_date: sessions[0].session_date, starts_at: sessions[0].starts_at, ends_at: sessions[0].ends_at,
   title: event.full_title, short_name: event.short_name };
@@ -99,6 +111,7 @@ test("live registration ignores requested date, stores exact consent and reuses 
   assert.equal(calls, 1);
   assert.deepEqual(retry, first);
   assert.deepEqual(liveConsent(seat), consent);
+  assert.doesNotMatch(JSON.stringify(first), /consent_|2001:db8|Mozilla/);
   assert.equal(seat?.zoom_join_url, saved.zoom_join_url);
   assert.equal(first.join_url, "https://join.bookmoreshowings.com/" + first.token);
   assert.equal(first.session_date, "2027-01-05");

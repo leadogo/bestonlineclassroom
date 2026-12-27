@@ -1,7 +1,10 @@
+import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { db } from "@/lib/db";
 import { liveEventsEnabled, liveSession } from "@/lib/live-events";
 import { onJoinHost } from "@/lib/live-links";
+
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 const messages = {
   sent: ["Check your inbox", "If you have a seat, we’ll email your private link. Check your spam folder too."],

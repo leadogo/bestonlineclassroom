@@ -79,7 +79,9 @@ async function run(enabled) {
       assert.equal(lookups + limits, 0);
       return;
     }
-    assert.match((await call("/")).html, /Email my link/);
+    const home = await call("/");
+    assert.match(home.html, /Email my link/);
+    assert.match(home.html, /name="robots" content="noindex, nofollow"/);
     for (const res of [await call(path, {}, "HEAD"), await call(path, { "user-agent": "Slackbot" }),
       await call(path, { "sec-purpose": "prefetch" })]) {
       assert.equal(res.status, 204);

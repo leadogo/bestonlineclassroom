@@ -16,7 +16,9 @@ const rid = "abcdef12-fabc-fabc-fabc-abcdef012345";
 const alias = rid.replace("12345", "12346");
 const recordedRid = rid.replace("12345", "12347");
 const person = { email: "fixture@example.invalid", first_name: "Fixture" };
-const signup = { ...person, event: event.slug, session_date: "2027-08-11", registration_id: rid,
+const evidence = { consent_at: "2027-01-01T00:00:00.000Z", consent_ip: "192.0.2.1",
+  consent_user_agent: "Mozilla/5.0", consent_page_url: "https://thefuturerealestateagent.com/live-training" };
+const signup = { ...person, ...evidence, event: event.slug, session_date: "2027-08-11", registration_id: rid,
   consent_text: "Fixture", consent_version: "v1", sms_consent: false };
 const token = "abcdefghjkmn";
 const old = { ...person, id: "old", token, event: recorded, site_registration_id: recordedRid, session_date };
@@ -99,6 +101,7 @@ const fixture = http.createServer(async (request, response) => {
       const { p_registration: row } = JSON.parse(text);
       assert.equal(row.session_date, undefined);
       assert.equal(row.sms_consent, false);
+      for (const [key, value] of Object.entries(evidence)) assert.equal(row[key], value);
       if (created && row.site_registration_id === alias) aliasCreated = true;
       if (!created) seat = { ...seat, ...row };
       send([{ seat_id: seat.id, seat_token: seat.token, created: !created, ready: false,
@@ -229,7 +232,9 @@ async function testRoutes(on) {
       assert.deepEqual(JSON.parse(await call(next)), { event: event.slug, title: event.full_title,
         short_name: event.short_name, session_date, session_start_iso: starts_at, session_end_iso: ends_at });
       await call("register", { ...signup, sms_consent: null }, 422);
+      await call("register", { ...signup, consent_ip: "bad" }, 422);
       const first = JSON.parse(await call("register", signup));
+      for (const key of Object.keys(evidence)) assert.equal(key in first, false);
       assert.equal(first.zoom, "pending");
       assert.equal(first.session_date, session_date);
       assert.deepEqual(JSON.parse(await call("register", signup)), first);
@@ -237,6 +242,7 @@ async function testRoutes(on) {
       await checkPayment(alias, seat);
       await checkPayment(rid, seat);
       const live = JSON.parse(await call(status + rid));
+      for (const key of Object.keys(evidence)) assert.equal(key in live, false);
       assert.deepEqual(JSON.parse(await call(status + alias)), { ...live, site_registration_id: alias });
       assert.equal(live.event, event.slug);
       assert.equal(live.session_start_iso, starts_at);

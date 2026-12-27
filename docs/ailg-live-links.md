@@ -1,12 +1,16 @@
 # AILG Live links
 
-Use the classroom registration response for the live confirmation page and email. Keep `live_events_enabled` off until Main has deployed the links code and prepared the live schema, session list and private lookup functions (059, 060 and 061). The booking page has its own switch.
+Use the classroom registration response for the live confirmation page and email. Keep `live_events_enabled` off until Main has deployed the links code and prepared the live schema, session list and private lookup and consent functions (059 through 062). The booking page has its own switch.
 
 ## Join
 
 Use `join_url` as returned, even when Zoom is pending. It points to `https://join.bookmoreshowings.com/<code>`. The code is the seat’s token. A repeat sign-up for the same session can have a new site registration ID while keeping that code.
 
-The bare join host accepts a recovery request. Every address gets the same check-your-inbox screen and sign-up link. The server can send the branded URL to the current seat’s inbox through Postmark. Recovery allows 3 requests per address and 30 per IP in 15 minutes. If the limiter is unavailable, no email goes out.
+The bare join host accepts a recovery request. Every address gets the same check-your-inbox screen and sign-up link. The server can send the branded URL to the current seat’s inbox through Postmark. Recovery allows 30 requests per IP in 15 minutes. Only a matching seat counts toward the 3 requests per address in that window. The server derives a recovery key from REGISTER_SECRET using HKDF. If the limiter is unavailable, no email goes out.
+
+## Consent evidence
+
+Migration 062 must be in place before enabling live registration or recovery. The site sends the time of consent, IP, user agent and sign-up page URL in the live registration body. The service stores those values with the current consent decision. Missing evidence stays null, including on a repeat submission. The response never includes this evidence.
 
 ## Calendar
 

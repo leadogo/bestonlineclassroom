@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { liveJoinUrl } from "./live-events.ts";
 import { emailHash, isTestIdentity, newToken, type RegisterInput } from "./registrants.ts";
@@ -9,7 +10,19 @@ export function liveConsent(body: unknown) {
   if (typeof b.consent_version !== "string" || !b.consent_version.trim() || b.consent_version.length > 64 ||
       typeof b.consent_text !== "string" || !b.consent_text.trim() || b.consent_text.length > 10000 ||
       typeof b.sms_consent !== "boolean") return null;
-  return { consent_version: b.consent_version, consent_text: b.consent_text, sms_consent: b.sms_consent };
+
+  // Use evidence from the site that displayed the consent, never the classroom API request headers.
+  const { consent_at: at, consent_ip: ip, consent_user_agent: agent, consent_page_url: page } = b;
+  if (at != null && (typeof at !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(at) ||
+      !Number.isFinite(Date.parse(at)))) return null;
+  if (ip != null && ip !== "" && (typeof ip !== "string" || !isIP(ip) || ip.includes("%"))) return null;
+  if (agent != null && (typeof agent !== "string" || agent.length > 512 || agent.includes("\0"))) return null;
+  if (page != null && (typeof page !== "string" || page.length > 2048 || !/^https?:\/\//.test(page) ||
+      !URL.canParse(page) || page.includes("\0"))) return null;
+  return {
+    consent_version: b.consent_version, consent_text: b.consent_text, sms_consent: b.sms_consent,
+    consent_at: at ?? null, consent_ip: ip || null, consent_user_agent: agent || null, consent_page_url: page ?? null,
+  };
 }
 
 export async function registerLive(db: SupabaseClient, input: RegisterInput, consent: NonNullable<ReturnType<typeof liveConsent>>, zoom: ZoomClient | null) {
