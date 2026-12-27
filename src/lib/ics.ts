@@ -15,7 +15,7 @@ export type Invite = {
   attendeeEmail: string;
 };
 
-function stamp(d: Date): string {
+export function stamp(d: Date): string {
   return d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
 }
 
@@ -37,13 +37,16 @@ function fold(line: string): string {
   return out.join("\r\n");
 }
 
-export function buildInvite(i: Invite): string {
+// Standalone downloads have no organizer or attendee and never request an RSVP.
+type CalendarEntry = Pick<Invite, "uid" | "start" | "end" | "title" | "description" | "url">;
+
+export function buildInvite(i: Invite | CalendarEntry): string {
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//BestOnlineClassroom//Webinar//EN",
     "CALSCALE:GREGORIAN",
-    "METHOD:REQUEST",
+    ...("organizerEmail" in i ? ["METHOD:REQUEST"] : []),
     "BEGIN:VEVENT",
     `UID:${i.uid}`,
     `DTSTAMP:${stamp(new Date())}`,
@@ -53,8 +56,8 @@ export function buildInvite(i: Invite): string {
     `DESCRIPTION:${esc(i.description)}`,
     `LOCATION:${esc(i.url)}`,
     `URL:${i.url}`,
-    `ORGANIZER;CN=${esc(i.organizerName)}:mailto:${i.organizerEmail}`,
-    ...(i.attendeeEmail ? [`ATTENDEE;CN=${esc(i.attendeeName)};ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;RSVP=FALSE:mailto:${i.attendeeEmail}`] : []),
+    ...("organizerEmail" in i ? [`ORGANIZER;CN=${esc(i.organizerName)}:mailto:${i.organizerEmail}`] : []),
+    ...("attendeeEmail" in i && i.attendeeEmail ? [`ATTENDEE;CN=${esc(i.attendeeName)};ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;RSVP=FALSE:mailto:${i.attendeeEmail}`] : []),
     "STATUS:CONFIRMED",
     "SEQUENCE:0",
     "BEGIN:VALARM",

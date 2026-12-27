@@ -18,7 +18,7 @@ const nextConfig: NextConfig = {
     return [
       { source: "/(.*)", headers: security },
       {
-        source: "/:code([abcdefghjkmnpqrstuvwxyz23456789]{12})",
+        source: "/:prefix(calendar)?/:code([abcdefghjkmnpqrstuvwxyz23456789]{12})/:provider(google|outlook|apple|ics)?",
         has: [{ type: "host", value: "join\\.bookmoreshowings\\.com\\.?" }],
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
