@@ -27,7 +27,7 @@ export function calendarEntry(session: Session, code: string, provider: Provider
       path: "/calendar/action/compose", rru: "addevent", subject: title, startdt: start.toISOString(),
       enddt: end.toISOString(), location: url, body: description,
     });
-    return { location: "https://outlook.live.com/calendar/0/deeplink/compose?" + query };
+    return { location: "https://outlook.office.com/calendar/0/deeplink/compose?" + query };
   }
   return { file: buildInvite({
     start, end, title, url, description, uid: code + "-" + session.session_date + "@join.bookmoreshowings.com",

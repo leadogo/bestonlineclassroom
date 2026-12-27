@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
-# Always create an isolated cluster. Never connect to an existing database.
+# Only the job's disposable service or a private local cluster. Never use an app DSN.
 set -euo pipefail
-export PATH="$(pg_config --bindir):$PATH"
-if ! command -v initdb >/dev/null; then
-  for bin in /usr/lib/postgresql/*/bin; do
-    if [[ -x "$bin/initdb" ]]; then export PATH="$bin:$PATH"; break; fi
-  done
-fi
+unset PGHOSTADDR PGSERVICE
 dir=$(mktemp -d)
-trap 'pg_ctl -D "$dir/pg" -m immediate stop >/dev/null || true; rm -rf "$dir"' EXIT
-initdb -D "$dir/pg" -A trust --no-locale -E UTF8 >/dev/null
-pg_ctl -D "$dir/pg" -l "$dir/server.log" -o "-k $dir -c listen_addresses=''" start
-sql() { psql -X -h "$dir" -d postgres -v ON_ERROR_STOP=1 -q "$@"; }
+trap 'rm -rf "$dir"' EXIT
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+  [[ ${CI_POSTGRES_PORT:-} =~ ^[0-9]+$ ]] || { echo "Missing test service port" >&2; exit 1; }
+  sql() { psql -X -h 127.0.0.1 -p "$CI_POSTGRES_PORT" -U postgres -d classroom_ci -v ON_ERROR_STOP=1 -q "$@"; }
+else
+  export PATH="$(pg_config --bindir):$PATH"
+  if ! command -v initdb >/dev/null; then
+    for bin in /usr/lib/postgresql/*/bin; do
+      if [[ -x "$bin/initdb" ]]; then export PATH="$bin:$PATH"; break; fi
+    done
+  fi
+  initdb -D "$dir/pg" -A trust --no-locale -E UTF8 >/dev/null
+  pg_ctl -D "$dir/pg" -l "$dir/server.log" -o "-k $dir -c listen_addresses=''" start
+  trap 'pg_ctl -D "$dir/pg" -m immediate stop >/dev/null || true; rm -rf "$dir"' EXIT
+  sql() { psql -X -h "$dir" -d postgres -v ON_ERROR_STOP=1 -q "$@"; }
+fi
 sql <<'SQL'
 create schema auth;
 create table auth.users(id uuid primary key);
@@ -30,12 +37,13 @@ sql -c "insert into events(slug, title, end_url) values ('ailg-r','Recorded','')
 apply_links_and_consent() {
   apply_migration 061_live_links.sql
   apply_migration 062_live_consent.sql
+  apply_migration 063_live_receipt_calendar.sql
 }
 for pass in apply reapply; do
   echo "$pass 059"
   apply_migration 059_live_events.sql
   sql -f supabase/tests/059_live_events.sql
-  # Exercise both rollout orders. 061 and 062 need 059 but never the 060 seed.
+  # Exercise both rollout orders. 061 through 063 need 059 but never the 060 seed.
   if [[ $pass == apply ]]; then apply_links_and_consent; fi
   echo "$pass 060"
   apply_migration 060_live_sessions.sql
@@ -43,15 +51,24 @@ for pass in apply reapply; do
   if [[ $pass == reapply ]]; then apply_links_and_consent; fi
   sql -f supabase/tests/061_live_links.sql
   sql -f supabase/tests/062_live_consent.sql
+  sql -f supabase/tests/063_live_receipt_calendar.sql
   if [[ $pass == apply ]]; then
-    sql -c "insert into registrants(event_id,session_date,token,first_name,source,consent_at)
-      select id,'2027-01-05','abcdefghjkmn','Fixture','test',now() from events where slug='ailg-l'"
+    sql -c "insert into registrants(event_id,session_date,token,first_name,source,consent_at,consent_received_at)
+      select id,'2027-01-05','abcdefghjkmn','Fixture','test',now(),now() from events where slug='ailg-l'"
+    if sql -f supabase/migrations/063_live_receipt_calendar.rollback.sql 2>"$dir/guard"; then
+      echo "Unsafe receipt rollback succeeded" >&2
+      exit 1
+    fi
+    grep -q 'Archive and clear live consent receipt times' "$dir/guard"
+    sql -c "update registrants set consent_received_at=null where token='abcdefghjkmn' and source='test'"
+    sql -f supabase/migrations/063_live_receipt_calendar.rollback.sql
     if sql -f supabase/migrations/062_live_consent.rollback.sql 2>"$dir/guard"; then
       echo "Unsafe consent rollback succeeded" >&2
       exit 1
     fi
     grep -q 'Archive and clear live consent evidence' "$dir/guard"
     sql -c "delete from registrants where token='abcdefghjkmn' and source='test' and consent_at is not null"
+    sql -f supabase/tests/062_live_consent.sql
     sql -f supabase/migrations/062_live_consent.rollback.sql
     sql -f supabase/tests/061_live_links.sql
 
@@ -87,7 +104,7 @@ SQL
 do $$ begin
   assert (select count(*) = 1 and min(slug) = 'ailg-r' from events);
   assert to_regclass('public.live_sessions') is null;
-  assert not exists (select 1 from _migrations where name ~ '^(059|060|061|062)_');
+  assert not exists (select 1 from _migrations where name ~ '^(059|060|061|062|063)_');
 end $$;
 SQL
   fi
