@@ -32,7 +32,7 @@ function fixture() {
   const state = {
     session, event, seats, contacts,
     snapshot: null as null | { review: ReturnType<typeof attendanceReview> & { release?: { by: string; at: string; manual: boolean; offer: string } }; notified_at: string | null },
-    presses: [] as string[], failPress: false, releases: 0, tagIds: new Map<string, string>(), liveReads: 0, reports: 0, acWrites: 0,
+    presses: [] as string[], failPress: false, releases: 0, tagIds: new Map<string, string>(), liveReads: 0, reports: 0, acWrites: 0, acReads: 0,
     vacation: false, empty: false, failSecond: false, rejoin: false, room: false, failRemoval: false, forbidden: false,
     middleSlash: false, badTimes: false, failSession: false, failedReads: 0,
     occurrence: "5678", later: [] as typeof seats,
@@ -132,6 +132,7 @@ function fixture() {
       ] });
     }
     if (url.host === "ac.invalid") {
+      if (!init?.method || init.method === "GET") state.acReads++;
       if (path === "/api/3/contacts") return json({ contacts: [{ id: q.get("email")![0] }] });
       if (path === "/api/3/tags" && state.tagIds.size) {
         const tag = q.get("search")!;
@@ -450,4 +451,18 @@ test("released history survives retries, 447, earlier outcomes and future regist
   assert.deepEqual(f.contacts.map(c => [...c]), [["4", "16", "10", "11", "12", "13", "14"], ["12", "13", "14"], ["15", "16"]]);
   assert.equal(f.seats[0].outcome_tags.length, 5);
   assert.equal(f.reports, 0);
+});
+
+test("Katherine attendance stays reviewable without AC contact or tag requests before MAR-76", async t => {
+  t.mock.method(Date, "now", () => clock += 250);
+  const f = staged();
+  f.session.session_date = "2027-01-06";
+  f.event.slug = "kai-live";
+  assert.equal((await planCronOutcomes(now)).plan.length, 3);
+  const result = await pushOutcomeTags();
+  assert.equal(result.owed, 3);
+  assert.equal(result.sent, 0);
+  assert.equal(result.failed, 0);
+  assert.equal(f.acWrites, 0);
+  assert.equal(f.acReads, 0);
 });
