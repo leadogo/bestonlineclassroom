@@ -62,6 +62,19 @@ for pass in apply reapply; do
   sql -f supabase/tests/062_live_consent.sql
   sql -f supabase/tests/063_live_receipt_calendar.sql
   sql -f supabase/tests/064_live_signup_start.sql
+  apply_migration 068_live_attendance.sql
+  sql -f supabase/tests/068_live_attendance.sql
+  if [[ $pass == apply ]]; then
+    sql -c "select record_live_attendance('86531146094',null,'guard','join','2027-01-06 00:02:00Z',1000,null,null,null,null)"
+    if sql -f supabase/migrations/068_live_attendance.rollback.sql 2>"$dir/guard"; then
+      echo "Unsafe attendance rollback succeeded" >&2
+      exit 1
+    fi
+    grep -q 'Archive and clear attendance events' "$dir/guard"
+    sql -c "delete from live_attendance_events where participant_key='guard'"
+    sql -f supabase/migrations/068_live_attendance.rollback.sql
+    [[ $(sql -Atc "select to_regclass('live_attendance_events') is null and not exists(select from _migrations where name like '068_%')") == t ]]
+  fi
   [[ $(sql -Atc "select count(pitch_at_seconds) from events") == 0 ]]
   if [[ $pass == apply ]]; then
     sql -c "update events set pitch_at_seconds=900 where slug='ailg-l'"
