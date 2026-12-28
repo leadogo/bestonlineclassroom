@@ -3,6 +3,10 @@
   "framework": "nextjs",
   "crons": [
     {
+      "path": "/api/cron/zoom-attendance",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/cron/live-directory",
       "schedule": "*/15 * * * *"
     },

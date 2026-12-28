@@ -158,6 +158,22 @@ SQL
   fi
 done
 
+# Exercise the review against 067 (directory) and 068 (feed).
+apply_migration 071_live_attendance_reviews.sql
+sql -f supabase/tests/071_live_attendance_reviews.sql
+sql -c "insert into live_attendance_reviews(event_id,session_date,attempts,next_attempt_at)
+  select id,'2027-01-05',1,now() from events where slug='ailg-l'"
+if sql -f supabase/migrations/071_live_attendance_reviews.rollback.sql 2>"$dir/guard"; then
+  echo "Unsafe attendance review rollback succeeded" >&2
+  exit 1
+fi
+grep -q 'Archive and clear attendance reviews' "$dir/guard"
+sql -c "delete from live_attendance_reviews"
+sql -f supabase/migrations/071_live_attendance_reviews.rollback.sql
+[[ $(sql -Atc "select to_regclass('live_attendance_reviews') is null and not exists(select from _migrations where name like '071_%')") == t ]]
+apply_migration 071_live_attendance_reviews.sql
+sql -f supabase/tests/071_live_attendance_reviews.sql
+
 # Check the installed re-seat implementation as well as the original wall.
 wall_definitions() {
   sql -Atc "select pg_get_functiondef(oid) from pg_proc where proname in
