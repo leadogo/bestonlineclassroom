@@ -21,7 +21,9 @@ async function paced(): Promise<void> {
 /** One call: the status and the parsed body (null when not OK). A 429 is retried once after a breath that also holds every other caller on this instance. */
 async function apiRaw<T>(path: string, init: RequestInit = {}, retried = false): Promise<{ status: number; body: T | null }> {
   await paced();
-  const res = await fetch(`${BASE}/api/3${path}`, { ...init, headers: { "Api-Token": KEY, "content-type": "application/json", ...(init.headers ?? {}) }, signal: AbortSignal.timeout(10_000) });
+  const timeout = AbortSignal.timeout(10_000);
+  const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  const res = await fetch(`${BASE}/api/3${path}`, { ...init, headers: { "Api-Token": KEY, "content-type": "application/json", ...(init.headers ?? {}) }, signal });
   if (res.status === 429 && !retried) {
     // Push the queue back, never pull it forward: concurrent callers already hold slots further out than this.
     nextSlot = Math.max(nextSlot, Date.now() + 1500);
@@ -149,6 +151,8 @@ export const watchLinks = (token: string) => ({ join: `${WATCH}/${token}`, repla
 
 /** One paced call for the sweep (the body, or null when the call failed). */
 export const acApi = api;
+// The live desk distinguishes a duplicate (422) from an exhausted retry (429).
+export const acApiWithStatus = apiRaw;
 
 /** Writes the room's two links onto the contact (SPEC-friday-unattended.md, E1) unless the join field already holds a personal link. Called on the `registered` tag from every path (site, Skool, Zapier, guest, the door), so the field no longer depends on the site's Zap, which missed one new contact in five in the week of Oct 20. true when both links are there afterwards. */
 export async function setLinks(email: string, token: string): Promise<boolean> {

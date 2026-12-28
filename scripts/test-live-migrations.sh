@@ -200,13 +200,16 @@ sql -c "insert into auth.users values (gen_random_uuid()),(gen_random_uuid());
     select event_id,session_date,id,'race','join',now(),1 from registrants where token='race'"
 race() {
   sql -Atc "begin; select claim_live_send(event_id,session_date,(select id from team_members order by id limit 1 offset $1),
-    'booking','zoom',array[id]) is not null from registrants where token='race'; select pg_sleep(0.2); commit;"
+    'booking','zoom',array[id],$2) is not null from registrants where token='race'; select pg_sleep(0.2); commit;"
 }
-race 0 >"$dir/a" & first=$!
-race 1 >"$dir/b" & second=$!
-wait "$first"
-wait "$second"
-[[ $(cat "$dir/a" "$dir/b" | sort | tr -d '\n') == ft ]]
+for retry in false true; do
+  if [[ $retry == true ]]; then sql -c "update live_control_results set result='error'"; fi
+  race 0 "$retry" >"$dir/a" & first=$!
+  race 1 "$retry" >"$dir/b" & second=$!
+  wait "$first"
+  wait "$second"
+  [[ $(cat "$dir/a" "$dir/b" | sort | tr -d '\n') == ft ]]
+done
 if sql -f supabase/migrations/069_live_control.rollback.sql 2>"$dir/guard"; then
   echo "Unsafe control rollback succeeded" >&2
   exit 1

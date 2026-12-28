@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createClient } from "@supabase/supabase-js";
-import { audience, canPreview } from "./live-control.ts";
+import { audience, canPreview, type Confirmation, type Operation, type Result } from "./live-control.ts";
 import { runPress, kaitlyn, tagSender } from "./live-dispatch.ts";
 import { pollDelay, pollRoom } from "./live-control-poll.ts";
 
@@ -27,7 +27,9 @@ const seats = ["a", "b", "c", "blocked", "stopped", "no-consent", "invalid"].map
 }));
 
 function fixture(events: ReturnType<typeof visit>[] | null, sessions: unknown[] = [session], people = seats) {
-  const history: {action: string; recipients: string[]; accepted: number | null; chat: string | null}[] = [];
+  const history: { action: string; retry: boolean; confirmed: number; chat: string | null;
+    results: { registrant_id: string; result: Result | null }[] }[] = [];
+  const clock = { elapsed: 0 };
   const sent: string[] = [], bot: boolean[] = [], jobs: (() => Promise<void>)[] = [];
   const requests: { method: string; table: string; q: URLSearchParams }[] = [];
   const db = createClient("https://fixture.invalid", "fixture", { global: { fetch: async (input, init) => {
@@ -40,13 +42,22 @@ function fixture(events: ReturnType<typeof visit>[] | null, sessions: unknown[] 
       case "live_sessions": return Response.json(sessions);
       case "registrants": return page(people);
       case "claim_live_send": {
-        const { p_action, p_ids } = JSON.parse(String(init?.body));
-        history.push({ action: p_action, recipients: p_ids, accepted: null, chat: null });
-        return Response.json(String(history.length));
+        const { p_action, p_ids, p_count, p_retry } = JSON.parse(String(init?.body));
+        const post_chat = p_action === "booking" && !history.some(p => p.action === "booking");
+        history.push({ action: p_action, confirmed: p_count, retry: p_retry, chat: null,
+          results: p_ids.map((registrant_id: string) => ({ registrant_id, result: null })) });
+        return Response.json({ id: String(history.length), ids: p_ids, post_chat });
       }
       case "live_send_allowed": return Response.json(true);
+      case "live_control_results": {
+        const p = history[Number(q.get("press_id")!.slice(3)) - 1];
+        const filter = q.get("registrant_id")!;
+        const ids = filter.startsWith("in.") ? filter.slice(4, -1).split(",") : [filter.slice(3)];
+        for (const row of p.results) if (ids.includes(row.registrant_id)) row.result = JSON.parse(String(init?.body)).result;
+        return new Response(null, { status: 204 });
+      }
       case "live_control_presses":
-        if (init?.method !== "PATCH") return page(history);
+        if (init?.method !== "PATCH") return page([...history].reverse());
         Object.assign(history[Number(q.get("id")!.slice(3)) - 1], JSON.parse(String(init.body)));
         return new Response(null, { status: 204 });
       case "link_clicks": return page(["a", "a", "b", "unknown", "blocked", "stopped", "invalid", "no-consent"]
@@ -60,17 +71,17 @@ function fixture(events: ReturnType<typeof visit>[] | null, sessions: unknown[] 
   const stopped = async () => new Set(["+14035550123"]);
   const read = (seconds = 300, flags = env) => audience(db, date, stopped, at(seconds), flags);
   const provider = {
-    sender: async () => async (seat: { id: string }, allowed: () => Promise<boolean>) => {
-      if (!await allowed()) return false;
+    sender: async () => async (seat: { id: string }, allowed: () => Promise<boolean>): Promise<Result> => {
+      if (!await allowed()) return "skipped";
       sent.push(seat.id);
-      return true;
+      return "tagged";
     },
     bot: async (_id: string | null, remove: boolean) => { bot.push(remove); return remove ? "removed" as const : "posted" as const; },
   };
-  const press = (action: "booking" | "rejoin" | "remove", key: string | null, seconds = 300, flags = {}, role = "admin") =>
+  const press = (action: Operation | "remove", key: Confirmation | null, seconds = 300, flags = {}, role = "admin") =>
     runPress(db, { id: "desk", role }, "ailg-l", date, action, key, stopped, work => jobs.push(work),
-      { ...configured, ...flags }, provider, () => at(seconds));
-  return { read, db, requests, history, jobs, sent, bot, provider, press };
+      { ...configured, ...flags }, provider, () => at(seconds + clock.elapsed));
+  return { read, db, requests, clock, history, jobs, sent, bot, provider, press };
 }
 
 test("room preview requires both switches, trusted admin, AILG Live and one valid date", () => {
@@ -190,7 +201,7 @@ test("STOP read failure keeps the room count but hides both previews", async () 
   assert.equal(view?.noShows, null);
 });
 
-test("a confirmed 214 reserves before dispatch, then only 9 newcomers and one chat per press", async () => {
+test("a confirmed 214 reserves before dispatch, then only 9 newcomers and one chat for the session", async () => {
   const people = Array.from({ length: 223 }, (_, i) => ({
     ...seats[0], id: String(i), email: i + "@example.invalid", phone: String(4035551000 + i),
   }));
@@ -203,7 +214,6 @@ test("a confirmed 214 reserves before dispatch, then only 9 newcomers and one ch
   assert.equal((await f.read())!.booking, 0);
   await f.jobs.shift()!();
   room.push(...visits.slice(214));
-  assert.match(await f.press("booking", key), /changed/);
   const next = await f.read();
   assert.equal(next?.booking, 9);
   assert.equal(next?.history[0].accepted, 214);
@@ -213,10 +223,10 @@ test("a confirmed 214 reserves before dispatch, then only 9 newcomers and one ch
   assert.equal((await f.read())!.booking, 0);
   assert.equal(new Set(f.sent).size, 223);
   assert.equal(f.sent.length, 223);
-  assert.deepEqual(f.bot, [false, false]);
+  assert.deepEqual(f.bot, [false]);
 });
 
-test("cancel, OFF, moderator, wrong window and swapped audience of the same size never reserve", async () => {
+test("cancel, OFF, moderator and wrong window never reserve", async () => {
   const room = [visit("phone", "a", "join", 1)];
   const f = fixture(room);
   const key = (await f.read())!.keys!.booking;
@@ -224,8 +234,6 @@ test("cancel, OFF, moderator, wrong window and swapped audience of the same size
   for (const flag of Object.keys(env).concat("live_sends_enabled")) await f.press("booking", key, 300, { [flag]: "0" });
   await f.press("booking", key, 300, {}, "moderator");
   for (const time of [-1801, 10801]) await f.press("booking", key, time);
-  room[0].registrant_id = "b";
-  await f.press("booking", key);
   assert.equal(f.history.length, 0);
   assert.equal(f.jobs.length, 0);
 });
@@ -258,7 +266,9 @@ test("click fallback requires its own confirmation, no reminders, provider error
   f.provider.bot = async () => { throw Error("bot down"); };
   await f.press("booking", keys.booking);
   await f.jobs.shift()!();
-  assert.deepEqual(f.history, [{ action: "booking", recipients: ["a", "b"], accepted: 0, chat: "failed" }]);
+  assert.equal(f.history[0].chat, "failed");
+  assert.deepEqual(f.history[0].results.map(row => row.result), ["error", "error"]);
+  assert.equal((await f.read())!.keys!.retryBooking.count, 2);
   assert.equal((await f.read())!.booking, 0);
 });
 
@@ -294,7 +304,7 @@ test("AC requires an existing exact trigger, contact, verified personal URL and 
   const seat = { id: "a", email: "a@example.invalid", phone: "+14035550101", token: "abcdefghjkmn" };
   const writes: unknown[] = [];
   let link = "other", tag = "other";
-  const api = async <T>(path: string, init?: RequestInit) => {
+  const body = <T>(path: string, init?: RequestInit) => {
     if (path.startsWith("/tags?")) return { tags: [{ id: "8", tag }] } as T;
     if (path.startsWith("/contacts?")) return { contacts: [{ ...seat, id: "1" }] } as T;
     if (path === "/contacts/1/fieldValues?limit=100") return { fieldValues: [{ field: "89", value: link }] } as T;
@@ -302,17 +312,22 @@ test("AC requires an existing exact trigger, contact, verified personal URL and 
     writes.push(JSON.parse(String(init?.body)));
     return (writes.length === 1 ? { contactTag: { id: "17" } } : null) as T;
   };
+  const api = async <T>(path: string, init?: RequestInit) => {
+    const data = body<T>(path, init);
+    return { body: data, status: data ? 200 : writes.length === 2 ? 422 : 429 };
+  };
   const yes = async () => true;
   await assert.rejects(tagSender("booking", configured, api), /Missing/);
   tag = "ailg-l_resend_join";
   const send = await tagSender("rejoin", configured, api);
-  assert.equal(await send(seat, yes), false);
+  assert.equal(await send(seat, yes), "skipped");
   link = "https://join.bookmoreshowings.com/" + seat.token;
-  assert.equal(await send({ ...seat, phone: "+14035550102" }, yes), false);
-  assert.equal(await send(seat, async () => false), false);
-  assert.equal(await send(seat, yes), true);
+  assert.equal(await send({ ...seat, phone: "+14035550102" }, yes), "skipped");
+  assert.equal(await send(seat, async () => false), "skipped");
+  assert.equal(await send(seat, yes), "tagged");
   assert.deepEqual(writes, [{ contactTag: { contact: "1", tag: "8" } }]);
-  assert.equal(await send(seat, yes), false);
+  assert.equal(await send(seat, yes), "skipped");
+  assert.equal(await send(seat, yes), "error"); // second 429 after the AC client retry
 });
 
 test("polling pauses when hidden, resets after success, stops after five failures or lost access", async t => {
@@ -354,4 +369,81 @@ test("unset tag, missing AC credentials or session bot disable the corresponding
     await f.press(action, view.keys![action], 300, flags);
     assert.equal(f.history.length, 0);
   }
+});
+
+test("200 confirmed, two leave, only errors including the timed-out tail are retried", async () => {
+  const people = Array.from({ length: 200 }, (_, i) => ({
+    ...seats[0], id: String(i), email: i + "@example.invalid", phone: String(4035551000 + i),
+  }));
+  const visits = people.map(p => visit(p.id, p.id, "join", 10));
+  const f = fixture(visits, [session], people);
+  const key = (await f.read())!.keys!.booking;
+  visits.push(visit("198", "198", "leave", 20), visit("199", "199", "leave", 20));
+  const success = f.provider.sender;
+  f.provider.sender = async () => async seat => {
+    if (seat.id === "0") return "skipped";
+    if (seat.id === "1") return "error";
+    if (seat.id === "5") f.clock.elapsed = 270;
+    f.sent.push(seat.id);
+    return "tagged";
+  };
+  assert.match(await f.press("booking", key), /Sending to 198 of 200/);
+  await f.jobs.shift()!();
+  const first = (await f.read())!;
+  assert.equal(first.history[0].confirmed, 200);
+  assert.equal(first.history[0].accepted, 4);
+  assert.equal(first.history[0].errors, 193);
+  assert.equal(first.history[0].pending, 0);
+  assert.equal(first.booking, 0);
+  assert.equal(first.keys!.retryBooking.count, 193);
+  assert.doesNotMatch(JSON.stringify(first.history), /registrant_id|results/);
+  visits.push(visit("198", "198", "join", 50));
+  const retry = first.keys!.retryBooking;
+  await f.press("retryBooking", retry, 300, {}, "moderator");
+  await f.press("retryBooking", retry, 300, { live_sends_enabled: "0" });
+  await f.press("retryBooking", key);
+  assert.equal(f.jobs.length, 0);
+  f.provider.sender = success;
+  await f.press("retryBooking", retry);
+  assert.equal(f.history[1].retry, true);
+  assert.equal((await f.read())!.keys!.retryBooking.count, 0);
+  await f.jobs.shift()!();
+  assert.equal(new Set(f.sent).size, 197);
+  assert.equal(f.sent.length, 197);
+  assert.ok(f.sent.includes("1") && !f.sent.includes("0") && !f.sent.includes("198"));
+  assert.equal((await f.read())!.booking, 1);
+  assert.deepEqual(f.bot, [false]);
+  assert.match(await f.press("retryBooking", retry), /Sent to 0/);
+});
+
+test("fresh eligibility replaces a changed list and stays within the approved count", async () => {
+  const visits = [visit("a", "a", "join", 1)];
+  const f = fixture(visits);
+  const key = (await f.read())!.keys!.booking;
+  visits.push(visit("a", "a", "leave", 2), visit("b", "b", "join", 3), visit("c", "c", "join", 4));
+  await f.press("booking", key);
+  await f.jobs.shift()!();
+  assert.deepEqual(f.sent, ["b"]);
+  assert.equal((await f.read())!.booking, 1);
+});
+
+test("no-show retries exclude new joins, never use booking failures or escape the first 15 minutes", async () => {
+  const visits = [visit("a", "a", "join", 5)];
+  const f = fixture(visits);
+  const success = f.provider.sender;
+  f.provider.sender = async () => async () => "error";
+  await f.press("rejoin", (await f.read())!.keys!.rejoin);
+  await f.jobs.shift()!();
+  const keys = (await f.read())!.keys!;
+  assert.equal(keys.retryBooking.count, 0);
+  assert.equal(keys.retryRejoin.count, 2);
+  await f.press("retryRejoin", keys.retryRejoin, 900);
+  await f.press("retryRejoin", keys.retryRejoin, 300, { live_rejoin_enabled: "0" });
+  assert.equal(f.jobs.length, 0);
+  visits.push(visit("b", "b", "join", 20));
+  f.provider.sender = success;
+  await f.press("retryRejoin", keys.retryRejoin);
+  await f.jobs.shift()!();
+  assert.deepEqual(f.sent, ["c"]);
+  assert.deepEqual(f.bot, []);
 });

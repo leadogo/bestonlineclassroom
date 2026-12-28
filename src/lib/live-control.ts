@@ -62,10 +62,14 @@ async function attendance(db: SupabaseClient, eventId: string, date: string) {
 }
 
 export type Send = "booking" | "rejoin";
+export type Operation = Send | "retryBooking" | "retryRejoin";
+export type Confirmation = { scope: string; count: number };
+export type Result = "tagged" | "skipped" | "error";
 export type Recipient = { id: string; email: string; phone: string; token: string };
 type Press = {
-  action: Send | "remove"; actor_name: string; pressed_at: string; recipients: string[];
-  accepted: number | null; chat: "posted" | "removed" | "failed" | "off" | null;
+  action: Send | "remove"; actor_name: string; pressed_at: string; retry: boolean; confirmed: number;
+  results: { registrant_id: string; result: Result | null }[];
+  chat: "posted" | "removed" | "failed" | "off" | null;
 };
 type Session = NonNullable<Awaited<ReturnType<typeof controlSession>>>;
 export const inWindow = (s: Session, now: Date) => +now >= s.start - 30 * 60_000 && +now <= s.end + 60 * 60_000;
@@ -82,20 +86,19 @@ export function botReady(bot: string | null, env: Env) {
     && /^(us-east-1|us-west-2|eu-central-1|ap-northeast-1)$/.test(env.RECALL_REGION ?? "us-east-1");
 }
 
-function confirmation(s: Session, action: Send, feed: string, seats: Recipient[]) {
-  // The browser can confirm this exact audience, never submit addresses or a list of IDs.
-  return createHash("sha256").update(JSON.stringify([s.eventId, s.day, action, feed, action === "booking" ? s.bot : null, seats])).digest("hex");
-}
-
 export async function loadControl(db: SupabaseClient, date: string | undefined, optOuts: () => Promise<Set<string>>,
   now = new Date(), env: Env = process.env) {
   const session = await controlSession(db, date, now);
   if (!session) return null;
   const { eventId, day, start, end } = session;
   const presses = await pageAll<Press>((from, to) => db.from("live_control_presses")
-    .select("action, actor_name, pressed_at, recipients, accepted, chat")
+    .select("action, actor_name, pressed_at, confirmed, retry, chat, results:live_control_results(registrant_id,result)")
     .eq("event_id", eventId).eq("session_date", day).order("pressed_at", { ascending: false }).order("id").range(from, to));
-  const history = presses.map(({ recipients, ...entry }) => ({ ...entry, count: recipients.length }));
+  const history = presses.map(({ results, ...entry }) => ({
+    ...entry, accepted: results.filter(x => x.result === "tagged").length,
+    errors: results.filter(x => x.result === "error").length,
+    pending: results.filter(x => x.result === null).length,
+  }));
   const bot = botReady(session.bot, env);
   const ac = !!env.ACTIVECAMPAIGN_API_URL && !!env.ACTIVECAMPAIGN_API_KEY;
   const base = {
@@ -110,7 +113,7 @@ export async function loadControl(db: SupabaseClient, date: string | undefined, 
     },
   };
   const empty = { room: null, booking: null, noShows: null, lastDelivery: null, keys: null };
-  const targets: Record<Send, Recipient[]> = { booking: [], rejoin: [] };
+  const targets: Record<Operation, Recipient[]> = { booking: [], rejoin: [], retryBooking: [], retryRejoin: [] };
   if (!inWindow(session, now)) return { session, targets, view: { ...base, ...empty, feed: "outside" as const } };
 
   const feed = env.zoom_attendance_enabled === "1" ? await attendance(db, eventId, day).catch(() => {
@@ -137,20 +140,32 @@ export async function loadControl(db: SupabaseClient, date: string | undefined, 
     const seen = new Set(Array.from(feed?.seen ?? [], id => phones.get(id)));
     for (const action of ["booking", "rejoin"] as const) {
       if (action === "rejoin" && !early) continue;
-      const claimed = new Set(presses.filter(p => p.action === action).flatMap(p => p.recipients));
-      const used = new Set(Array.from(claimed, id => phones.get(id)));
+      // Newest first. A pending, skipped or tagged retry supersedes any older error.
+      const latest = new Map<string, Result | null>();
+      for (const p of presses) if (p.action === action) {
+        for (const x of p.results) if (!latest.has(x.registrant_id)) latest.set(x.registrant_id, x.result);
+      }
+      const used = new Map(Array.from(latest.keys(), id => [phones.get(id), id]));
+      const retry = action === "booking" ? "retryBooking" : "retryRejoin";
       for (const seat of seats) {
         const phone = phones.get(seat.id);
         if (!phone || !seat.email || seat.blocked_at || seat.sms_consent !== true || stopped.has(phone)
-          || claimed.has(seat.id) || used.has(phone)) continue;
+          || (used.has(phone) && used.get(phone) !== seat.id)) continue;
+        if (latest.has(seat.id) && latest.get(seat.id) !== "error") continue;
         if (action === "booking" ? !present.has(seat.id) : seen.has(phone)) continue;
-        targets[action].push({ id: seat.id, email: seat.email, token: seat.token, phone });
-        used.add(phone);
+        targets[latest.has(seat.id) ? retry : action].push({ id: seat.id, email: seat.email, token: seat.token, phone });
+        used.set(phone, seat.id);
       }
     }
+    // Keep the confirmation across room churn, never across a change of
+    // session, feed or operation. Only counts and a scope go to the browser.
+    const confirmation = (op: Operation): Confirmation => ({
+      scope: createHash("sha256").update(JSON.stringify([eventId, day, op, status.feed, session.bot])).digest("hex"),
+      count: targets[op].length,
+    });
     const keys = {
-      booking: confirmation(session, "booking", status.feed, targets.booking),
-      rejoin: confirmation(session, "rejoin", status.feed, targets.rejoin),
+      booking: confirmation("booking"), rejoin: confirmation("rejoin"),
+      retryBooking: confirmation("retryBooking"), retryRejoin: confirmation("retryRejoin"),
     };
     return { session, targets, view: { ...base, ...status, keys,
       booking: targets.booking.length, noShows: early ? targets.rejoin.length : null } };

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Preview, Send } from "@/lib/live-control";
+import type { Preview, Send, Operation, Confirmation } from "@/lib/live-control";
 import { pollRoom } from "@/lib/live-control-poll";
 import { btn, btnQuiet, btnDanger } from "../../ui";
 import { press, snapshot } from "./actions";
@@ -18,7 +18,7 @@ export function Controls({ event, initial }: { event: string; initial: Preview }
   const [stale, setStale] = useState(false);
   const [paused, setPaused] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [confirm, setConfirm] = useState<{ action: Send; key: string } | null>(null);
+  const [confirm, setConfirm] = useState<{ action: Send; op: Operation; key: Confirmation } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
 
@@ -32,7 +32,7 @@ export function Controls({ event, initial }: { event: string; initial: Preview }
         if (disposed) return "stop";
         setView(next);
         if (!next) return "stop";
-        setConfirm(old => old && next.keys?.[old.action] === old.key && next.sends && !next.disabled[old.action] ? old : null);
+        setConfirm(old => old && next.keys?.[old.op].count && next.keys[old.op].scope === old.key.scope && next.sends && !next.disabled[old.action] ? old : null);
         setStale(false);
         if (next.room !== null) setLast(next);
         if (next.checked > next.end + 3_600_000) return "stop";
@@ -56,7 +56,7 @@ export function Controls({ event, initial }: { event: string; initial: Preview }
     setConfirm(null);
     setRetry(n => n + 1);
   }
-  async function submit(action: Send | "remove", key: string | null) {
+  async function submit(action: Operation | "remove", key: Confirmation | null) {
     setBusy(true);
     setConfirm(null);
     setNotice("");
@@ -68,6 +68,20 @@ export function Controls({ event, initial }: { event: string; initial: Preview }
       setBusy(false);
       refresh();
     }
+  }
+
+  function sendButton(action: Send, op: Operation) {
+    const key = view?.keys?.[op];
+    const disabled = !view?.sends || !key?.count || busy || stale || !!view.disabled[action];
+    if (op !== action && !key?.count) return null;
+    if (!disabled && confirm?.op === op && confirm.key.scope === key.scope) {
+      return <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => setConfirm(null)} className={btnQuiet}>Cancel</button>
+        <button type="button" onClick={() => submit(op, confirm.key)} className={btn}>Yes, {op === action ? "send" : "re-send"} to {confirm.key.count}</button>
+      </div>;
+    }
+    return <button type="button" disabled={disabled} onClick={() => key && setConfirm({ action, op, key })}
+      className={op === "booking" ? btn : btnQuiet}>{op === action ? labels[action] : `Re-send to failures (${key?.count})`}</button>;
   }
 
   return (
@@ -93,21 +107,17 @@ export function Controls({ event, initial }: { event: string; initial: Preview }
         <div className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel px-4">
           {(["booking", "rejoin"] as const).map(action => {
             const count = action === "booking" ? view.booking : view.noShows;
-            const key = view.keys?.[action];
-            const disabled = !view.sends || !count || !key || busy || stale || !!view.disabled[action];
-            const confirming = !disabled && confirm?.action === action && confirm.key === key;
             return <div key={action} className="flex flex-wrap items-center justify-between gap-3 py-4">
               <div>
-                <p className="font-bold tabular-nums">{stale ? "—" : count ?? "—"} eligible</p>
+                <p className="font-bold tabular-nums">{stale ? "—" : count ?? "—"} eligible for first send</p>
                 <p className="text-sm text-muted">{action === "booking" ? fallback ? "Join clicks only" : "Currently in Zoom" :
                   "Never joined · First 15 minutes only"}</p>
                 {view.disabled[action] && <p className="text-sm text-muted">{view.disabled[action]}</p>}
               </div>
-              {confirming ? <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => setConfirm(null)} className={btnQuiet}>Cancel</button>
-                <button type="button" onClick={() => submit(action, key)} className={btn}>Yes, send to {count}</button>
-              </div> : <button type="button" disabled={disabled} onClick={() => key && setConfirm({ action, key })}
-                className={action === "booking" ? btn : btnQuiet}>{labels[action]}</button>}
+              <div className="flex flex-wrap gap-2">
+                {sendButton(action, action)}
+                {sendButton(action, action === "booking" ? "retryBooking" : "retryRejoin")}
+              </div>
             </div>;
           })}
         </div>
@@ -125,14 +135,17 @@ export function Controls({ event, initial }: { event: string; initial: Preview }
       {!view.history.length && <p className="mt-3 text-sm">No actions yet.</p>}
       <ol className="divide-y divide-line">
         {view.history.map((entry, i) => <li key={i} className="py-3 text-sm">
-          <p>{entry.actor_name} · {clock.format(Date.parse(entry.pressed_at))} · {labels[entry.action]}</p>
-          {entry.accepted === null ? <p className="text-muted">Awaiting results. Recipients reserved.</p> : <>
-            {entry.action !== "remove" && <p>Sent to {entry.accepted} of {entry.count}
-              {entry.accepted !== entry.count && <span className="text-cta"> · Check ActiveCampaign and eligibility. No automatic retry.</span>}</p>}
-            {entry.chat === "failed" && <p className="text-cta">{entry.action === "remove" ? "Remove Kaitlyn manually in Zoom." : "Kaitlyn not in room or chat failed. Paste the link manually."}</p>}
-            {entry.chat === "posted" && <p>Posted in chat</p>}
-            {entry.chat === "removed" && <p>Removal requested</p>}
-          </>}
+          <p>{entry.actor_name} · {clock.format(Date.parse(entry.pressed_at))} · {labels[entry.action]}{entry.retry && " · Re-send to failures"}</p>
+          {entry.action !== "remove" && <p>Sent to {entry.accepted} of {entry.confirmed}
+            {entry.errors > 0 && <span className="text-cta"> · {entry.errors} failed</span>}
+            {entry.confirmed - entry.accepted - entry.errors - entry.pending > 0 &&
+              <span> · {entry.confirmed - entry.accepted - entry.errors - entry.pending} skipped</span>}
+          </p>}
+          {entry.chat === null && <p className="text-muted">Awaiting results. Recipients reserved.</p>}
+          {entry.chat !== null && entry.pending > 0 && <p className="text-cta">Check {entry.pending} unverified results in ActiveCampaign.</p>}
+          {entry.chat === "failed" && <p className="text-cta">{entry.action === "remove" ? "Remove Kaitlyn manually in Zoom." : "Kaitlyn not in room or chat failed. Paste the link manually."}</p>}
+          {entry.chat === "posted" && <p>Posted in chat</p>}
+          {entry.chat === "removed" && <p>Removal requested</p>}
         </li>)}
       </ol>
     </div>
