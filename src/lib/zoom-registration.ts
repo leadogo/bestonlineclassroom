@@ -15,13 +15,12 @@ function link(id: unknown, url: unknown): Link | null {
   return { zoom_registrant_id: id, zoom_join_url: url };
 }
 
-// No credentials means no outbound call and no attempt spent. Tests inject a fake.
-export function zoomClient(env: Record<string, string | undefined> = process.env, send = fetch): ZoomClient | null {
+// Both registration and read-only reports use the same server-to-server grant.
+export function zoomAuth(env: Record<string, string | undefined>, send: typeof fetch) {
   const { ZOOM_ACCOUNT_ID, ZOOM_CLIENT_ID, ZOOM_CLIENT_SECRET } = env;
   if (!ZOOM_ACCOUNT_ID || !ZOOM_CLIENT_ID || !ZOOM_CLIENT_SECRET) return null;
   const basic = Buffer.from(ZOOM_CLIENT_ID + ":" + ZOOM_CLIENT_SECRET).toString("base64");
-  return async ({ webinar, occurrence, email, first_name, retry, recovery_cursor }, signal, reserve, checkpoint) => {
-    if (!/^\d+$/.test(webinar) || !/^\d+$/.test(occurrence)) return null;
+  return async (signal: AbortSignal) => {
     const options = { signal, redirect: "error", cache: "no-store" } as const;
     const auth = await send("https://zoom.us/oauth/token", {
       ...options, method: "POST", headers: { authorization: "Basic " + basic },
@@ -30,7 +29,18 @@ export function zoomClient(env: Record<string, string | undefined> = process.env
     if (!auth.ok) return null;
     const { access_token } = await auth.json();
     if (!access_token || typeof access_token !== "string") return null;
-    const headers = { authorization: "Bearer " + access_token, "content-type": "application/json" };
+    return { ...options, headers: { authorization: "Bearer " + access_token, "content-type": "application/json" } };
+  };
+}
+
+// No credentials means no outbound call and no attempt spent. Tests inject a fake.
+export function zoomClient(env: Record<string, string | undefined> = process.env, send = fetch): ZoomClient | null {
+  const authorize = zoomAuth(env, send);
+  if (!authorize) return null;
+  return async ({ webinar, occurrence, email, first_name, retry, recovery_cursor }, signal, reserve, checkpoint) => {
+    if (!/^\d+$/.test(webinar) || !/^\d+$/.test(occurrence)) return null;
+    const options = await authorize(signal);
+    if (!options) return null;
     const endpoint = "https://api.zoom.us/v2/webinars/" + webinar + "/registrants";
     if (retry) {
       // A timed-out POST may have succeeded. Recover its personal URL before
@@ -40,7 +50,7 @@ export function zoomClient(env: Record<string, string | undefined> = process.env
       // Checkpoint every completed page under our lease. The next worker can
       // resume even if the following fetch hangs until the deadline.
       for (let pages = 1; ; pages++) {
-        const res = await send(endpoint + "?" + params, { ...options, headers });
+        const res = await send(endpoint + "?" + params, options);
         if (!res.ok) {
           // Restart an expired cursor on a fresh run. Never POST on a failed search.
           if (res.status === 400 && params.has("next_page_token")) await checkpoint(null);
@@ -62,7 +72,7 @@ export function zoomClient(env: Record<string, string | undefined> = process.env
     }
     if (!await reserve() || signal.aborted) return null;
     const res = await send(endpoint + "?occurrence_ids=" + occurrence, {
-      ...options, method: "POST", headers, body: JSON.stringify({ email, first_name }),
+      ...options, method: "POST", body: JSON.stringify({ email, first_name }),
     });
     if (!res.ok) return null;
     const row = await res.json();
