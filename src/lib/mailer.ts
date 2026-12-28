@@ -70,8 +70,7 @@ function inviteAttachment(ics: string) {
 
 export type DeferConfirmation = (task: () => Promise<void>) => void;
 
-// Only the insert winner knows the new token. In particular, reseat_live_link
-// can return an existing seat, whose token will not match the proposed one.
+// Only the initial register_live insert schedules mail. Old-link joins never send.
 export function queueLiveConfirmation(client: SupabaseClient, id: string, token: string, defer?: DeferConfirmation) {
   const mode = process.env.live_confirmation_enabled;
   if (!defer || (mode !== "1" && mode !== "team") || !TOKEN_RE.test(token)) return;
@@ -96,7 +95,8 @@ export function queueLiveConfirmation(client: SupabaseClient, id: string, token:
         { date: p.session_date, start, end: new Date(session_end_iso) }, link, REPLY_TO);
       const sent = await sendEmail({ to: p.email, ...copy, tag: "live-confirmation", trackLinks: false, attachments: [inviteAttachment(ics)] });
       if (!sent.ok) throw Error("send");
-      const saved = await client.from("registrants").update({ confirmation_sent_at: new Date().toISOString() }).eq("id", id);
+      const saved = await client.from("registrants").update({ confirmation_sent_at: new Date().toISOString() })
+        .eq("id", id).is("confirmation_sent_at", null);
       if (saved.error) throw Error("stamp");
     } catch {
       console.error("[mailer] live confirmation failed", { registrant: id });

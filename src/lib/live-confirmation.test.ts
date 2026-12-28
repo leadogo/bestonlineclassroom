@@ -38,7 +38,9 @@ type Message = {
   Attachments: { Name: string; ContentType: string; Content: string }[];
 };
 
-function fixture(t: import("node:test").TestContext, mode = "1") {
+function fixture(t: import("node:test").TestContext, mode = "1", date = "2027-01-05") {
+  const start = new Date(date === "2027-01-05" ? "2027-01-06T00:00Z" : "2027-03-16T23:00Z");
+  const times = { starts_at: start, ends_at: new Date(+start + 7200000) };
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-03-16T22:55Z") });
   process.env.live_confirmation_enabled = mode;
   delete process.env.LIVE_CONFIRMATION_TEST_EMAILS;
@@ -47,7 +49,7 @@ function fixture(t: import("node:test").TestContext, mode = "1") {
   const defer = (task: () => Promise<void>) => { tasks.push(task); };
   const messages: Message[] = [];
   const sent = new Set<string>();
-  const state = { created: false, newToken: "", unavailable: false, fail: false };
+  const state = { created: false, unavailable: false, fail: false };
   const mock = async (input: URL | RequestInfo, init?: RequestInit) => {
     const { hostname, pathname, searchParams: q } = new URL(String(input));
     const body = JSON.parse(String(init?.body ?? "{}"));
@@ -56,40 +58,35 @@ function fixture(t: import("node:test").TestContext, mode = "1") {
       return Response.json({ ErrorCode: state.fail ? 406 : 0 });
     }
     assert.equal(hostname, "db.invalid");
-    const later = q.get("id") === "eq.later";
     switch (pathname.split("/").at(-1)) {
       case "register_live": {
         const created = !state.created;
         state.created = true;
-        return Response.json([{ seat_id: person.id, seat_token: person.token, created, ready: true, seat_date: "2027-01-05",
-          starts_at: "2027-01-06T00:00Z", ends_at: "2027-01-06T02:00Z" }]);
+        return Response.json([{ seat_id: person.id, seat_token: person.token, created, ready: true, seat_date: date, ...times }]);
       }
       case "live_link": return Response.json([{ seat_id: person.id, ends_at: "2027-01-06T02:00Z" }]);
       case "reseat_live_link":
-        state.newToken ||= body.p_new_token;
         return Response.json([{ seat_id: "later", session_date: "2027-03-16", ends_at: "2027-03-17T01:00Z", destination: "https://zoom.us/w/fixture" }]);
       case "link_clicks": return Response.json([]);
       case "registrants": {
-        const id = later ? "later" : person.id;
+        assert.equal(q.get("id"), "eq." + person.id);
+        assert.equal(q.get("confirmation_sent_at"), "is.null");
         if (init?.method === "PATCH") {
           assert.equal(body.confirmation_sent_at, new Date().toISOString());
-          sent.add(id);
+          sent.add(person.id);
           return Response.json([]);
         }
         assert.equal(q.get("event.slug"), "eq.ailg-l");
         assert.equal(q.get("event.join_mode"), "eq.zoom");
         assert.equal(q.get("blocked_at"), "is.null");
         assert.equal(q.get("no_email"), "eq.false");
-        assert.equal(q.get("confirmation_sent_at"), "is.null");
         assert.ok(!q.has("token"));
-        if (sent.has(id) || state.unavailable) return Response.json([]);
-        return Response.json([{ ...person, id, token: later ? state.newToken : person.token,
-          session_date: later ? "2027-03-16" : "2027-01-05", event: { host_name: "William Kabrall" } }]);
+        if (sent.has(person.id) || state.unavailable) return Response.json([]);
+        return Response.json([{ ...person, session_date: date, event: { host_name: "William Kabrall" } }]);
       }
       case "live_sessions": {
-        const date = q.get("session_date")!.slice(3);
-        const start = new Date(date === "2027-01-05" ? "2027-01-06T00:00Z" : "2027-03-16T23:00Z");
-        return Response.json([{ event_id: "live", session_date: date, starts_at: start, ends_at: new Date(+start + 7200000),
+        assert.equal(q.get("session_date"), "eq." + date);
+        return Response.json([{ event_id: "live", session_date: date, ...times,
           event: { slug: "ailg-l", short_name: "AI Appointments LIVE Training" } }]);
       }
       default: throw Error("Unexpected fixture request");
@@ -100,7 +97,7 @@ function fixture(t: import("node:test").TestContext, mode = "1") {
   const consent = liveConsent({ consent_text: "Approved", consent_version: "v1", sms_consent: false })!;
   const register = () => registerLive(db, { ...person, event: "ailg-l", phone: "", source: "site",
     session_date: null, registration_id: null, attribution: {} }, consent, null, undefined, defer);
-  const join = () => joinLive(db, person.token, null, defer);
+  const join = () => joinLive(db, person.token, null);
   const flush = () => Promise.all(tasks.splice(0).map(task => task()));
   return { register, join, flush, tasks, messages, sent, state };
 }
@@ -127,21 +124,30 @@ function checkInvite(message: Message, token: string, start: string, end: string
   assert.doesNotMatch(message.TextBody + ics, /zoom\.us|%AILGL_|%FIRSTNAME%/);
 }
 
-test("one January confirmation on repeat signup, one March invite on concurrent reseats", async t => {
+test("repeat signup sends one January invite and a retry skips the stamped seat", async t => {
   const f = fixture(t);
   await Promise.all([f.register(), f.register()]);
   assert.equal(f.tasks.length, 1);
   assert.equal(f.messages.length, 0);
+  const [retry] = f.tasks;
   await f.flush();
+  await retry();
   assert.equal(f.messages.length, 1);
   checkInvite(f.messages[0], person.token, "20270106T000000Z", "20270106T011500Z");
   assert.match(f.messages[0].HtmlBody, /<strong>Your seat is saved for Tuesday, January 5 at 7:00 PM ET \(4 PM Pacific\).<\/strong>/);
-  await Promise.all([f.join(), f.join()]);
-  await f.flush();
-  assert.equal(f.messages.length, 2);
-  checkInvite(f.messages[1], f.state.newToken, "20270316T230000Z", "20270317T001500Z");
-  assert.match(f.messages[1].TextBody, /Tuesday, March 16/);
-  assert.deepEqual([...f.sent], ["seat", "later"]);
+  assert.deepEqual([...f.sent], ["seat"]);
+});
+
+test("concurrent old-link clicks reseat and redirect without a second confirmation even when ON", async t => {
+  const f = fixture(t);
+  const responses = await Promise.all([f.join(), f.join()]);
+  for (const response of responses) {
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get("location"), "https://zoom.us/w/fixture");
+  }
+  assert.equal(f.tasks.length, 0);
+  assert.equal(f.messages.length, 0);
+  assert.equal(f.sent.size, 0);
 });
 
 test("OFF queues nothing for signup or reseating", async t => {
@@ -158,22 +164,33 @@ test("team mode needs an exact allowed destination", async t => {
   await f.register();
   await f.flush();
   assert.equal(f.messages.length, 0);
-  process.env.LIVE_CONFIRMATION_TEST_EMAILS = "other@example.invalid, ANA@example.invalid";
-  await f.join();
-  await f.flush();
-  assert.equal(f.messages.length, 1);
 });
 
-test("ineligible seats and Postmark failures never get a sent stamp", async t => {
+test("team mode sends a March invite to an exact allowed signup", async t => {
+  const f = fixture(t, "team", "2027-03-16");
+  process.env.LIVE_CONFIRMATION_TEST_EMAILS = "other@example.invalid, ANA@example.invalid";
+  await f.register();
+  await f.flush();
+  assert.equal(f.messages.length, 1);
+  checkInvite(f.messages[0], person.token, "20270316T230000Z", "20270317T001500Z");
+  assert.match(f.messages[0].TextBody, /Tuesday, March 16/);
+  assert.deepEqual([...f.sent], ["seat"]);
+});
+
+test("ineligible seats never get a sent stamp", async t => {
   const f = fixture(t);
-  t.mock.method(console, "error", () => {});
   f.state.unavailable = true;
   assert.equal((await f.register()).status, 200);
   await f.flush();
   assert.equal(f.messages.length, 0);
-  f.state.unavailable = false;
+  assert.equal(f.sent.size, 0);
+});
+
+test("a Postmark failure leaves the signup usable and unstamped", async t => {
+  const f = fixture(t);
+  t.mock.method(console, "error", () => {});
   f.state.fail = true;
-  assert.equal((await f.join()).status, 302);
+  assert.equal((await f.register()).status, 200);
   await f.flush();
   assert.equal(f.messages.length, 1);
   assert.equal(f.sent.size, 0);
