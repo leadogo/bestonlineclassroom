@@ -298,6 +298,13 @@ async function testRoutes() {
       await call(path, body, 401, false);
     }
     assert.deepEqual(requests, []);
+    await call("live/vip", { action: "ready" }, 401, false);
+    for (const body of ["{", "null", "[]", "false"]) {
+      const response = await fetch(base + "live/vip", { method: "POST", body,
+        headers: { authorization: "Bearer fixture", "content-type": "application/json" } });
+      assert.equal(response.status, 400);
+    }
+    assert.deepEqual(requests, []);
     await call("bookings", { event: "challenge" }, 401, false);
     await call("bookings", { event: "challenge" }, 400);
     for (const [booked_at, expected] of [["2026-12-29T01:00:00Z", "d1"], ["2027-01-13T01:00:00Z", "d2"]]) {

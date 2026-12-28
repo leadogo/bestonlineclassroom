@@ -1,6 +1,6 @@
 set local lock_timeout = '3s';
 do $$ begin
-  if exists(select from challenge_vip) then raise exception 'Reconcile VIP payments before rollback'; end if;
+  if exists(select from challenge_vip) or exists(select from challenge_vip_unmatched) then raise exception 'Reconcile VIP payments before rollback'; end if;
 end $$;
 drop function vip_claim_kaitlyn_message(uuid,text,bigint), vip_reserve_kaitlyn_reply(uuid,text), vip_zoom_room(uuid);
 drop trigger open_vip_room on challenge_vip;

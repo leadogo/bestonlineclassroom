@@ -17,6 +17,7 @@ begin
     'first_name','Fixture','source','test','email','vip@example.invalid','email_hash','test','sms_consent',false,'attribution','{}'::jsonb));
   select * into strict seat from challenge_vip_seat(rid,'2027-01-11');
   assert not seat.purchased;
+  assert seat.day2_start < seat.starts_at;
   assert not exists(select from challenge_vip_seat(rid,'2027-01-25'));
   receipt := to_jsonb(seat) || jsonb_build_object('rid',rid,'seat_date','2027-01-11','meeting_id','123456789',
     'occurrence_id','123','cents',2997,'email','ana@example.invalid','buyer','Ana');
@@ -35,6 +36,22 @@ begin
   assert record_challenge_vip('pay_vip',receipt || '{"buyer":"Other"}',false);
   assert (select token=first_token and buyer='Ana' from challenge_vip where payment_id='pay_vip');
   assert (select purchased from challenge_vip_seat(rid,'2027-01-11'));
+  -- Two other payment IDs race for one seat or one email. Neither can
+  -- inherit the first buyer's links, block a future seat or cancel that buyer.
+  assert record_challenge_vip('pay_same_seat',receipt || '{"email":"another@example.invalid"}',false);
+  assert record_challenge_vip('pay_same_email',receipt || jsonb_build_object('day2_id',(select id from registrants where token='vipabcdefghj'),
+    'email','ANA@EXAMPLE.INVALID'),false);
+  assert record_challenge_vip('pay_bad_proof','{"needs_refund":"invalid_proof"}',false);
+  assert record_challenge_vip('pay_bad_proof',receipt,false);
+  assert (select count(*)=3 from challenge_vip where needs_refund is not null and token is null
+    and occurrence_id is null and day2_id is null and zoom_url is null);
+  assert (select count(*)=2 from challenge_vip where needs_refund='duplicate');
+  assert (select needs_refund='invalid_proof' from challenge_vip where payment_id='pay_bad_proof');
+  assert (select count(*)=1 from challenge_vip_rooms);
+  assert record_challenge_vip('pay_same_seat',null,false);
+  assert record_challenge_vip('pay_same_email',null,false);
+  assert record_challenge_vip('pay_bad_proof',null,false);
+  assert (select refunded_at is null and token=first_token from challenge_vip where payment_id='pay_vip');
   update challenge_vip_rooms set kaitlyn_bot_id=bot,starts_at=now();
   assert vip_claim_kaitlyn_message(bot,'first',1)='challenge-vip';
   assert vip_reserve_kaitlyn_reply(bot,'first');

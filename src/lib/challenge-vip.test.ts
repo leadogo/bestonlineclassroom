@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createClient } from "@supabase/supabase-js";
-import { fulfillVip, vipRequest } from "./challenge-vip.ts";
+import { fulfillVip, occurrenceCache, sendMissingGuide, vipRequest } from "./challenge-vip.ts";
 import { contentReady, vipAsset, vipEmail, vipHeadline } from "./vip-assets.ts";
 import type { sendEmail } from "./postmark.ts";
 import type { postNotice } from "./slack.ts";
@@ -14,14 +14,26 @@ function fixture() {
     token, payment_id: id, rid, email: "ana@example.invalid", buyer: "Ana Jones", cents: 2997,
     seat_date: "2027-01-11", day2: "2027-01-12", starts_at: now(60000), event_id: "challenge", day2_id: "seat",
     meeting_id: "123456789", occurrence_id: "1234", due_at: now(-1), lease_until: null,
-    zoom_id: null, zoom_url: null, refunded_at: null as string | null, cancelled_at: null,
-    sale: null, welcome: null, recordings: null, refund: null,
+    zoom_attempts: 0, zoom_id: null, zoom_url: null, refunded_at: null as string | null, cancelled_at: null,
+    sale: null as string | null, welcome: null as string | null, recordings: null as string | null,
+    refund: null as string | null, needs_refund: null as string | null, alert_claimed_at: null,
+    alert_sent_at: null, guide: null, day2_start: now(30000),
   };
   const data: Record<string, unknown> = row;
+  const state = { timeout: false, cancelFailed: false, recorded: false, purchased: false, missing: false };
+  const alerts: string[] = [];
   const videos = [{ session_date: row.seat_date, recording_url: "https://example.invalid/1" }];
   const db = createClient("https://fixture.invalid", "fixture", { global: { fetch: async (input, init) => {
     const { pathname, searchParams: q } = new URL(String(input));
-    if (pathname.endsWith("/challenge_vip_seat")) return Response.json([{ day2_id: "seat", purchased: true }]);
+    if (pathname.endsWith("/challenge_vip_seat")) return Response.json(state.missing ? []
+      : [{ day2_id: "seat", purchased: state.purchased, starts_at: row.starts_at, day2_start: row.day2_start }]);
+    if (pathname.endsWith("/record_challenge_vip")) {
+      const { p_payment, p_purchase } = JSON.parse(String(init?.body));
+      assert.equal(p_payment, id);
+      if (!state.recorded) Object.assign(row, p_purchase);
+      state.recorded = true;
+      return Response.json(true);
+    }
     if (pathname.endsWith("/live_sessions")) {
       assert.equal(q.get("event_id"), "eq.challenge");
       assert.equal(q.get("session_date"), "in.(2027-01-11,2027-01-12)");
@@ -40,13 +52,13 @@ function fixture() {
   } } });
   const url = "https://zoom.us/j/123456789?tk=private";
   const mail: Parameters<typeof sendEmail>[0][] = [], slack: string[] = [], zoom: string[] = [];
-  const state = { timeout: false, cancelFailed: false };
   const api = {
     mail: async (m: Parameters<typeof sendEmail>[0]) => { mail.push(m); return { ok: !state.timeout }; },
     notice: async (...[channel, notice]: Parameters<typeof postNotice>) => {
       assert.equal(channel, "C087WRUKNBB");
       assert.doesNotMatch(JSON.stringify(notice), /<!|link_names|@|tk=/);
-      slack.push(notice.headline);
+      if (notice.kind === "alert") alerts.push(notice.note!);
+      else slack.push(notice.headline);
       return { ok: true };
     },
     zoom: () => ({
@@ -57,7 +69,7 @@ function fixture() {
       }),
     }),
   };
-  return { db, row, videos, mail, slack, zoom, state, url, run: () => fulfillVip(db,id,api) };
+  return { db, row, videos, mail, slack, alerts, api, zoom, state, url, run: () => fulfillVip(db,id,api) };
 }
 
 test("concurrent Whop deliveries, personal access, then one email only after both cohort recordings exist", async () => {
@@ -69,8 +81,8 @@ test("concurrent Whop deliveries, personal access, then one email only after bot
   assert.equal(mail.length, 1);
   assert.equal(mail[0].to,row.email);
   assert.equal(mail[0].trackLinks,false);
-  assert.equal(mail[0].text.split("/vip/" + token + "/").length,10);
-  assert.doesNotMatch(mail[0].html, /tk=|day1|day2|zoom\.us/);
+  assert.equal(mail[0].text.split("/vip/" + token + "/").length,8);
+  assert.doesNotMatch(mail[0].html, /tk=|day1|day2|zoom\.us|guide|workshop/i);
   assert.deepEqual(await vipAsset(db,token,"zoom"), { url });
   assert.equal(await vipAsset(db,"b".repeat(64),"zoom"),null);
   assert.equal(await vipAsset(db,token,"constructor"),null);
@@ -87,6 +99,7 @@ test("concurrent Whop deliveries, personal access, then one email only after bot
   await run();
   await run();
   assert.equal(mail.length,2);
+  assert.match(mail[1].text, /Day 1 workshop recording/);
   assert.match(mail[1].text,/\/day1[\s\S]+\/day2/);
   assert.deepEqual(await vipAsset(db,token,"day2"), { url: videos[1].recording_url });
   assert.equal(slack.length,1);
@@ -110,15 +123,112 @@ test("refund revokes before Zoom cancellation, retries only unfinished work, nev
   assert.match(slack[1], /Refund · VIP/);
 });
 
-test("uncertain send is held for reconciliation across retries", async () => {
-  const { run, state, row, mail, slack } = fixture();
+test("uncertain send alerts once per payment, leaves the reservation and unschedules the worker", async () => {
+  const { run, state, row, mail, slack, alerts } = fixture();
   state.timeout = true;
-  await assert.rejects(run());
+  await run();
+  assert.equal(row.welcome, "reserved");
+  assert.equal(row.due_at, null);
   state.timeout = false;
   row.due_at = now(-1);
-  await assert.rejects(run());
+  await run();
+  assert.equal(row.due_at, null);
   assert.equal(mail.length,1);
   assert.equal(slack.length,1);
+  assert.deepEqual(alerts, ["pay_fixture · Check welcome delivery"]);
+  assert.ok(row.alert_sent_at);
+});
+
+test("a stale reserved slot stops the worker without sending again, even on a repeated webhook", async () => {
+  for (const key of ["welcome","sale","recordings","refund"] as const) {
+    const { row, run, mail, slack, alerts } = fixture();
+    row[key] = "reserved";
+    if (key === "refund") row.refunded_at = now(-1);
+    await Promise.all([run(),run()]);
+    await run();
+    assert.equal(row.due_at, null);
+    assert.equal(mail.length + slack.length, 0);
+    assert.deepEqual(alerts, ["pay_fixture · Check " + key + " delivery"]);
+  }
+});
+
+test("bad proof, wrong amount, missing seat, late payment and duplicate all store one alert without granting access", async () => {
+  for (const reason of ["invalid_proof","invalid_amount","invalid_buyer","unknown_seat","late_payment","duplicate","unavailable"]) {
+    const { db, row, state, api, alerts, mail, slack, zoom } = fixture();
+    state.missing = reason === "unknown_seat";
+    state.purchased = reason === "duplicate";
+    if (reason === "late_payment") row.day2_start = now(-1); // The VIP meeting is still in the future.
+    const action = reason.startsWith("invalid_") ? "reconcile" : "paid";
+    const input = { id, rid, action, reason, date: row.seat_date, name: "<!channel>", email: row.email, cents: 2997 };
+    for (let i=0; i<2; i++) assert.deepEqual(await vipRequest(db,input,api), { ok: true, handled: true });
+    assert.equal(row.needs_refund,reason);
+    assert.equal(row.due_at,null);
+    assert.ok(row.alert_sent_at);
+    assert.equal(alerts.length,1);
+    assert.match(alerts[0], /pay_fixture · Check for refund/);
+    assert.doesNotMatch(alerts[0], /<!|@|channel/);
+    assert.equal(mail.length + slack.length + zoom.length,0);
+    assert.equal(await vipAsset(db,token,"prompts"),null);
+  }
+});
+
+test("a persistent Zoom failure ends in one manual review after bounded retries", async () => {
+  const { row, run, api, alerts, mail } = fixture();
+  api.zoom = () => { throw Error("temporary outage"); };
+  for (let i=0; i<3; i++) {
+    row.due_at = now(-1);
+    await run();
+  }
+  await run();
+  assert.equal(row.zoom_attempts,3);
+  assert.equal(row.due_at,null);
+  assert.equal(alerts.length,1);
+  assert.equal(mail.length,0);
+});
+
+test("only shared occurrence readiness is cached for a minute, failures are evicted", async () => {
+  let clock = 0, calls = 0;
+  const check = occurrenceCache(async () => { calls++; if (calls === 4) throw Error("Zoom"); }, () => clock);
+  await Promise.all([check("A","first"),check("A","first")]);
+  clock = 59999;
+  await check("A","first");
+  assert.equal(calls,1);
+  clock++;
+  await check("A","first");
+  await check("A","second");
+  assert.equal(calls,3);
+  await assert.rejects(check("B","second"));
+  await check("B","second");
+  assert.equal(calls,5);
+});
+
+test("optional guide backfill is separate, idempotent, refund-aware and skipped for new buyers", async t => {
+  const previous = process.env.CHALLENGE_GUIDE_URL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CHALLENGE_GUIDE_URL;
+    else process.env.CHALLENGE_GUIDE_URL = previous;
+  });
+  process.env.CHALLENGE_GUIDE_URL = "http://invalid.example";
+  const old = fixture(), refunded = fixture();
+  await old.run();
+  await refunded.run();
+  refunded.row.refunded_at = now(-1);
+  assert.doesNotMatch(old.mail[0].text,/guide|workshop/i);
+  assert.equal(await sendMissingGuide(old.db,id,old.api),"unavailable");
+  process.env.CHALLENGE_GUIDE_URL = "https://example.invalid/approved.pdf";
+  assert.equal(await sendMissingGuide(refunded.db,id,refunded.api),"skipped");
+  await Promise.all([sendMissingGuide(old.db,id,old.api),sendMissingGuide(old.db,id,old.api)]);
+  assert.equal(old.mail.length,2);
+  assert.equal(old.mail[1].trackLinks,false);
+  assert.match(old.mail[1].text,/\/guide/);
+  assert.doesNotMatch(old.mail[1].text,/approved.pdf|\/zoom|\/prompts/);
+  assert.deepEqual(await vipAsset(old.db,token,"guide"),{ url: process.env.CHALLENGE_GUIDE_URL });
+  assert.equal(await vipAsset(refunded.db,token,"guide"),null);
+  const fresh = fixture();
+  await fresh.run();
+  assert.match(fresh.mail[0].text,/\/guide/);
+  assert.equal(await sendMissingGuide(fresh.db,id,fresh.api),"skipped");
+  assert.equal(fresh.mail.length,1);
 });
 
 test("promo label, no unsafe Slack content, DST and missing delivery assets", () => {
@@ -127,6 +237,6 @@ test("promo label, no unsafe Slack content, DST and missing delivery assets", ()
   assert.match(vipHeadline({ buyer: "Ana", cents: 0 },false),/TEST/);
   assert.doesNotMatch(vipHeadline({ buyer: "<!here>\\nhttps://example.invalid", cents: 2997 },false), /<!|https:|@/);
   for (const starts_at of ["2027-01-13T02:00:00Z","2027-03-24T01:00:00Z"]) {
-    assert.match(vipEmail({ ...row, starts_at },false).text,/9:00 PM ET/);
+    assert.match(vipEmail({ ...row, starts_at },"welcome").text,/9:00 PM ET/);
   }
 });

@@ -4,7 +4,7 @@ This is a money change. Main coordinates review, application of migration 079 an
 
 ## Before the first sale
 
-1. Main fills `src/lib/vip-cma.ts` and `src/lib/vip-texts.ts` and William edits both before merge. Empty copy blocks checkout. Set `CHALLENGE_WORKSHOP_URL` to the approved Fast-Start workshop recording and `CHALLENGE_GUIDE_URL` to the Katherine AI Fast-Start guide. Verify those and `FAST_START_PDF_URL`, `FAST_START_AI_TRAINING_URL` and `VIP_PLANNER_URL` open for a signed-out buyer.
+1. Main fills `src/lib/vip-cma.ts` and `src/lib/vip-texts.ts` and William edits both before merge. Empty copy blocks checkout. Verify `FAST_START_PDF_URL`, `FAST_START_AI_TRAINING_URL` and `VIP_PLANNER_URL` open for a signed-out buyer.
 2. Confirm the licensed Zoom host with William. The server-to-server app needs `meeting:read:meeting:admin`, `meeting:write:registrant:admin`, `meeting:read:list_registrants:admin`, `meeting:read:registrant:admin` and `meeting:update:registrant_status:admin`. Creating the series via API also needs `meeting:write:meeting:admin`. Reactivate the app after adding scopes.
 3. `node scripts/provision-vip.ts` prints the proposed request locally. Once authorized, Main can run it once with `--apply` and `CHALLENGE_VIP_HOST` set to the licensed host's Zoom user ID. Check Zoom before retrying any uncertain create. Store only the resulting numeric meeting ID in `CHALLENGE_VIP_MEETING_ID`. Keep the public registration URL private. Never manually approve public requests.
 4. The series spans Tuesdays from Jan 12 through Dec 7, 2027 at 9 PM New York time. The 22 Challenge pairs have irregular gaps. Remove unused Tuesdays in Zoom and verify all 22 actual dates against `challenge_pair` before opening sales. The service only accepts an exact Day 2 end, a 30-minute meeting, manual registration per occurrence, waiting room on, join before host off, both Zoom notification settings off and `allow_multiple_devices=false`. The [Zoom Meetings API](https://developers.zoom.us/docs/api/meetings/) describes `registrants_restrict_number` as a total registrant cap. Recheck the series if dates change.
@@ -12,10 +12,22 @@ This is a money change. Main coordinates review, application of migration 079 an
 
 ## Rehearsal and delivery
 
-William uses a one-use 100% promo from his own Challenge registration. Check one TEST line in #leads-webinars, one Hyros Purchase, one Postmark delivery, nine private links, one approved Zoom registrant for the right date and a VIP button on the original browser’s confirmation page. Check an unrelated browser, the public registration waiting for approval and a second device. Do not put private links or buyer information in tickets.
+William uses a one-use 100% promo from his own Challenge registration. Check one TEST line in #leads-webinars, one Hyros Purchase, one Postmark delivery, seven private links at launch, one approved Zoom registrant for the right date and a VIP button on the original browser’s confirmation page. Check an unrelated browser, the public registration waiting for approval and a second device. Do not put private links or buyer information in tickets.
 
 The host uses the Day 2 admin roster for priority questions. Admit Kaitlyn from the waiting room with the paid guests. She uses her own staff registration. If needed, the host can remove her directly in Zoom. The VIP bot claim is never automatically replayed.
 
-The minute job retries incomplete work. A second email waits for both `live_sessions.recording_url` values for that cohort and the end of Day 2. A `reserved` delivery without `sent` after lease expiry is ambiguous. Check the provider history before reconciling that slot. Repeated webhook delivery cannot release it.
+The Day 1 replay is the workshop recording. A second email waits for both `live_sessions.recording_url` values for that cohort and the end of Day 2. The payment cutoff is the start of Day 2. The VIP meeting begins at the end of Day 2.
 
-Main refunds the test in Whop and checks one refund line, removal from the Zoom occurrence, no VIP button on reload and a 404 for all private links. A refund blocks future link use immediately. Previously downloaded files or externally hosted assets already opened cannot be recalled. Migration rollback refuses to discard payment history.
+Main refunds the test in Whop and checks one refund line, removal from the Zoom occurrence, no VIP button on reload and a 404 for all private links. A refund blocks future link use immediately. Previously downloaded files or externally hosted assets already opened cannot be recalled. Rollback of 079 refuses to run while payment rows or unmatched refund records exist.
+
+## Reconciliation
+
+A payment with invalid proof, unexpected amount, missing buyer or seat, a duplicate seat or email, a missed cutoff or unavailable delivery is acknowledged with a `needs_refund` receipt. It has no access token. Verify the payment ID in Whop before refunding. A refund of a duplicate must leave the original purchase active.
+
+A reserved delivery may already have reached the buyer. Check the provider history before reconciling that slot. The worker claims one Slack alert per payment and clears `due_at` for manual review. If `alert_claimed_at` exists without `alert_sent_at`, check Slack manually. A new refund can still schedule cancellation. A temporary Zoom registration failure gets up to three attempts before manual review. Refund cancellation remains retryable until confirmed.
+
+## Optional guide delivery after MAR-102
+
+Launch does not require the guide. Once William approves the content, set `CHALLENGE_GUIDE_URL` to the approved HTTPS asset in Classroom. New welcome emails include the private guide link and mark the guide delivered with the welcome.
+
+For existing VIP buyers, run `node scripts/vip-guide.ts --all` with the target environment to preview the eligible count. Substitute a specific Whop payment ID for `--all` to target one buyer. Only with approval to send, append `--send`. This sends a guide-only email to active buyers with a delivered welcome and no prior guide claim. An ambiguous send stays reserved. The script does not resend the welcome or change the replay schedule.

@@ -1,5 +1,7 @@
 import { validZoomUrl, zoomAuth } from "./zoom-registration.ts";
 
+export class VipZoomUnavailable extends Error {}
+
 type Env = Record<string, string | undefined>;
 export type Meeting = { meeting_id: string; occurrence_id: string };
 type Person = { email: string; buyer: string; zoom_id: string | null };
@@ -29,7 +31,7 @@ export function vipZoom(env: Env = process.env, send = fetch) {
     "meeting:read:list_registrants:admin", "meeting:read:registrant:admin",
   ]);
   const meeting_id = env.CHALLENGE_VIP_MEETING_ID ?? "";
-  if (!auth || !/^\d{9,11}$/.test(meeting_id)) throw Error("VIP Zoom unavailable");
+  if (!auth || !/^\d{9,11}$/.test(meeting_id)) throw new VipZoomUnavailable("VIP Zoom unavailable");
   let access: ReturnType<typeof auth> | undefined;
   async function request(path: string, method = "GET", body?: object) {
     const options = await (access ??= auth!(AbortSignal.timeout(25000)));
@@ -37,6 +39,7 @@ export function vipZoom(env: Env = process.env, send = fetch) {
     const res = await send("https://api.zoom.us/v2/meetings/" + meeting_id + path, {
       ...options, method, body: JSON.stringify(body),
     });
+    if ([400, 403, 404, 422].includes(res.status)) throw new VipZoomUnavailable("VIP Zoom request rejected");
     if (!res.ok) throw Error("VIP Zoom request failed " + res.status);
     return res.status === 204 ? null : res.json();
   }
@@ -44,15 +47,15 @@ export function vipZoom(env: Env = process.env, send = fetch) {
   async function occurrence(starts: string) {
     const result = await request("");
     if (String(result.id) !== meeting_id || result.type !== 8 || result.duration !== 30 ||
-      Object.entries(vipSeries.settings).some(([k,v]) => result.settings?.[k] !== v)) throw Error("Unsafe VIP meeting");
+      Object.entries(vipSeries.settings).some(([k,v]) => result.settings?.[k] !== v)) throw new VipZoomUnavailable("Unsafe VIP meeting");
     const match = result.occurrences?.find((o: { start_time: string; duration: number; status: string }) =>
       o.status === "available" && o.duration === 30 && Date.parse(o.start_time) === Date.parse(starts));
-    if (!/^\d+$/.test(match?.occurrence_id ?? "")) throw Error("Missing VIP occurrence");
+    if (!/^\d+$/.test(match?.occurrence_id ?? "")) throw new VipZoomUnavailable("Missing VIP occurrence");
     return { meeting_id, occurrence_id: String(match.occurrence_id) };
   }
 
   function registration(room: Meeting, person: Person) {
-    if (room.meeting_id !== meeting_id || !/^\d+$/.test(room.occurrence_id)) throw Error("Invalid VIP occurrence");
+    if (room.meeting_id !== meeting_id || !/^\d+$/.test(room.occurrence_id)) throw new VipZoomUnavailable("Invalid VIP occurrence");
     const { email } = person;
     const query = "?occurrence_id=" + room.occurrence_id;
     async function find(status: "approved" | "pending") {
@@ -81,7 +84,7 @@ export function vipZoom(env: Env = process.env, send = fetch) {
           });
           id = result.registrant_id;
         }
-        if (!id || (person.zoom_id && person.zoom_id !== id)) throw Error("Unexpected Zoom registrant");
+        if (!id || (person.zoom_id && person.zoom_id !== id)) throw new VipZoomUnavailable("Unexpected Zoom registrant");
         await save(id);
         if (!existing) await change(id, "approve");
         const approved: Registrant = await request("/registrants/" + encodeURIComponent(id));

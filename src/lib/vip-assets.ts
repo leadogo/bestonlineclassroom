@@ -15,11 +15,12 @@ export type Access = {
 const downloads: Record<string, string> = { prompts, cma, texts };
 const welcome = {
   zoom: "Your personal VIP Zoom link", prompts: "Day 2 prompt pack",
-  workshop: "AI Appointment Fast-Start workshop recording", vault: "Katherine Call Script Vault",
-  training: "AI For Realtors 2027", calculator: "Dial Calculator", guide: "Katherine AI Fast-Start guide",
+  vault: "Katherine Call Script Vault",
+  training: "AI For Realtors 2027", calculator: "Dial Calculator",
   cma: "CMA prompt for MLS data", texts: "Follow-up and CRM texts",
 };
-const replays = { day1: "Day 1 recording", day2: "Day 2 recording" };
+const guide = { guide: "Katherine AI Fast-Start guide" };
+const replays = { day1: "Day 1 workshop recording", day2: "Day 2 recording" };
 
 function https(value: unknown): value is string {
   if (typeof value !== "string" || !URL.canParse(value)) return false;
@@ -29,8 +30,11 @@ function https(value: unknown): value is string {
 
 function bundle(env: Record<string, string | undefined>) {
   const items = fastStartItems(env);
-  return { vault: items.pdf, training: items.aiTraining, calculator: items.calculator,
-    workshop: env.CHALLENGE_WORKSHOP_URL, guide: env.CHALLENGE_GUIDE_URL };
+  return { vault: items.pdf, training: items.aiTraining, calculator: items.calculator };
+}
+
+export function guideReady(env: Record<string, string | undefined> = process.env) {
+  return https(env.CHALLENGE_GUIDE_URL);
 }
 
 export function contentReady(env: Record<string, string | undefined>) {
@@ -48,24 +52,36 @@ export async function recordings(db: SupabaseClient, row: Access) {
 }
 
 export async function vipAsset(db: SupabaseClient, token: string, key: string) {
-  if (!/^[a-f0-9]{64}$/.test(token) || !(Object.hasOwn(welcome,key) || Object.hasOwn(replays,key))) return null;
+  if (!/^[a-f0-9]{64}$/.test(token) || !(Object.hasOwn(welcome,key) || Object.hasOwn(replays,key) || key === "guide")) return null;
   const { data: row, error } = await db.from("challenge_vip")
     .select("starts_at,seat_date,day2,event_id,meeting_id,zoom_url").eq("token", token)
-    .is("refunded_at", null).maybeSingle<Access>();
+    .is("refunded_at", null).is("needs_refund", null).maybeSingle<Access>();
   if (error || !row) return null;
   if (key === "zoom") return personalZoom(row.zoom_url, row.meeting_id) ? { url: row.zoom_url } : null;
   if (Object.hasOwn(downloads, key)) return downloads[key]?.trim() ? { text: downloads[key] } : null;
   const url = key === "day1" || key === "day2" ? (await recordings(db, row))?.[key]
-    : (bundle(process.env) as Record<string, unknown>)[key];
+    : key === "guide" ? process.env.CHALLENGE_GUIDE_URL : (bundle(process.env) as Record<string, unknown>)[key];
   return https(url) ? { url } : null;
 }
 
-export function vipEmail(row: Access, replay: boolean) {
+function privateLinks(token: string, items: Record<string,string>) {
+  return Object.entries(items).map(([key, label]) =>
+    label + "\nhttps://bestonlineclassroom.com/vip/" + token + "/" + key).join("\n\n");
+}
+
+export function vipGuideEmail(token: string) {
+  const text = "Your Katherine AI Fast-Start guide is ready. Here’s your personal link.\n\n" + privateLinks(token, guide) + "\n\n-Will";
+  return { subject: "Your Katherine AI Fast-Start guide", text, html: withLogo(toHtml(text)),
+    trackLinks: false as const, tag: "challenge-guide" };
+}
+
+export function vipEmail(row: Access, kind: "welcome" | "recordings", includeGuide = guideReady()) {
+  const replay = kind === "recordings";
+  const items = replay ? replays : includeGuide ? { ...welcome, ...guide } : welcome;
   const start = new Date(row.starts_at).toLocaleString("en-US", {
     timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
   });
-  const links = Object.entries(replay ? replays : welcome).map(([key, label]) =>
-    label + "\nhttps://bestonlineclassroom.com/vip/" + row.token + "/" + key).join("\n\n");
+  const links = privateLinks(row.token, items);
   const intro = replay ? "Here are both recordings from your AI Realtor Challenge."
     : `You're in for AI Realtor Challenge VIP.\n\nBring your question to the Day 2 Q&A. I'll take VIP questions first.\n\nJoin me on Zoom right after Day 2, ${start} ET. We'll have 30 minutes together. You can unmute or turn on your camera.`;
   const text = `Hey ${row.buyer.match(/^[\p{L}'’-]+/u)?.[0] || "there"},\n\n${intro}\n\nKeep these links for yourself.\n\n${links}`
