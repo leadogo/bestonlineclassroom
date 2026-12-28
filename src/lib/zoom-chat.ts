@@ -1,7 +1,7 @@
 import { parseTimestamp, type SimulatedRow } from "./csv.ts";
 
-const staff = /\b(?:sagar|dasaur|william|kabrall|akash|kevin|kaitlyn|bms|book\s*more\s*showings|host|co-host|moderator|team)\b/i;
-const bot = /\b(?:read[. ]?ai|fireflies|otter|fathom|tl;dv|notetaker|note[- ]?taker|meeting notes|ai companion|bot)\b/i;
+export const staff = /\b(?:sagar|dasaur|william|kabrall|akash|kevin|kaitlyn|bms|book\s*more\s*showings|host|co-host|moderator|team)\b/i;
+export const bot = /\b(?:read[. ]?ai|fireflies|otter|fathom|tl;dv|notetaker|note[- ]?taker|meeting notes|ai companion|bot)\b/i;
 const link = /(?:[a-z]+:\/\/|www\.|\b[\w-]+\.[a-z]{2,}\b|@\w+)/i;
 const price = /\p{Sc}|\b(?:usd|cad|dollars?|bucks|cents|price|pricing)\b|\b\d+[.,]\d{2}\b|\b\d+(?:[.,]\d+)?\s*(?:k\b|\/\s*(?:mo|yr|month|year)|per month)|\b\d[\d,. ]*\d{2}\b(?!%)/iu;
 

@@ -268,6 +268,7 @@ async function testRoutes(on, kaiOn = false, challengeOn = false) {
     for (const [path, body] of [[next], ["register", signup], [answer, signup], [status + rid], [purchase, signup], [cron], ["cron/kaitlyn-zoom"], ["cron/live-directory"]]) {
       await call(path, body, 401, false);
     }
+    await call("webhooks/recall", { event: "participant_events.chat_message" }, 404);
     assert.equal(JSON.parse(await call("cron/kaitlyn-zoom")).checked, 0);
     assert.equal(JSON.parse(await call("cron/live-directory")).skipped, "directory off");
     assert.deepEqual(requests, []);

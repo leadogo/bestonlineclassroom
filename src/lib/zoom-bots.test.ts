@@ -10,6 +10,7 @@ import { kaitlyn, runPress } from "./live-dispatch.ts";
 const now = Date.now(), day = "2027-01-05", bot = "11111111-2222-3333-4444-555555555555";
 const env = { live_events_enabled: "1", live_control_enabled: "1", live_sends_enabled: "1", challenge_live_enabled: "1",
   kaitlyn_zoom_enabled: "1", RECALL_API_KEY: "fixture", RECALL_ZOOM_EMAIL: "bot@example.invalid",
+  RECALL_WEBHOOK_SECRET: "whsec_" + Buffer.alloc(32, 3).toString("base64"), KAITLYN_ZOOM_DESK_TS: "123.345",
   RECALL_PANELIST_URLS: '{"86531146094":"https://us02web.zoom.us/w/86531146094?tk=fixture"}',
   AILG_L_WORKBOOK_URL: "https://example.invalid/book" };
 
@@ -41,6 +42,10 @@ function fixture(slug = "ailg-l") {
     if (String(url).endsWith("/bot/")) {
       const payload = JSON.parse(String(init?.body));
       assert.equal(payload.bot_name, "Kaitlyn");
+      assert.equal(payload.recording_config.retention, null);
+      assert.deepEqual(payload.recording_config.realtime_endpoints, [{
+        type: "webhook", url: "https://bestonlineclassroom.com/api/webhooks/recall", events: ["participant_events.chat_message"],
+      }]);
       assert.match(payload.meeting_url, /86531146094\?tk=fixture/);
       return Response.json({ id: bot });
     }
