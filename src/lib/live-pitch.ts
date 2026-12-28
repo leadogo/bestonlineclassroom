@@ -10,14 +10,18 @@ function checkoutUrl(raw?: string) {
 }
 
 export function pitchTag(event: LiveSlug, env: Env) {
+  if (event === CHALLENGE) return null;
   if (event === KAI_LIVE) return env.KAI_PITCH_TAG === "kail_pitch" ? env.KAI_PITCH_TAG : null;
   return env.AILG_L_PITCH_TAG === "ailg-l_pitch" ? env.AILG_L_PITCH_TAG : null;
 }
 
 // Only public presentation data crosses the server/client boundary. During the
 // AC pause a confirmed Katherine pitch can post in Zoom without tagging anyone.
-export function controlPitch(event: LiveSlug, env: Env) {
-  if (event === CHALLENGE) return { title: "2-Day Challenge", label: "", noun: "", link: null, chatOnly: true };
+export function controlPitch(event: LiveSlug, env: Env, term?: "d1" | "d2") {
+  if (event === CHALLENGE) return {
+    title: "2-Day Challenge", label: "Send booking link", noun: "Booking",
+    link: "https://join.bookmoreshowings.com/book/challenge?utm_content=chat" + (term ? "&utm_term=" + term : ""), chatOnly: false,
+  };
   if (event === KAI_LIVE) return {
     title: "Katherine AI Live", label: "Send checkout link", noun: "Checkout",
     link: checkoutUrl(env.KAI_CHECKOUT_URL), chatOnly: !pitchTag(event, env),
@@ -29,13 +33,14 @@ export function controlPitch(event: LiveSlug, env: Env) {
 }
 
 export function joinField(event: LiveSlug, env: Env) {
+  if (event === CHALLENGE) return null;
   if (event !== KAI_LIVE) return "89";
   const id = env.KAI_JOIN_FIELD_ID;
   return id && /^[1-9]\d*$/.test(id) && !/^(8[789]|9[0-4])$/.test(id) ? id : null;
 }
 
-export function pitchMessage(event: LiveSlug, env: Env) {
-  const { link } = controlPitch(event, env);
+export function pitchMessage(event: LiveSlug, env: Env, term?: "d1" | "d2") {
+  const { link } = controlPitch(event, env, term);
   if (!link) return null;
   return (event === KAI_LIVE ? "Here’s the Katherine AI checkout link: " : "Here’s the link to book your call: ") + link;
 }

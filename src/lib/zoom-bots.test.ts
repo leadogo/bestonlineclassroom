@@ -4,7 +4,8 @@ import { createClient } from "@supabase/supabase-js";
 import { recall } from "./recall.ts";
 import { runZoomBots, zoomRooms } from "./zoom-bots.ts";
 import { canPreview, loadControl } from "./live-control.ts";
-import { postLink } from "./zoom-desk.ts";
+import { controlPitch, pitchMessage, pitchTag } from "./live-pitch.ts";
+import { postLink, zoomDesk } from "./zoom-desk.ts";
 import { kaitlyn, runPress } from "./live-dispatch.ts";
 
 const now = Date.now(), day = "2027-01-05", bot = "11111111-2222-3333-4444-555555555555";
@@ -113,7 +114,7 @@ test("only admin-confirmed configured links, once each, logged with the normal p
   assert.ok(f.posts.get("workbook").posted_at);
   assert.match(f.posts.get("pitch").message, /book\/ailg-live/);
   assert.equal(await runPress(f.db, { id: "a", role: "admin" }, "challenge", day, "booking", null,
-    async () => assert.fail(), () => assert.fail(), env), "Access denied.");
+    async () => assert.fail(), () => assert.fail(), env), "Confirm the Zoom message first.");
 });
 
 test("Challenge permits admin preview and emergency removal without rollout flags", async () => {
@@ -164,4 +165,53 @@ test("a failed join never enables a chat-only pitch", async () => {
     KAI_CHECKOUT_URL: "https://example.invalid/checkout" }, "kai-live");
   assert.match(control!.view.disabled.booking!, /needs Kaitlyn/);
   assert.equal(f.posts.size, 0);
+});
+
+test("the Challenge desk confirms each day's booking link once, without any individual sends", async () => {
+  const flags = { ...env, AILG_L_PITCH_TAG: "ailg-l_pitch", KAI_PITCH_TAG: "kail_pitch" };
+  assert.equal(pitchTag("challenge", flags), null);
+  const link = "https://join.bookmoreshowings.com/book/challenge?utm_content=chat";
+  assert.deepEqual(controlPitch("challenge", flags), {
+    title: "2-Day Challenge", label: "Send booking link", noun: "Booking", link, chatOnly: false,
+  });
+  for (const [date, term] of [["2027-01-11", "d1"], ["2027-01-12", "d2"]] as const) {
+    const f = fixture("challenge");
+    Object.assign(f.session, { session_date: date, session: term });
+    await f.run();
+    const control = await loadControl(f.db, date, async () => assert.fail(), new Date(now), flags, "challenge");
+    assert.ok(control);
+    const desk = await zoomDesk(f.db, "challenge", control.session, new Date(now), flags);
+    const message = "Here’s the link to book your call: " + link + "&utm_term=" + term;
+    assert.deepEqual(desk.links, [{ key: "pitch", label: "Send booking link", message }]);
+    const press = (scope: string, role = "admin", op: "booking" | "rejoin" | "retryBooking" = "booking") =>
+      runPress(f.db, { id: "desk", role }, "challenge", date, op, { scope, count: 1 },
+        async () => assert.fail(), () => assert.fail(), flags,
+        { sender: async () => assert.fail(), bot: async () => assert.fail(), send: f.fake }, () => new Date(now));
+    assert.equal(await press(message, "moderator"), "Access denied.");
+    for (const op of ["rejoin", "retryBooking"] as const) assert.equal(await press(message, "admin", op), "Individual sends are paused.");
+    assert.match(await press(message + "x"), /Refresh/);
+    assert.equal(f.posts.size, 0);
+    assert.equal(await press(message), "Posted in Zoom chat.");
+    assert.match(await press(message), /already requested/);
+    assert.equal(f.calls.filter(url => url.includes("send_chat")).length, 1);
+    assert.equal(f.posts.get("pitch").message, message);
+  }
+});
+
+test("the Zoom-only pitch shortcut stays AILG-specific during its pause and KAI keeps checkout", async () => {
+  for (const slug of ["ailg-l", "kai-live"] as const) {
+    const f = fixture(slug);
+    await f.run();
+    const flags = { ...env, KAI_CHECKOUT_URL: "https://example.invalid/checkout" };
+    const session = { bot, start: now, end: now + 10000, eventId: "live", day, directoryDay: undefined };
+    const desk = await zoomDesk(f.db, slug, session, new Date(now), flags);
+    const pitch = desk.links.find(link => link.key === "pitch");
+    if (slug === "ailg-l") {
+      assert.equal(pitch?.message, pitchMessage(slug, flags));
+      assert.match(pitch!.message, /book\/ailg-live\?utm_content=chat$/);
+    } else {
+      assert.equal(pitch, undefined);
+      assert.equal(pitchMessage(slug, flags), "Here’s the Katherine AI checkout link: " + flags.KAI_CHECKOUT_URL);
+    }
+  }
 });

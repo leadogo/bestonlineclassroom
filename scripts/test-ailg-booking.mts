@@ -4,8 +4,12 @@ import { chromium } from "playwright-core";
 
 const local = "http://127.0.0.1:" + Number(process.argv[2] || 3000);
 const host = "join.bookmoreshowings.com";
-const booking = "https://" + host + "/book/ailg-live";
-const after = "https://bookmoreshowings.com/call-confirmed/ailg-live";
+const challenge = process.argv[3] === "challenge";
+const path = challenge ? "challenge" : "ailg-live";
+const booking = "https://" + host + "/book/" + path;
+const confirmation = "https://bookmoreshowings.com/call-confirmed/" + path;
+const after = confirmation + (challenge ? "?utm_campaign=challenge&utm_term=d2" : "");
+const calendar = challenge ? "book-more-showings-private-community-demo" : "book-more-showings-ai-private-community-access";
 const browser = await chromium.launch({ channel: "chrome" });
 try {
   const api = await browser.newContext();
@@ -14,7 +18,7 @@ try {
     assert.equal(response.status(), 404, path);
     assert.equal(await response.text(), "Not Found");
   }
-  const post = await api.request.post(local + "/book/ailg-live", { headers: { host }, maxRedirects: 0 });
+  const post = await api.request.post(local + "/book/" + path, { headers: { host }, maxRedirects: 0 });
   assert.equal(post.status(), 404);
   assert.equal(await post.text(), "Not Found");
   await api.close();
@@ -40,7 +44,7 @@ try {
           return route.fulfill({ contentType: "text/html", body: '<link rel="icon" href="data:,">Confirmed' });
         }
         if (req.isNavigationRequest() && url.origin === "https://app.iclosed.io" &&
-          url.pathname === "/e/leadogo/book-more-showings-ai-private-community-access") {
+          url.pathname === "/e/leadogo/" + calendar) {
           visits.push(req.url());
           return route.fulfill({ contentType: "text/html", body: "<p>Fixture calendar</p>" });
         }
@@ -55,13 +59,13 @@ try {
       await route.abort();
     });
 
-    await page.goto(booking + "?rid=abcdefghjkmn&utm_content=text&other=PrivateTest", { waitUntil: "networkidle" });
+    await page.goto(booking + "?rid=abcdefghjkmn&utm_content=text&utm_term=d2&other=PrivateTest", { waitUntil: "networkidle" });
     assert.equal(await page.locator("nav a, form").count(), 0);
     assert.equal(await page.getByText("Review mode: nothing is sent").count(), 0);
     assert.match(await page.locator("meta[name=robots]").getAttribute("content") ?? "", /noindex/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     const details = page.getByRole("region", { name: "About the call" });
-    assert.match(await details.innerText(), /book, show up and join/);
+    assert.match(await details.innerText(), challenge ? /Challenge follow-up/ : /book, show up and join/);
     assert.equal(await details.getByRole("listitem").count(), 3);
     const frame = page.locator("iframe");
     const bookingBox = await frame.boundingBox();
@@ -72,14 +76,20 @@ try {
     const link = await page.getByRole("link", { name: "Open booking calendar" }).getAttribute("href");
     assert.ok(link && !link.includes("PrivateTest"));
     assert.equal(new URL(link).searchParams.get("rid"), "abcdefghjkmn");
+    if (challenge) {
+      assert.equal(new URL(link).searchParams.get("utm_campaign"), "challenge");
+      assert.equal(new URL(link).searchParams.get("utm_term"), "d2");
+      await page.evaluate(url => window.postMessage({ type: "openInParentTab", url }, "*"), confirmation);
+    }
     assert.equal(await frame.getAttribute("referrerpolicy"), "no-referrer");
     assert.deepEqual(visits, [link + "&embedType=inline"]);
-    if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/booking-" + width + ".png", fullPage: true });
+    if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/booking-" + path + "-" + width + ".png", fullPage: true });
     const widget = page.frameLocator("iframe").locator("body");
     const open = (url: string) => widget.evaluate((_, url) =>
       window.parent.postMessage({ type: "openInParentTab", url }, "https://join.bookmoreshowings.com"), url);
     await open("https://untrusted.invalid");
-    await open(after);
+    if (challenge) await open(confirmation.replace("/challenge", "/ailg-live"));
+    await open(confirmation);
     await page.waitForURL(after);
     assert.deepEqual(visits, [link + "&embedType=inline", after]);
     assert.deepEqual(errors, []);

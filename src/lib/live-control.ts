@@ -16,7 +16,7 @@ type Visit = {
 };
 type Seat = { id: string; email: string | null; token: string; phone: string | null; sms_consent: boolean | null; blocked_at: string | null };
 type Occurrence = {
-  event_id: string; session_date: string; starts_at: string; ends_at: string;
+  session?: string | null; event_id: string; session_date: string; starts_at: string; ends_at: string;
   kaitlyn_bot_id: string | null; status?: string; zoom_starts_at?: string | null; zoom_ends_at?: string | null;
 };
 
@@ -33,13 +33,13 @@ export const canPreview = canRemove;
 // The desk follows Zoom even when the advertised time moves. Keep the session
 // available through end + 60 minutes, including when opening the undated URL.
 export async function controlSession(db: SupabaseClient, date: string | undefined, now: Date, event: LiveSlug = AILG_LIVE) {
-  const query = db.from("live_sessions").select("event_id,session_date,starts_at,ends_at,status,zoom_starts_at,zoom_ends_at,kaitlyn_bot_id,event:events!inner(slug)")
+  const query = db.from("live_sessions").select("event_id,session_date,starts_at,ends_at,status,zoom_starts_at,zoom_ends_at,kaitlyn_bot_id,session,event:events!inner(slug)")
     .eq("event.slug", event).eq("event.join_mode", "zoom");
   if (date) query.eq("session_date", date);
   const { data, error } = await query.overrideTypes<Occurrence[], { merge: false }>();
   if (error) throw new Error("Session lookup failed");
   return data.filter(row => row.status !== "Vacation").map(row => ({
-    eventId: row.event_id, day: row.session_date, bot: row.kaitlyn_bot_id,
+    eventId: row.event_id, day: row.session_date, directoryDay: row.session ?? undefined, bot: row.kaitlyn_bot_id,
     start: Date.parse(row.zoom_starts_at ?? row.starts_at), end: Date.parse(row.zoom_ends_at ?? row.ends_at),
   })).sort((a, b) => a.start - b.start).find(row => date ? row.day === date : row.end + 60 * 60_000 >= +now);
 }
@@ -81,6 +81,7 @@ export const inWindow = (s: Session, now: Date) => +now >= s.start - 30 * 60_000
 
 // Main configures these only after provisioning the MAR-43 automations.
 export function trigger(action: Send, env: Env, event: LiveSlug = AILG_LIVE) {
+  if (event === CHALLENGE) return null;
   if (action === "booking") return pitchTag(event, env);
   if (event === KAI_LIVE) {
     if (!pitchTag(event, env)) return null;

@@ -1,3 +1,5 @@
+import { challengeBookings, type IncomingBooking } from "@/lib/challenge-bookings";
+import { CHALLENGE } from "@/lib/live-events";
 import { db } from "@/lib/db";
 import { getEvent } from "@/lib/events";
 import { localDate, scheduleOf, sessionFor } from "@/lib/daily-schedule";
@@ -8,8 +10,6 @@ export const dynamic = "force-dynamic";
 const SECRET = process.env.REGISTER_SECRET ?? "";
 const UUID = /^[0-9a-f-]{36}$/i;
 
-type In = { external_id: string; email?: string | null; phone?: string | null; name?: string | null; booked_at: string; rid?: string | null; status?: string | null };
-
 /**
  * POST { event, bookings: [{ external_id, email, phone, name, booked_at, rid?, status? }] } (Bearer REGISTER_SECRET):
  * iClosed bookings pushed by leadogo, matched to the session they came from: the room link's rid first, else the
@@ -18,11 +18,20 @@ type In = { external_id: string; email?: string | null; phone?: string | null; n
  */
 export async function POST(request: Request) {
   if (!SECRET || request.headers.get("authorization") !== `Bearer ${SECRET}`) return Response.json({ error: "Unauthorized" }, { status: 401 });
-  let b: { event?: string; bookings?: In[] };
+  let b: { event?: string; bookings?: IncomingBooking[] };
   try {
     b = (await request.json()) as typeof b;
   } catch {
     return Response.json({ error: "Invalid request." }, { status: 400 });
+  }
+  if (b.event === CHALLENGE) {
+    if (!Array.isArray(b.bookings)) return Response.json({ error: "Invalid bookings." }, { status: 400 });
+    try {
+      const result = await challengeBookings(db(), b.bookings.slice(0, 500));
+      return result ? Response.json(result) : Response.json({ error: "Unknown event" }, { status: 404 });
+    } catch {
+      return Response.json({ error: "Challenge bookings unavailable" }, { status: 503 });
+    }
   }
   const event = await getEvent(b.event ?? "ailg-r").catch(() => null);
   if (!event) return Response.json({ error: "Unknown event" }, { status: 404 });
