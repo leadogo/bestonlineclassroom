@@ -1,8 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { acApiWithStatus } from "./activecampaign.ts";
-import { botReady, canPreview, controlSession, trigger, inWindow, loadControl, type Confirmation, type Operation, type Recipient, type Result, type Send } from "./live-control.ts";
-import { AILG_LIVE, KAI_LIVE, liveJoinUrl, type LiveSlug } from "./live-events.ts";
-import { controlPitch, joinField } from "./live-pitch.ts";
+import { botReady, canPreview, canRemove, controlSession, trigger, inWindow, loadControl, type Confirmation, type Operation, type Recipient, type Result, type Send } from "./live-control.ts";
+import { AILG_LIVE, CHALLENGE, KAI_LIVE, liveJoinUrl, type LiveSlug } from "./live-events.ts";
+import { recall, postOnce } from "./recall.ts";
+import { controlPitch, joinField, pitchMessage } from "./live-pitch.ts";
 import { TOKEN_RE } from "./registrants.ts";
 import { toE164 } from "./sms-opt-out.ts";
 
@@ -11,20 +12,20 @@ type Claim = { id: string; ids: string[]; post_chat: boolean };
 type Actor = { id: string; role: string };
 type Chat = "off" | "posted" | "removed" | "failed";
 
-export async function kaitlyn(bot: string | null, remove: boolean, env: Env, send = fetch, event: LiveSlug = AILG_LIVE): Promise<Chat> {
-  if (env.kaitlyn_zoom_enabled !== "1") return "off";
-  const region = env.RECALL_REGION ?? "us-east-1";
-  if (!botReady(bot, env)) return "failed";
-  const { link } = controlPitch(event, env);
-  if (!remove && !link) return "failed";
-  const message = event === KAI_LIVE ? "Here’s the Katherine AI checkout link: " : "Here’s the link to book your call: ";
-  const path = remove ? "leave_call" : "send_chat_message";
-  const response = await send(`https://${region}.recall.ai/api/v1/bot/${bot}/${path}/`, {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
-    headers: { Authorization: "Token " + env.RECALL_API_KEY, "Content-Type": "application/json" },
-    body: remove ? undefined : JSON.stringify({ to: "everyone", message: message + link }),
-  });
-  return response.ok ? (remove ? "removed" : "posted") : "failed";
+export async function kaitlyn(bot: string | null, remove: boolean, env: Env, db: SupabaseClient, event: LiveSlug = AILG_LIVE, send = fetch): Promise<Chat> {
+  if (!remove && env.kaitlyn_zoom_enabled !== "1") return "off";
+  if (!bot || !botReady(bot, env, remove)) return "failed";
+  const api = recall(env, send);
+  if (remove) {
+    await api.leave(bot);
+    const saved = await db.from("live_sessions").update({ kaitlyn_stopped: true, kaitlyn_present: false })
+      .eq("kaitlyn_bot_id", bot).select("event_id");
+    return saved.data?.length ? "removed" : "failed";
+  }
+  const message = pitchMessage(event, env);
+  if (!message) return "failed";
+  await postOnce(db, api, bot, "pitch", message);
+  return "posted";
 }
 
 // Only look up pre-provisioned MAR-43 triggers. Never create contacts, tags or
@@ -69,7 +70,9 @@ async function finish(db: SupabaseClient, id: string, chat: Chat) {
 export async function runPress(db: SupabaseClient, actor: Actor | null, event: string, date: string, op: Operation | "remove",
   confirmed: Confirmation | null, optOuts: () => Promise<Set<string>>, after: (work: () => Promise<void>) => void,
   env: Env = process.env, provider = providers, clock = () => new Date()) {
-  if (!actor || !date || !canPreview(actor.role, event, date, env)) return "Access denied.";
+  const permitted = op === "remove" ? canRemove : canPreview;
+  if (!actor || !date || !permitted(actor.role, event, date, env)) return "Access denied.";
+  if (event === CHALLENGE && op !== "remove") return "Access denied.";
   const now = clock();
   const action = op === "retryBooking" ? "booking" : op === "retryRejoin" ? "rejoin" : op;
   const chatOnly = action === "booking" && controlPitch(event, env).chatOnly;
@@ -86,11 +89,11 @@ export async function runPress(db: SupabaseClient, actor: Actor | null, event: s
   // The emergency stop never waits for a working attendance or messaging provider.
   if (action === "remove") {
     const session = await controlSession(db, date, now, event);
-    if (!session || !inWindow(session, now) || !botReady(session.bot, env)) return "Kaitlyn is unavailable.";
-    const reservation = await claim(session.eventId, "bot", [], session.bot);
+    if (!session || !inWindow(session, now) || !botReady(session.bot, env, true)) return "Kaitlyn is unavailable.";
+    const reservation = event === CHALLENGE ? { id: null } : await claim(session.eventId, "bot", [], session.bot);
     if (!reservation) return "Check the session before removing Kaitlyn.";
-    const outcome = await provider.bot(session.bot, true, env, undefined, event).catch(() => "failed" as const);
-    await finish(db, reservation.id, outcome);
+    const outcome = await provider.bot(session.bot, true, env, db, event).catch(() => "failed" as const);
+    if (reservation.id) await finish(db, reservation.id, outcome);
     return outcome === "removed" ? "Kaitlyn removal requested." : "Removal failed. Remove Kaitlyn in Zoom.";
   }
   if ((action !== "booking" && action !== "rejoin") || env.live_sends_enabled !== "1"
@@ -110,7 +113,7 @@ export async function runPress(db: SupabaseClient, actor: Actor | null, event: s
   const { id, ids, post_chat } = reservation;
   if (chatOnly) {
     if (!post_chat || ids.length) throw Error("Unexpected chat reservation");
-    const chat = await provider.bot(session.bot, false, env, undefined, event).catch(() => "failed" as const);
+    const chat = await provider.bot(session.bot, false, env, db, event).catch(() => "failed" as const);
     await finish(db, id, chat);
     return chat === "posted" ? "Posted in Zoom chat." : "Chat failed. Paste the link manually.";
   }
@@ -118,7 +121,7 @@ export async function runPress(db: SupabaseClient, actor: Actor | null, event: s
   const recipients = candidates.filter(s => reserved.has(s.id));
 
   after(async () => {
-    const chat = post_chat && op === "booking" ? provider.bot(session.bot, false, env, undefined, event).catch(() => "failed" as const) : Promise.resolve("off" as const);
+    const chat = post_chat && op === "booking" ? provider.bot(session.bot, false, env, db, event).catch(() => "failed" as const) : Promise.resolve("off" as const);
     const deadline = Math.min(+now + 270_000, action === "booking" ? session.end + 3_600_000 : session.start + 900_000);
     // Keep failures and the unstarted tail retryable. Save completed seats
     // as we go, so an ambiguous log write cannot turn a success into a retry.

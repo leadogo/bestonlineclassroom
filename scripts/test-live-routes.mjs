@@ -265,9 +265,10 @@ async function testRoutes(on, kaiOn = false, challengeOn = false) {
       await delay(100);
     }
     requests.length = 0;
-    for (const [path, body] of [[next], ["register", signup], [answer, signup], [status + rid], [purchase, signup], [cron], ["cron/live-directory"]]) {
+    for (const [path, body] of [[next], ["register", signup], [answer, signup], [status + rid], [purchase, signup], [cron], ["cron/kaitlyn-zoom"], ["cron/live-directory"]]) {
       await call(path, body, 401, false);
     }
+    assert.equal(JSON.parse(await call("cron/kaitlyn-zoom")).checked, 0);
     assert.equal(JSON.parse(await call("cron/live-directory")).skipped, "directory off");
     assert.deepEqual(requests, []);
     if (!on) {
