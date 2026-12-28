@@ -29,7 +29,7 @@ async function apiRaw<T>(path: string, init: RequestInit = {}, retried = false):
     return apiRaw<T>(path, init, true);
   }
   if (!res.ok) {
-    if (res.status !== 404 && res.status !== 422) console.error("[activecampaign]", path, res.status);
+    if (res.status !== 404 && res.status !== 422) console.error("[activecampaign]", path.split("?")[0], res.status);
     return { status: res.status, body: null };
   }
   return { status: res.status, body: (await res.json()) as T };

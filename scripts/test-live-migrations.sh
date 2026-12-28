@@ -186,3 +186,36 @@ sql -f supabase/migrations/070_live_client_wall.rollback.sql
 [[ $(sql -Atc "select to_regclass('live_test_phones') is null and not exists(select from _migrations where name like '070_%')") == t ]]
 apply_migration 070_live_client_wall.sql
 sql -f supabase/tests/070_live_client_wall.sql
+
+# Exercise the actual rollout order (070 is already installed). Two independent
+# connections race for the same seat while the winning transaction stays open.
+apply_migration 069_live_control.sql
+sql -f supabase/tests/069_live_control.sql
+sql -c "insert into auth.users values (gen_random_uuid()),(gen_random_uuid());
+  insert into team_members(id,email,display_name) select id,id||'@example.invalid','Desk' from auth.users;
+  update live_sessions set zoom_starts_at=now(),zoom_ends_at=now()+interval '1 hour' where session_date='2027-01-05';
+  insert into registrants(event_id,session_date,token,first_name,email,phone,sms_consent)
+    select id,'2027-01-05','race','Race','race@example.invalid','4035550111',true from events where slug='ailg-l';
+  insert into live_attendance_events(event_id,session_date,registrant_id,participant_key,kind,occurred_at,event_ts)
+    select event_id,session_date,id,'race','join',now(),1 from registrants where token='race'"
+race() {
+  sql -Atc "begin; select claim_live_send(event_id,session_date,(select id from team_members order by id limit 1 offset $1),
+    'booking','zoom',array[id]) is not null from registrants where token='race'; select pg_sleep(0.2); commit;"
+}
+race 0 >"$dir/a" & first=$!
+race 1 >"$dir/b" & second=$!
+wait "$first"
+wait "$second"
+[[ $(cat "$dir/a" "$dir/b" | sort | tr -d '\n') == ft ]]
+if sql -f supabase/migrations/069_live_control.rollback.sql 2>"$dir/guard"; then
+  echo "Unsafe control rollback succeeded" >&2
+  exit 1
+fi
+grep -q 'Archive and clear control history' "$dir/guard"
+sql -c "delete from live_control_presses; delete from live_attendance_events where participant_key='race';
+  delete from registrants where token='race'; delete from auth.users;
+  update live_sessions set zoom_starts_at=null,zoom_ends_at=null where session_date='2027-01-05'"
+sql -f supabase/migrations/069_live_control.rollback.sql
+[[ $(sql -Atc "select to_regclass('live_control_presses') is null and not exists(select from _migrations where name like '069_%')") == t ]]
+apply_migration 069_live_control.sql
+sql -f supabase/tests/069_live_control.sql
