@@ -14,7 +14,7 @@ test("calendar buttons use the exact moved session and a branded link in both fi
   for (const provider of ["google", "outlook"] as const) {
     const url = new URL(calendarEntry(session, code, provider).location!);
     const google = provider === "google";
-    assert.equal(url.origin, google ? "https://calendar.google.com" : "https://outlook.live.com");
+    assert.equal(url.origin, google ? "https://calendar.google.com" : "https://outlook.office.com");
     const q = url.searchParams;
     assert.equal(q.get(google ? "text" : "subject"), session.short_name);
     assert.equal(q.get("location"), link);

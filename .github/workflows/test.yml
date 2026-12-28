@@ -1,4 +1,4 @@
-# Unit tests and types on every PR (LOG-23). Vercel builds the deploy; this is the check that runs `npm test`.
+# Schema, unit and built-server checks on every PR.
 name: test
 on:
   pull_request:
@@ -9,6 +9,17 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: classroom_ci
+          POSTGRES_PASSWORD: fixture
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d classroom_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,6 +27,9 @@ jobs:
           node-version: 24
           cache: npm
       - name: Verify live schema, seed, rollback and reapply on isolated PostgreSQL
+        env:
+          CI_POSTGRES_PORT: ${{ job.services.postgres.ports[5432] }}
+          PGPASSWORD: fixture
         run: bash scripts/test-live-migrations.sh
       - run: npm ci
       - run: npm test
@@ -24,7 +38,9 @@ jobs:
       - name: Test the live and recorded APIs against local fixtures
         timeout-minutes: 2
         run: node scripts/test-live-routes.mjs
-      - run: node scripts/test-live-links.mjs
+      - name: Test personal links, calendar buttons and recovery against local fixtures
+        timeout-minutes: 2
+        run: node scripts/test-live-links.mjs
       - name: Verify the AILG review page makes no outside requests
         timeout-minutes: 3
         run: |

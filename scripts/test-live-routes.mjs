@@ -24,6 +24,8 @@ const token = "abcdefghjkmn";
 const old = { ...person, id: "old", token, event: recorded, site_registration_id: recordedRid, session_date };
 let seat = { ...person, id: "s", token: "abcdefghjkm2", event, site_registration_id: rid, session_date };
 let created = false;
+let expectedEvidence = evidence;
+const started = Date.now();
 let lastAnswer;
 let noDates = false;
 const requests = [];
@@ -101,7 +103,9 @@ const fixture = http.createServer(async (request, response) => {
       const { p_registration: row } = JSON.parse(text);
       assert.equal(row.session_date, undefined);
       assert.equal(row.sms_consent, false);
-      for (const [key, value] of Object.entries(evidence)) assert.equal(row[key], value);
+      for (const [key, value] of Object.entries(expectedEvidence)) assert.equal(row[key], value);
+      const received = Date.parse(row.consent_received_at);
+      assert.ok(started <= received && received <= Date.now());
       if (created && row.site_registration_id === alias) aliasCreated = true;
       if (!created) seat = { ...seat, ...row };
       send([{ seat_id: seat.id, seat_token: seat.token, created: !created, ready: false,
@@ -232,8 +236,11 @@ async function testRoutes(on) {
       assert.deepEqual(JSON.parse(await call(next)), { event: event.slug, title: event.full_title,
         short_name: event.short_name, session_date, session_start_iso: starts_at, session_end_iso: ends_at });
       await call("register", { ...signup, sms_consent: null }, 422);
-      await call("register", { ...signup, consent_ip: "bad" }, 422);
-      const first = JSON.parse(await call("register", signup));
+      expectedEvidence = { ...evidence, consent_ip: null };
+      const first = JSON.parse(await call("register", { ...signup, consent_ip: "bad", consent_received_at: "2000-01-01",
+        consent_page_url: evidence.consent_page_url + "?token=secret#private" }));
+      expectedEvidence = evidence;
+      assert.equal("consent_received_at" in first, false);
       for (const key of Object.keys(evidence)) assert.equal(key in first, false);
       assert.equal(first.zoom, "pending");
       assert.equal(first.session_date, session_date);

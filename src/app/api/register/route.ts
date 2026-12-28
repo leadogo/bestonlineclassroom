@@ -19,6 +19,7 @@ export async function POST(request: Request) {
   if (!bearerOk(request.headers.get("authorization"), SECRET)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const receivedAt = new Date().toISOString();
   let body: unknown;
   try {
     body = await request.json();
@@ -36,7 +37,7 @@ export async function POST(request: Request) {
     const consent = liveConsent(body);
     if (!consent) return Response.json({ error: "Invalid consent" }, { status: 422 });
     try {
-      return await registerLive(db(), input, consent, zoomClient());
+      return await registerLive(db(), input, consent, zoomClient(), receivedAt);
     } catch {
       return Response.json({ error: "Could not register" }, { status: 500 });
     }

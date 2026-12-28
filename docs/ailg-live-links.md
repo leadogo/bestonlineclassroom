@@ -1,6 +1,6 @@
 # AILG Live links
 
-Use the classroom registration response for the live confirmation page and email. Keep `live_events_enabled` off until Main has deployed the links code and prepared the live schema, session list and private lookup and consent functions (059 through 062). The booking page has its own switch.
+Use the classroom registration response for the live confirmation page and email. Keep `live_events_enabled` off until Main has deployed the links code and prepared the live schema, session list and private lookup, consent and calendar changes (059 through 063). The booking page has its own switch.
 
 ## Join
 
@@ -10,7 +10,11 @@ The bare join host accepts a recovery request. Every address gets the same check
 
 ## Consent evidence
 
-Migration 062 must be in place before enabling live registration or recovery. The site sends the time of consent, IP, user agent and sign-up page URL in the live registration body. The service stores those values with the current consent decision. Missing evidence stays null, including on a repeat submission. The response never includes this evidence.
+Apply 063 after 062. It works before or after the 060 session seed. The classroom records when it received the request (`consent_received_at`) alongside the time reported by the site (`consent_at`), the first IP from the site’s `x-vercel-forwarded-for` header, the user agent and the sign-up page. The stored URL keeps only the origin, path and `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` and `utm_content` parameters.
+
+Consent text, version and the SMS decision are required. Missing or invalid optional fields become null, including on a repeat submission. A warning identifies each invalid field by name only. The registration response omits the evidence.
+
+Keep consent evidence for 5 years. A repeat submission replaces the evidence on the seat with the latest decision. Archive receipt times before clearing them for a 063 rollback.
 
 ## Calendar
 
@@ -20,10 +24,10 @@ Use ordinary links with referrer suppression and prefetch disabled. Keep the bra
 | --- | --- |
 | `/calendar/<code>` | Date and four calendar choices |
 | `/calendar/<code>/google` | Google Calendar event editor |
-| `/calendar/<code>/outlook` | Outlook event editor |
+| `/calendar/<code>/outlook` | Outlook work account editor (outlook.office.com) |
 | `/calendar/<code>/apple` | Inline calendar file |
 | `/calendar/<code>/ics` | Calendar file download |
 
 Each choice uses the seat’s actual session and places the branded join URL in the location and description. Apple and ICS files carry a 15-minute alarm. The web editors leave reminder settings to the user. An expired code leads to the ended-session page, never to a different occurrence.
 
-The AILG Live admin page counts join taps per session and calendar button taps by Eastern day. A calendar tap means someone requested a file or opened an editor. Only the provider knows whether the event was saved. Recorded classroom links and reporting stay on their existing paths.
+The AILG Live admin page counts join taps per session and calendar button taps by Eastern day. Only the first tap for a seat and provider counts for the next 10 minutes. Repeat taps still open the calendar. A calendar tap means someone requested a file or opened an editor. Only the provider knows whether the event was saved. Recorded classroom links and reporting stay on their existing paths.

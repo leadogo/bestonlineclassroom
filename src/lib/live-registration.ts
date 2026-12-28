@@ -4,6 +4,26 @@ import { liveJoinUrl } from "./live-events.ts";
 import { emailHash, isTestIdentity, newToken, type RegisterInput } from "./registrants.ts";
 import { tryZoom, type ZoomClient } from "./zoom-registration.ts";
 
+function consentTime(value: string) {
+  if (!/^(?!0000)\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:0\d|1[0-4]):\d{2})$/.test(value) ||
+      !Number.isFinite(Date.parse(value))) return null;
+  // Date.parse can normalize February 30, which PostgreSQL rejects.
+  const day = value.slice(0, 10);
+  return new Date(day).toISOString().startsWith(day) ? value : null;
+}
+
+function consentPage(value: string) {
+  if (!/^https?:\/\//i.test(value) || !URL.canParse(value)) return null;
+  const page = new URL(value);
+  const query = new URLSearchParams();
+  for (const key of ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"]) {
+    const param = page.searchParams.get(key);
+    if (param && param.length <= 200) query.set(key, param);
+  }
+  const clean = page.origin + page.pathname + (query.size ? "?" + query : "");
+  return clean.length <= 2048 ? clean : null;
+}
+
 export function liveConsent(body: unknown) {
   if (!body || typeof body !== "object") return null;
   const b = body as Record<string, unknown>;
@@ -12,22 +32,26 @@ export function liveConsent(body: unknown) {
       typeof b.sms_consent !== "boolean") return null;
 
   // Use evidence from the site that displayed the consent, never the classroom API request headers.
-  const { consent_at: at, consent_ip: ip, consent_user_agent: agent, consent_page_url: page } = b;
-  if (at != null && (typeof at !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(at) ||
-      !Number.isFinite(Date.parse(at)))) return null;
-  if (ip != null && ip !== "" && (typeof ip !== "string" || !isIP(ip) || ip.includes("%"))) return null;
-  if (agent != null && (typeof agent !== "string" || agent.length > 512 || agent.includes("\0"))) return null;
-  if (page != null && (typeof page !== "string" || page.length > 2048 || !/^https?:\/\//.test(page) ||
-      !URL.canParse(page) || page.includes("\0"))) return null;
+  function evidence(key: string, validate: (value: string) => string | null) {
+    const value = b[key];
+    if (value == null || value === "") return null;
+    const clean = typeof value === "string" && !value.includes("\0") && !/[\uD800-\uDFFF]/u.test(value)
+      ? validate(value) : null;
+    if (clean === null) console.warn("[live] invalid consent evidence", key);
+    return clean;
+  }
   return {
     consent_version: b.consent_version, consent_text: b.consent_text, sms_consent: b.sms_consent,
-    consent_at: at ?? null, consent_ip: ip || null, consent_user_agent: agent || null, consent_page_url: page ?? null,
+    consent_at: evidence("consent_at", consentTime),
+    consent_ip: evidence("consent_ip", ip => isIP(ip) && !ip.includes("%") ? ip : null),
+    consent_user_agent: evidence("consent_user_agent", agent => agent.length <= 512 ? agent : null),
+    consent_page_url: evidence("consent_page_url", consentPage),
   };
 }
 
-export async function registerLive(db: SupabaseClient, input: RegisterInput, consent: NonNullable<ReturnType<typeof liveConsent>>, zoom: ZoomClient | null) {
+export async function registerLive(db: SupabaseClient, input: RegisterInput, consent: NonNullable<ReturnType<typeof liveConsent>>, zoom: ZoomClient | null, receivedAt = new Date().toISOString()) {
   const { data: seat, error } = await db.rpc("register_live", { p_registration: {
-    ...consent, first_name: input.first_name,
+    ...consent, consent_received_at: receivedAt, first_name: input.first_name,
     email: input.email, email_hash: emailHash(input.email), phone: input.phone || null,
     source: isTestIdentity(input.email) ? "test" : input.source,
     site_registration_id: input.registration_id, attribution: input.attribution, token: newToken(),

@@ -51,9 +51,10 @@ if (date) {
   try {
     const saved = await db().from("live_sessions").update({ recording_url: blob.url })
       .eq("event_id", event.id).eq("session_date", date).select("session_date").single();
-    if (saved.error) throw saved.error;
-  } catch {
-    console.error(`Recording uploaded but database save failed for ${event.slug} on ${date}. Recover the upload at ${blob.url}`);
+    if (saved.error) throw new Error(saved.error.message);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "Unknown database error";
+    console.error(`Recording uploaded but database save failed for ${event.slug} on ${date}. ${reason}. Recover the upload at ${blob.url}`);
     throw new Error("Could not save the live recording");
   }
   console.log(`event ${event.slug} on ${date}: recording saved`);
