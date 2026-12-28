@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { pageAll } from "./db.ts";
-import { AILG_LIVE, liveEventsEnabled } from "./live-events.ts";
+import { AILG_LIVE, KAI_LIVE, liveEventsEnabled, type LiveSlug } from "./live-events.ts";
+import { controlPitch, joinField, pitchTag } from "./live-pitch.ts";
+import { kaiControlEnabled } from "./switches.ts";
 import { UUID_RE } from "./registrants.ts";
 import { toE164 } from "./sms-opt-out.ts";
 
@@ -18,8 +20,9 @@ type Occurrence = {
   kaitlyn_bot_id: string | null; status?: string; zoom_starts_at?: string | null; zoom_ends_at?: string | null;
 };
 
-export function canPreview(role: string | undefined, event: string, date: unknown, env: Env = process.env) {
-  if (role !== "admin" || event !== AILG_LIVE || !liveEventsEnabled(env) || env.live_control_enabled !== "1") return false;
+export function canPreview(role: string | undefined, event: string, date: unknown, env: Env = process.env): event is LiveSlug {
+  if (role !== "admin" || !liveEventsEnabled(env) || env.live_control_enabled !== "1") return false;
+  if (event !== AILG_LIVE && !(event === KAI_LIVE && kaiControlEnabled(env))) return false;
   if (date === undefined) return true;
   return typeof date === "string" && /^\d{4}-\d\d-\d\d$/.test(date) && Number.isFinite(Date.parse(date))
     && new Date(date).toISOString().slice(0, 10) === date;
@@ -27,9 +30,9 @@ export function canPreview(role: string | undefined, event: string, date: unknow
 
 // The desk follows Zoom even when the advertised time moves. Keep the session
 // available through end + 60 minutes, including when opening the undated URL.
-export async function controlSession(db: SupabaseClient, date: string | undefined, now: Date) {
+export async function controlSession(db: SupabaseClient, date: string | undefined, now: Date, event: LiveSlug = AILG_LIVE) {
   const query = db.from("live_sessions").select("event_id,session_date,starts_at,ends_at,status,zoom_starts_at,zoom_ends_at,kaitlyn_bot_id,event:events!inner(slug)")
-    .eq("event.slug", AILG_LIVE).eq("event.join_mode", "zoom");
+    .eq("event.slug", event).eq("event.join_mode", "zoom");
   if (date) query.eq("session_date", date);
   const { data, error } = await query.overrideTypes<Occurrence[], { merge: false }>();
   if (error) throw new Error("Session lookup failed");
@@ -75,8 +78,14 @@ type Session = NonNullable<Awaited<ReturnType<typeof controlSession>>>;
 export const inWindow = (s: Session, now: Date) => +now >= s.start - 30 * 60_000 && +now <= s.end + 60 * 60_000;
 
 // Main configures these only after provisioning the MAR-43 automations.
-export function trigger(action: Send, env: Env) {
-  if (action === "booking") return env.AILG_L_PITCH_TAG === "ailg-l_pitch" ? env.AILG_L_PITCH_TAG : null;
+export function trigger(action: Send, env: Env, event: LiveSlug = AILG_LIVE) {
+  if (action === "booking") return pitchTag(event, env);
+  if (event === KAI_LIVE) {
+    if (!pitchTag(event, env)) return null;
+    const tag = env.KAI_REJOIN_TAG;
+    return joinField(event, env) && tag && /^kail_[a-z0-9_-]+$/.test(tag)
+      && !["kail_pitch", "kail_registered"].includes(tag) ? tag : null;
+  }
   const tag = env.AILG_L_REJOIN_TAG;
   return tag && /^ailg-l_[a-z0-9_-]+$/.test(tag) && !["ailg-l_pitch", "ailg-l_registered"].includes(tag) ? tag : null;
 }
@@ -87,8 +96,9 @@ export function botReady(bot: string | null, env: Env) {
 }
 
 export async function loadControl(db: SupabaseClient, date: string | undefined, optOuts: () => Promise<Set<string>>,
-  now = new Date(), env: Env = process.env) {
-  const session = await controlSession(db, date, now);
+  now = new Date(), env: Env = process.env, event: LiveSlug = AILG_LIVE) {
+  if (event === KAI_LIVE && !kaiControlEnabled(env)) return null;
+  const session = await controlSession(db, date, now, event);
   if (!session) return null;
   const { eventId, day, start, end } = session;
   const presses = await pageAll<Press>((from, to) => db.from("live_control_presses")
@@ -101,14 +111,17 @@ export async function loadControl(db: SupabaseClient, date: string | undefined, 
   }));
   const bot = botReady(session.bot, env);
   const ac = !!env.ACTIVECAMPAIGN_API_URL && !!env.ACTIVECAMPAIGN_API_KEY;
+  const pitch = controlPitch(event, env);
   const base = {
     date: day, start, end, checked: +now, history,
     sends: env.live_sends_enabled === "1" && env.zoom_attendance_enabled === "1",
     bot,
     disabled: {
-      booking: !ac || !trigger("booking", env) ? "ActiveCampaign booking trigger not configured."
-        : !bot ? "Booking needs Kaitlyn connected to this session." : null,
-      rejoin: !ac || !trigger("rejoin", env) ? "ActiveCampaign no-show trigger not configured."
+      booking: !pitch.link ? "checkout page not set"
+        : pitch.chatOnly && history.some(p => p.action === "booking") ? "Chat post already requested."
+        : !pitch.chatOnly && (!ac || !trigger("booking", env, event)) ? `ActiveCampaign ${pitch.noun.toLowerCase()} trigger not configured.`
+        : !bot ? `${pitch.noun} needs Kaitlyn connected to this session.` : null,
+      rejoin: pitch.chatOnly ? "No-show texts are paused." : !ac || !trigger("rejoin", env, event) ? "ActiveCampaign no-show trigger not configured."
         : env.live_rejoin_enabled !== "1" ? "No-show texts off · 20-minute spacing applies." : null,
     },
   };
@@ -121,6 +134,7 @@ export async function loadControl(db: SupabaseClient, date: string | undefined, 
     return null;
   }) : null;
   if (feed && !feed.lastDelivery) return { session, targets, view: { ...base, ...empty, feed: "waiting" as const } };
+  if (pitch.chatOnly && !feed) base.disabled.booking ??= "Waiting for Zoom attendance.";
   const status = feed
     ? { feed: "zoom" as const, room: feed.present.size, lastDelivery: feed.lastDelivery }
     : { feed: "clicks" as const, room: null, lastDelivery: null };
@@ -160,7 +174,8 @@ export async function loadControl(db: SupabaseClient, date: string | undefined, 
     // Keep the confirmation across room churn, never across a change of
     // session, feed or operation. Only counts and a scope go to the browser.
     const confirmation = (op: Operation): Confirmation => ({
-      scope: createHash("sha256").update(JSON.stringify([eventId, day, op, status.feed, session.bot])).digest("hex"),
+      scope: createHash("sha256").update(JSON.stringify([eventId, day, op, status.feed, session.bot,
+        ...(event === KAI_LIVE ? [pitch.link, pitch.chatOnly, trigger("rejoin", env, event), joinField(event, env)] : [])])).digest("hex"),
       count: targets[op].length,
     });
     const keys = {
