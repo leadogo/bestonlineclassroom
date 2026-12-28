@@ -23,7 +23,7 @@ function signed(payload: unknown, id = "delivery", timestamp = Math.floor(Date.n
 }
 
 function fixture() {
-  const state = { room: "ailg-l" as string | null, allow: true, slack: true, rows: [replay] as unknown[], calls: 0,
+  const state = { room: "ailg-l" as string | null, allow: true, slack: true, retryDesk: false, rows: [replay] as unknown[], calls: 0,
     sent: [] as string[], notices: [] as unknown[], claimed: new Set<string>(), prompts: [] as string[],
     decision: parseDecision({ action: "ask_william" }), logged: [] as string[] };
   const store = createClient("https://fixture.invalid", "fixture", { global: { fetch: async (input, init) => {
@@ -32,13 +32,19 @@ function fixture() {
     state.calls++;
     if (pathname.endsWith("/claim_kaitlyn_message")) {
       assert.equal(body.p_bot, bot);
-      if (state.claimed.has(body.p_message)) return Response.json(null);
+      if (state.claimed.has(body.p_message)) {
+        const retry = state.retryDesk;
+        state.retryDesk = false;
+        return Response.json(retry ? "desk:" + state.room : null);
+      }
       state.claimed.add(body.p_message);
       return Response.json(state.room);
     }
-    if (pathname.endsWith("/kaitlyn_zoom_messages") && init?.method === "DELETE") {
+    if (pathname.endsWith("/kaitlyn_zoom_messages") && init?.method === "PATCH") {
       assert.equal(q.get("reserved_at"), "is.null");
-      state.claimed.delete(q.get("message_id")!.slice(3));
+      assert.equal(q.get("message_id"), "eq.delivery");
+      assert.deepEqual(body, { desk_retry: true });
+      state.retryDesk = true;
       return Response.json([]);
     }
     if (pathname.endsWith("/kaitlyn_kb")) {
@@ -148,17 +154,40 @@ test("a removed or unmatched bot and a denied reply slot cannot post", async () 
   }
 });
 
-test("Slack outage releases only unreserved work, retry uses signed delivery id without an event id", async () => {
+test("Slack retries retain the intake slot and do not classify the same question again", async () => {
   const { run, state } = fixture();
   const item = chat("Will you integrate my custom tool?");
   Reflect.deleteProperty(item.data.data, "id");
   state.slack = false;
   assert.equal((await run(signed(item))).status, 503);
-  assert.equal(state.claimed.size, 0);
+  assert.equal(state.claimed.size, 1);
   state.slack = true;
   assert.equal((await run(signed(item))).status, 204);
   await run(signed(item));
   assert.ok(state.claimed.has("delivery"));
   assert.equal(state.notices.length, 2);
+  assert.equal(state.prompts.length, 1);
+  assert.deepEqual(state.notices[0], state.notices[1]);
   assert.deepEqual(state.sent, []);
+});
+
+test("both postNotice payload shapes escape broadcast tokens and omit link_names", async () => {
+  for (const padding of ["", "word ".repeat(76)]) {
+    const { run, state } = fixture();
+    await run(signed(chat(padding + "Can <!here> and <!channel> help @everyone?")));
+    assert.equal(state.notices.length, 1);
+    const payload = JSON.stringify(state.notices[0]);
+    assert.match(payload, padding ? /"detail"/ : /"note"/);
+    assert.match(payload, /&lt;!here&gt; and &lt;!channel&gt;/);
+    assert.doesNotMatch(payload, /<!|"link_names":/);
+  }
+});
+
+test("format characters embedded in price and discount questions cannot bypass the fixed reply", async () => {
+  for (const question of ["ＰＲ\u200bＩＣＥ?", "di\u2060sco\u00adunt?", "co\ufeffst?"]) {
+    const { run, state } = fixture();
+    await run(signed(chat(question)));
+    assert.deepEqual(state.sent, ["William covers that live in a few minutes"]);
+    assert.deepEqual(state.prompts, []);
+  }
 });

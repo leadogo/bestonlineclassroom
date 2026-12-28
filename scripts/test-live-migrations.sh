@@ -332,3 +332,43 @@ sql -c "update live_sessions set kaitlyn_stopped=true where kaitlyn_bot_id='$bot
 [[ $(sql -Atc "select reserve_kaitlyn_reply('$bot',message_id) from kaitlyn_zoom_messages where participant<> (select participant from kaitlyn_zoom_messages where reserved_at is not null)") == f ]]
 if sql -f supabase/migrations/077_kaitlyn_chat.rollback.sql 2>"$dir/guard"; then exit 1; fi
 grep -q 'Archive Zoom message' "$dir/guard"
+
+# 078 counts new intake before classification, independently of reply reservations in 077.
+claim_definition() {
+  sql -Atc "select pg_get_functiondef(oid),proacl from pg_proc where proname='claim_kaitlyn_message'"
+}
+before_intake=$(claim_definition)
+apply_migration 078_kaitlyn_intake.sql
+sql -f supabase/migrations/078_kaitlyn_intake.rollback.sql
+[[ $(claim_definition) == "$before_intake" ]]
+apply_migration 078_kaitlyn_intake.sql
+[[ $(sql -Atc "select claim_kaitlyn_message('$bot','stopped',1) is null") == t ]]
+sql -c "update live_sessions set kaitlyn_stopped=false where kaitlyn_bot_id='$bot'"
+[[ $(sql -Atc "select count(*) from kaitlyn_zoom_messages where bot_id='$bot' and created_at is null") == 3 ]]
+[[ $(sql -Atc "select claim_kaitlyn_message('$bot','a',1) is null") == t ]]
+[[ $(sql -Atc "select count(claim_kaitlyn_message('$bot','first-'||i,1)) from generate_series(1,4) i") == 4 ]]
+intake_race() {
+  sql -Atc "begin; select claim_kaitlyn_message('$bot','$1',$2) is not null; select pg_sleep(0.1); commit"
+}
+# Two contenders for the last participant slot, then two for the last bot slot.
+for phase in person room; do
+  participant=1
+  if [[ $phase == room ]]; then
+    [[ $(sql -Atc "select count(claim_kaitlyn_message('$bot','other-'||i,i)) from generate_series(2,55) i") == 54 ]]
+    participant=56
+  fi
+  intake_race "$phase-a" "$participant" >"$dir/a" & first=$!
+  intake_race "$phase-b" "$participant" >"$dir/b" & second=$!
+  wait "$first"
+  wait "$second"
+  [[ $(cat "$dir/a" "$dir/b" | sort | tr -d '\n') == ft ]]
+done
+[[ $(sql -Atc "select claim_kaitlyn_message('$bot','over',57) is null") == t ]]
+sql -c "update kaitlyn_zoom_messages set desk_retry=true where bot_id='$bot' and message_id='first-1'"
+if sql -f supabase/migrations/078_kaitlyn_intake.rollback.sql 2>"$dir/guard"; then exit 1; fi
+grep -q 'Reconcile pending' "$dir/guard"
+[[ $(sql -Atc "select claim_kaitlyn_message('$bot','first-1',1)") == desk:ailg-l ]]
+[[ $(sql -Atc "select claim_kaitlyn_message('$bot','first-1',1) is null") == t ]]
+[[ $(sql -Atc "select count(created_at) from kaitlyn_zoom_messages where bot_id='$bot'") == 60 ]]
+sql -c "update kaitlyn_zoom_messages set created_at=now()-interval '61 seconds' where bot_id='$bot' and message_id='first-1'"
+[[ $(sql -Atc "select claim_kaitlyn_message('$bot','next',1)") == ailg-l ]]
