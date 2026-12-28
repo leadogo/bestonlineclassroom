@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { kaiLiveEnabled } from "./switches.ts";
 
 type Claim = { id: string; email: string; first_name: string; last_name?: string | null; webinar: string; occurrence: string; retry: boolean; lease: string; recovery_cursor?: string | null };
 type Link = { zoom_registrant_id: string; zoom_join_url: string };
@@ -92,7 +93,9 @@ export async function tryZoom(db: SupabaseClient, client: ZoomClient | null, id:
   const controller = new AbortController();
   const { signal } = controller;
   async function run(register: ZoomClient) {
-    const claim = await db.rpc("claim_live_zoom", { p_id: id }).abortSignal(signal).maybeSingle<Claim>();
+    const lookup = (name: string) => db.rpc(name, { p_id: id }).abortSignal(signal).maybeSingle<Claim>();
+    let claim = await lookup("claim_live_zoom");
+    if (!claim.error && !claim.data && kaiLiveEnabled()) claim = await lookup("kai_claim_live_zoom");
     if (claim.error) return "error" as const;
     if (!claim.data) return "empty" as const;
     const { id: seat, lease } = claim.data;

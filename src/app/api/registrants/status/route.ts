@@ -1,4 +1,5 @@
-import { AILG_LIVE, liveEventsEnabled, liveJoinUrl, liveOff, liveSession } from "@/lib/live-events";
+import { AILG_LIVE, KAI_LIVE, liveEventsEnabled, liveJoinUrl, liveOff, liveSession, signupEvent } from "@/lib/live-events";
+import { roomEvent } from "@/lib/events";
 import { bearerOk } from "@/lib/purchases";
 import { db } from "@/lib/db";
 import { TOKEN_RE } from "@/lib/registrants";
@@ -27,19 +28,22 @@ export async function GET(request: Request) {
   if (!reg.error && !reg.data && !TOKEN_RE.test(token) && liveEventsEnabled()) {
     const alias = await db().from("live_registration_aliases").select("registrant_id").eq("site_registration_id", rid.toLowerCase()).maybeSingle();
     if (alias.data) {
-      reg = await base().eq("id", alias.data.registrant_id).eq("event.slug", AILG_LIVE).maybeSingle();
+      const seat = base().eq("id", alias.data.registrant_id);
+      reg = await (signupEvent(KAI_LIVE) ? seat.in("event.slug", [AILG_LIVE, KAI_LIVE]) : seat.eq("event.slug", AILG_LIVE)).maybeSingle();
       if (reg.data) reg.data.site_registration_id = rid.toLowerCase();
     }
   }
   if (reg.error || !reg.data) return Response.json({ error: "Not found" }, { status: 404 });
   const event = reg.data.event as unknown as { slug: string };
   let extra = {};
-  if (event.slug === AILG_LIVE) {
+  const slug = signupEvent(event.slug);
+  if (!slug && !roomEvent(event)) return Response.json({ error: "Not found" }, { status: 404 });
+  if (slug) {
     if (!liveEventsEnabled()) return liveOff();
-    const session = await liveSession(db(), { date: reg.data.session_date }).catch(() => null);
+    const session = await liveSession(db(), { event: slug, date: reg.data.session_date }).catch(() => null);
     if (!session) return Response.json({ error: "Not found" }, { status: 404 });
     const { title, short_name, session_start_iso } = session.details;
-    extra = { event: AILG_LIVE, title, short_name, session_start_iso, join_url: liveJoinUrl(reg.data.token) };
+    extra = { event: slug, title, short_name, session_start_iso, join_url: liveJoinUrl(reg.data.token) };
   }
   const att = await db().from("attendance").select("seconds_watched").eq("registrant_id", reg.data.id).eq("kind", "live");
   const seconds = (att.data ?? []).reduce((s, a) => s + ((a.seconds_watched as number) ?? 0), 0);
