@@ -72,7 +72,7 @@ export default async function JoinPage({ params, searchParams }: { params: Promi
   }
   const team = sp.at ? Boolean(await getTeamMember().catch(() => null)) : false;
   // A client's own device under a new email (Brishen, Oct 28: walled on gmail, back through Skool on icloud from the same Mac and address): the same bland 404, this request only.
-  if (!team && !scanner && (await walledDevice(ip, ua).catch(() => false))) {
+  if (!team && !scanner && (await walledDevice(ip, ua, r.phone).catch(() => false))) {
     after(async () => {
       // Its own outcome: a "walled" row under this new seat would make the device look shared and let them in next time.
       await logClick({ path: "j", outcome: "walled_device", token, registrantId: r.id, eventId: r.event_id, sessionDate: r.session_date, src: typeof sp.src === "string" ? sp.src : null, userAgent: ua, bot: scanner, ip });
