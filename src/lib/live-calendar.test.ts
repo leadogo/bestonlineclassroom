@@ -32,15 +32,20 @@ test("one 75-minute event for the next date across EST, a reseat and EDT", async
     assert.match(q.get("session_date")!, /^gte\./);
     const floor = q.get("session_date")!.slice(4);
     const cutoff = Date.parse(q.get("starts_at")!.slice(3));
-    return Response.json(schedule.filter(s => s.session_date >= floor && Date.parse(s.starts_at) > cutoff).slice(0, 1));
+    const now = Date.parse(q.get("ends_at")!.slice(3));
+    return Response.json(schedule.filter(s => s.session_date >= floor && Date.parse(s.starts_at) > cutoff &&
+      Date.parse(s.starts_at) + 120 * 60_000 > now).slice(0, 1));
   } } });
   const seat = { event_id: "live", session_date: "2027-01-05" };
   const reseated = await nextCalendarSession(db, { ...seat, session_date: "2027-01-19" }, new Date("2026-12-28"));
   assert.deepEqual(reseated, schedule[1]);
-  for (const [index, now] of ["2026-12-28T00:00:00Z", ...schedule.map(s => s.starts_at)].entries()) {
-    const next = await nextCalendarSession(db, seat, new Date(now));
-    assert.deepEqual(next, schedule[index] ?? null);
-    if (!next) continue;
+  assert.deepEqual(await nextCalendarSession(db, seat, new Date("2026-12-28")), schedule[0]);
+  for (const [index, sessionDate] of schedule.entries()) {
+    const at = (seconds: number) => nextCalendarSession(db, seat, new Date(Date.parse(sessionDate.starts_at) + seconds * 1000));
+    assert.deepEqual(await at(0), sessionDate);
+    const next = await at(75 * 60 - 1);
+    assert.deepEqual(next, sessionDate);
+    assert.deepEqual(await at(75 * 60), schedule[index + 1] ?? null);
     const [, , start, end] = dates[index];
     const file = calendarFile(next, session.short_name, code);
     for (const line of file.split("\r\n")) assert.ok(Buffer.byteLength(line) <= 75);

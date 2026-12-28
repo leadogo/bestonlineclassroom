@@ -14,12 +14,15 @@ export function deviceCalendar(agent: string) {
 }
 
 type Session = { starts_at: string; session_date: string };
+const CALENDAR_MS = 75 * 60_000;
 
-// Read only the next eligible date. Only a human join can reseat an old link.
+// Keep tonight while the calendar event is running. The Zoom room can
+// stay open longer than the 75 minutes on the invite.
 export async function nextCalendarSession(db: SupabaseClient, seat: { event_id: string; session_date: string }, now = new Date()) {
   const { data, error } = await db.from("live_sessions")
     .select("session_date, starts_at").eq("event_id", seat.event_id)
-    .gte("session_date", seat.session_date).gt("starts_at", now.toISOString())
+    .gte("session_date", seat.session_date).gt("ends_at", now.toISOString())
+    .gt("starts_at", new Date(now.getTime() - CALENDAR_MS).toISOString())
     .neq("status", "Vacation").order("starts_at").order("session_date").limit(1).maybeSingle<Session>();
   if (error) throw new Error("Calendar unavailable");
   return data;
@@ -29,7 +32,7 @@ function calendarEntry(session: Session, title: string, code: string) {
   const url = liveJoinUrl(code);
   const start = new Date(session.starts_at);
   return {
-    title, url, start, end: new Date(start.getTime() + 75 * 60_000),
+    title, url, start, end: new Date(start.getTime() + CALENDAR_MS),
     description: "Your private link to join the training: " + url,
     uid: code + "-" + session.session_date + "@join.bookmoreshowings.com",
   };
