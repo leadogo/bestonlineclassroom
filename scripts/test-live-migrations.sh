@@ -309,3 +309,26 @@ wait "$second"
 [[ $(cat "$dir/a" "$dir/b") == 1 ]]
 if sql -f supabase/migrations/076_kaitlyn_zoom.rollback.sql 2>"$dir/guard"; then exit 1; fi
 grep -q 'Reconcile bots' "$dir/guard"
+
+apply_migration 077_kaitlyn_chat.sql
+sql -f supabase/migrations/077_kaitlyn_chat.rollback.sql
+apply_migration 077_kaitlyn_chat.sql
+bot=$(sql -Atc "update live_sessions set kaitlyn_bot_id=gen_random_uuid(), zoom_starts_at=now(), zoom_ends_at=now()+interval '1 hour'
+  where session_date='2027-01-05' and event_id=(select id from events where slug='ailg-l') returning kaitlyn_bot_id")
+[[ $(sql -Atc "select has_function_privilege('anon','claim_kaitlyn_message(uuid,text,bigint)','execute')") == f ]]
+[[ $(sql -Atc "select claim_kaitlyn_message('$bot','a',1)") == ailg-l ]]
+[[ $(sql -Atc "select claim_kaitlyn_message('$bot','a',1) is null") == t ]]
+[[ $(sql -Atc "select claim_kaitlyn_message('$bot','b',2)") == ailg-l ]]
+sql -Atc "select reserve_kaitlyn_reply('$bot','a')" >"$dir/a" & first=$!
+sql -Atc "select reserve_kaitlyn_reply('$bot','b')" >"$dir/b" & second=$!
+wait "$first"
+wait "$second"
+[[ $(cat "$dir/a" "$dir/b" | sort | tr -d '\n') == ft ]]
+sql -c "update kaitlyn_zoom_messages set reserved_at=now()-interval '15 seconds' where bot_id='$bot' and reserved_at is not null"
+[[ $(sql -Atc "select claim_kaitlyn_message('$bot','c',participant) from kaitlyn_zoom_messages where reserved_at is not null") == ailg-l ]]
+[[ $(sql -Atc "select reserve_kaitlyn_reply('$bot','c')") == f ]]
+sql -c "update live_sessions set kaitlyn_stopped=true where kaitlyn_bot_id='$bot'"
+[[ $(sql -Atc "select claim_kaitlyn_message('$bot','d',3) is null") == t ]]
+[[ $(sql -Atc "select reserve_kaitlyn_reply('$bot',message_id) from kaitlyn_zoom_messages where participant<> (select participant from kaitlyn_zoom_messages where reserved_at is not null)") == f ]]
+if sql -f supabase/migrations/077_kaitlyn_chat.rollback.sql 2>"$dir/guard"; then exit 1; fi
+grep -q 'Archive Zoom message' "$dir/guard"

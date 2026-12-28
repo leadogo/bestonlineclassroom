@@ -3,6 +3,13 @@ import { UUID_RE } from "./registrants.ts";
 
 export type Env = Record<string, string | undefined>;
 
+export function signingKey(env: Env) {
+  const secret = env.RECALL_WEBHOOK_SECRET ?? "";
+  if (!/^whsec_[A-Za-z0-9+/]+={0,2}$/.test(secret)) return null;
+  const bytes = Buffer.from(secret.slice(6), "base64");
+  return bytes.length >= 16 ? bytes : null;
+}
+
 export function recallReady(env: Env, remove = false) {
   return (remove || env.kaitlyn_zoom_enabled === "1") && !!env.RECALL_API_KEY?.trim()
     && /^(us-east-1|us-west-2|eu-central-1|ap-northeast-1)$/.test(env.RECALL_REGION ?? "us-east-1");
@@ -36,9 +43,15 @@ export function recall(env: Env, send = fetch) {
       if (url.protocol !== "https:" || !/(^|\.)zoom\.us$/.test(url.hostname) || url.username || url.password
         || !["/w/" + webinar, "/j/" + webinar].includes(url.pathname) || !url.searchParams.get("tk")
         || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.RECALL_ZOOM_EMAIL ?? "")) throw Error("Missing panelist invitation");
+      const endpoint = new URL("/api/webhooks/recall", env.NEXT_PUBLIC_APP_URL ?? "https://bestonlineclassroom.com");
+      if (!signingKey(env) || endpoint.protocol !== "https:" || endpoint.username || endpoint.password
+        || !/^\d+\.\d+$/.test(env.KAITLYN_ZOOM_DESK_TS ?? "")) throw Error("Zoom chat not configured");
       const payload = {
         meeting_url: url.href, bot_name: "Kaitlyn", zoom: { user_email: env.RECALL_ZOOM_EMAIL },
-        recording_config: null,
+        recording_config: {
+          participant_events: {}, retention: null, video_mixed_mp4: null,
+          realtime_endpoints: [{ type: "webhook", url: endpoint.href, events: ["participant_events.chat_message"] }],
+        },
       };
       return async () => {
         const result = await request("", "POST", payload);
