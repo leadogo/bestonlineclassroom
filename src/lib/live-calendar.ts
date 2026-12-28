@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { buildInvite, stamp } from "./ics.ts";
-import { liveJoinUrl } from "./live-events.ts";
+import { buildCalendar, buildInvite, stamp } from "./ics.ts";
+import { liveJoinUrl, type ChallengePair } from "./live-events.ts";
 
 export const providers = { google: "Google", outlook: "Outlook", apple: "Apple", ics: "ICS" } as const;
 export type Provider = keyof typeof providers;
@@ -53,6 +53,14 @@ export function nextCalendarUrl(session: Session, title: string, code: string, p
 
 export function calendarFile(session: Session, title: string, code: string) {
   return buildInvite(calendarEntry(session, title, code));
+}
+
+export function challengeCalendar(pair: ChallengePair, code: string) {
+  return buildCalendar([[pair.starts_at, pair.ends_at], [pair.day2_start, pair.day2_end]].map(([start, end], i) => ({
+    ...calendarEntry({ starts_at: start, session_date: pair.seat_date + "-" + (i + 1) },
+      pair.short_name + (i ? " • Day 2 • AI Day" : " • Day 1 • AI Appointments"), code),
+    end: new Date(end),
+  })));
 }
 
 export type CalendarTap = { at: string; src: string | null };

@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
-import { KAI_LIVE } from "@/lib/live-events";
-import { calendarFile, deviceCalendar, isProvider, nextCalendarSession, nextCalendarUrl } from "@/lib/live-calendar";
+import { CHALLENGE, challengePair, KAI_LIVE } from "@/lib/live-events";
+import { calendarFile, challengeCalendar, deviceCalendar, isProvider, nextCalendarSession, nextCalendarUrl } from "@/lib/live-calendar";
 import { joinMessage, linkSeat, linkUnavailable, privateHeaders } from "@/lib/live-links";
 
 export async function GET(request: Request, { params }: { params: Promise<{ code: string; provider?: string[] }> }) {
@@ -12,7 +12,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ code
   try {
     const seat = await linkSeat(db(), code);
     if (!seat) return joinMessage("invalid");
-    const session = await nextCalendarSession(db(), seat);
+    const pair = seat.event === CHALLENGE ? await challengePair(db(), seat.session_date) : null;
+    if (seat.event === CHALLENGE && (!pair || Date.parse(pair.day2_end) <= Date.now())) return joinMessage("ended", seat.event);
+    const session = pair ? seat : await nextCalendarSession(db(), seat);
     if (!session) return joinMessage("next", seat.event);
     // Count the button request. The provider doesn't report whether the person saves the event.
     const tap = await db().from("link_clicks").insert({
@@ -20,12 +22,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ code
       session_date: seat.session_date, registrant_id: seat.seat_id,
     }).abortSignal(AbortSignal.timeout(1200));
     if (tap.error) console.error("[live] calendar count unavailable");
-    if (provider === "google" || provider === "outlook") {
+    if (!pair && (provider === "google" || provider === "outlook")) {
       const location = nextCalendarUrl(session, seat.short_name, code, provider);
       return new Response(null, { status: 302, headers: { ...privateHeaders, Location: location } });
     }
-    const filename = seat.event === KAI_LIVE ? "katherine-ai-live.ics" : "ai-appointments-live.ics";
-    return new Response(calendarFile(session, seat.short_name, code), { headers: {
+    const filename = pair ? "challenge.ics" : seat.event === KAI_LIVE ? "katherine-ai-live.ics" : "ai-appointments-live.ics";
+    return new Response(pair ? challengeCalendar(pair, code) : calendarFile(session, seat.short_name, code), { headers: {
       ...privateHeaders, "Content-Type": "text/calendar; charset=utf-8",
       "Content-Disposition": (provider === "apple" ? "inline" : "attachment") + '; filename="' + filename + '"',
     } });

@@ -1,4 +1,4 @@
-import { AILG_LIVE, KAI_LIVE, liveEventsEnabled, liveJoinUrl, liveOff, liveSession, signupEvent } from "@/lib/live-events";
+import { AILG_LIVE, CHALLENGE, KAI_LIVE, liveEventsEnabled, liveJoinUrl, liveOff, liveSession, signupEvent } from "@/lib/live-events";
 import { roomEvent } from "@/lib/events";
 import { bearerOk } from "@/lib/purchases";
 import { db } from "@/lib/db";
@@ -29,7 +29,8 @@ export async function GET(request: Request) {
     const alias = await db().from("live_registration_aliases").select("registrant_id").eq("site_registration_id", rid.toLowerCase()).maybeSingle();
     if (alias.data) {
       const seat = base().eq("id", alias.data.registrant_id);
-      reg = await (signupEvent(KAI_LIVE) ? seat.in("event.slug", [AILG_LIVE, KAI_LIVE]) : seat.eq("event.slug", AILG_LIVE)).maybeSingle();
+      const allowed = [AILG_LIVE, KAI_LIVE, CHALLENGE].filter(slug => signupEvent(slug));
+      reg = await (allowed.length > 1 ? seat.in("event.slug", allowed) : seat.eq("event.slug", AILG_LIVE)).maybeSingle();
       if (reg.data) reg.data.site_registration_id = rid.toLowerCase();
     }
   }
@@ -43,7 +44,7 @@ export async function GET(request: Request) {
     const session = await liveSession(db(), { event: slug, date: reg.data.session_date }).catch(() => null);
     if (!session) return Response.json({ error: "Not found" }, { status: 404 });
     const { title, short_name, session_start_iso } = session.details;
-    extra = { event: slug, title, short_name, session_start_iso, join_url: liveJoinUrl(reg.data.token) };
+    extra = { ...(slug === CHALLENGE ? session.details : {}), event: slug, title, short_name, session_start_iso, join_url: liveJoinUrl(reg.data.token) };
   }
   const att = await db().from("attendance").select("seconds_watched").eq("registrant_id", reg.data.id).eq("kind", "live");
   const seconds = (att.data ?? []).reduce((s, a) => s + ((a.seconds_watched as number) ?? 0), 0);
