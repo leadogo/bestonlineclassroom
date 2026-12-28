@@ -19,17 +19,17 @@ test("join host denies the classroom and APIs before rendering", () => {
   for (const host of [join, join.toUpperCase() + ":443", join + "."]) {
     for (const path of ["/admin", "/admin/team", "/mod", "/mod/ailg-r", "/login", "/login/verify", "/api",
       "/api/register", "/api/bookings", "/j/abcdefghjkmn", "/w/ailg-r", "/replay/abcdefghjkmn", "/book",
-      "/book/other", "/book/ailg-live/more", "/_next/image?url=/admin", "/anything", "/fast-start-bms-logo.png"]) {
+      "/book/other", "/book/challenge/more", "/book/ailg-live/more", "/_next/image?url=/admin", "/anything", "/fast-start-bms-logo.png"]) {
       assert.equal(request(host, path)?.status, 404, host + path);
     }
-    for (const path of ["/", "/abcdefghjkmn", "/book/ailg-live", "/api/register"]) {
+    for (const path of ["/", "/abcdefghjkmn", "/book/ailg-live", "/book/challenge", "/api/register"]) {
       assert.equal(request(host, path, "POST")?.status, 404);
     }
   }
 });
 
 test("join host passes only the landing page, personal link, booking page and their assets", () => {
-  for (const path of ["/", "/abcdefghjkmn", "/book/ailg-live?utm_content=qr", "/_next/static/chunks/app.js", "/icon.png"]) {
+  for (const path of ["/", "/abcdefghjkmn", "/book/ailg-live?utm_content=qr", "/book/challenge?utm_term=d2", "/_next/static/chunks/app.js", "/icon.png"]) {
     assert.equal(request(join, path), undefined);
     assert.equal(request(join, path, "HEAD"), undefined);
   }

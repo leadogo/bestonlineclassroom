@@ -44,7 +44,7 @@ jobs:
       - name: Test personal links, calendar buttons and recovery against local fixtures
         timeout-minutes: 2
         run: node scripts/test-live-links.mjs
-      - name: Verify the public AILG booking widget with intercepted iClosed
+      - name: Verify the public AILG and Challenge booking widgets with intercepted iClosed
         timeout-minutes: 3
         run: |
           node_modules/.bin/next start -H 127.0.0.1 -p 3192 &
@@ -52,3 +52,4 @@ jobs:
           trap 'kill "$server"' EXIT
           curl -fsS --retry 15 --retry-connrefused --retry-delay 1 -H 'Host: join.bookmoreshowings.com' http://127.0.0.1:3192/book/ailg-live -o /dev/null
           node scripts/test-ailg-booking.mts 3192
+          node scripts/test-ailg-booking.mts 3192 challenge

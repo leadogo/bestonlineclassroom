@@ -92,7 +92,16 @@ const fixture = http.createServer(async (request, response) => {
     case "reminder_sends":
       assert.equal(request.method, "GET");
       return send([]);
+    case "bookings": {
+      const row = JSON.parse(text);
+      assert.equal(q.get("on_conflict"), "source,external_id");
+      assert.equal(row.event_id, "challenge");
+      assert.equal(row.registrant_id, "seat-" + row.session_date);
+      return send([]);
+    }
     case "events":
+      if (q.get("slug") === "eq.challenge" && q.get("join_mode") === "eq.zoom") return send([{ id: "challenge" }]);
+      if (["eq.ailg-l", "eq.kai-live"].includes(q.get("slug"))) return send([{ slug: q.get("slug").slice(3), join_mode: "zoom" }]);
       if (q.get("id") === "eq.encore") return send([encore]);
       if (q.get("id") === "eq.live") return send([{ slug: "ailg-l" }]);
       if (q.get("id") === "eq.rec") return send([{ slug: "ailg-r" }]);
@@ -101,6 +110,10 @@ const fixture = http.createServer(async (request, response) => {
       // The Zoom rows must stay outside recorded jobs. Include the encore for both outreach sweeps.
       return send([...(includeEncore ? [encore] : []), ...["ailg-l", "kai-live", "challenge", "future"].map(slug => ({ slug, join_mode: "zoom", timezone: "invalid" }))]);
     case "live_sessions":
+      if (q.get("event_id") === "eq.challenge" && q.get("select") === "session_date,session") {
+        return send([{ session_date: "2027-01-12", session: "d2", starts_at: pair.day2_start },
+          { session_date: pair.seat_date, session: "d1", starts_at: pair.starts_at }]);
+      }
       if (q.get("select")?.includes("kaitlyn_stopped")) return send([]);
       if (q.get("select") === "ends_at,recording_url") {
         assert.equal(q.get("event_id"), "eq.live");
@@ -175,6 +188,10 @@ const fixture = http.createServer(async (request, response) => {
       assert.equal(q.get("event_id"), "eq.encore");
       return send([]);
     case "registrants":
+      if (q.get("event_id") === "eq.challenge" && q.has("session_date") && q.get("select") === "id") {
+        assert.equal(q.get("email"), "eq." + person.email);
+        return send([{ id: "seat-" + q.get("session_date").slice(3) }]);
+      }
       if (request.method === "POST") {
         const guest = JSON.parse(text);
         assert.equal(guest.event_id, "encore");
@@ -281,6 +298,22 @@ async function testRoutes() {
       await call(path, body, 401, false);
     }
     assert.deepEqual(requests, []);
+    await call("bookings", { event: "challenge" }, 401, false);
+    await call("bookings", { event: "challenge" }, 400);
+    for (const [booked_at, expected] of [["2026-12-29T01:00:00Z", "d1"], ["2027-01-13T01:00:00Z", "d2"]]) {
+      const entry = { external_id: "test", email: person.email, booked_at };
+      const result = JSON.parse(await call("bookings", { event: "challenge", bookings: [entry] }));
+      assert.equal(result.results[0].utm_term, expected);
+    }
+    for (const event of ["ailg-l", "kai-live"]) await call("bookings", { event, bookings: [] }, 404);
+    for (const day of [1, 2]) {
+      const entry = { external_id: "call-" + day, email: person.email, booked_at: "2027-01-13T01:00:00Z", utm_term: "d" + day };
+      const result = JSON.parse(await call("bookings", { event: "challenge", bookings: [entry] }));
+      assert.equal(result.matched, 1);
+      assert.deepEqual(result.results[0], { external_id: entry.external_id, session_date: "2027-01-1" + day, matched: true,
+        status: "scheduled", event_key: "challenge", utm_term: "d" + day, label: "Challenge · Day " + day });
+    }
+    requests.length = 0;
     await call("webhooks/recall", { event: "participant_events.chat_message" }, 503);
     assert.equal(JSON.parse(await call("cron/kaitlyn-zoom")).checked, 0);
     await call("cron/live-directory", null, 503);

@@ -4,6 +4,7 @@ import { botReady, canPreview, canRemove, controlSession, trigger, inWindow, loa
 import { AILG_LIVE, CHALLENGE, KAI_LIVE, liveJoinUrl, type LiveSlug } from "./live-events.ts";
 import { recall, postOnce } from "./recall.ts";
 import { controlPitch, joinField, pitchMessage } from "./live-pitch.ts";
+import { postLink } from "./zoom-desk.ts";
 import { TOKEN_RE } from "./registrants.ts";
 import { toE164 } from "./sms-opt-out.ts";
 
@@ -58,7 +59,7 @@ export async function tagSender(action: Send, env: Env, api = acApiWithStatus, s
   };
 }
 
-type Providers = { sender: typeof tagSender; bot: typeof kaitlyn };
+type Providers = { sender: typeof tagSender; bot: typeof kaitlyn; send?: typeof fetch };
 const providers: Providers = { sender: tagSender, bot: kaitlyn };
 
 async function finish(db: SupabaseClient, id: string, chat: Chat) {
@@ -71,8 +72,14 @@ export async function runPress(db: SupabaseClient, actor: Actor | null, event: s
   env: Env = process.env, provider = providers, clock = () => new Date()) {
   const permitted = op === "remove" ? canRemove : canPreview;
   if (!actor || !date || !permitted(actor.role, event, date)) return "Access denied.";
-  if (event === CHALLENGE && op !== "remove") return "Access denied.";
   const now = clock();
+  // Challenge has no AC audience. Recheck the confirmed message, session,
+  // bot presence and live send switch via the same one-post Zoom desk path.
+  if (event === CHALLENGE && op !== "remove") {
+    if (op !== "booking") return "Individual sends are paused.";
+    if (confirmed?.count !== 1) return "Confirm the Zoom message first.";
+    return postLink(db, actor.role, event, date, "pitch", confirmed.scope, env, now, provider.send);
+  }
   const action = op === "retryBooking" ? "booking" : op === "retryRejoin" ? "rejoin" : op;
   const chatOnly = action === "booking" && controlPitch(event, env).chatOnly;
   const claim = async (eventId: string, feed: string, seats: Recipient[], bot: string | null) => {

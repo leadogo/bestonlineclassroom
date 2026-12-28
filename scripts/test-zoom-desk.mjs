@@ -15,7 +15,7 @@ const cookies = [
   { name: "sb-127-auth-token", value: "base64-" + Buffer.from(JSON.stringify(session)).toString("base64url"), url: local },
   { name: "bc_device", value: device + "." + createHmac("sha256", "fixture").update(device).digest("hex").slice(0,32), url: local },
 ];
-let present, ended;
+let present, ended, challengeDay;
 const fixture = createServer((req, res) => {
   const u = new URL(req.url, local), name = u.pathname.split("/").pop();
   res.setHeader("Content-Type", "application/json");
@@ -25,7 +25,8 @@ const fixture = createServer((req, res) => {
   if (name === "trusted_devices") return send([{ device_id: device }]);
   assert.equal(req.method, "GET");
   if (Number(u.searchParams.get("offset"))) return send([]);
-  if (name === "live_sessions") return send([{ event_id: "live", session_date: "2027-01-05", status: "On",
+  if (name === "live_sessions") return send([{ event_id: "live", session_date: challengeDay ? "2027-01-1" + challengeDay : "2027-01-05", status: "On",
+    session: challengeDay ? "d" + challengeDay : null,
     starts_at: new Date(Date.now() - 10800000), ends_at: new Date(Date.now() + (ended ? -7200000 : 3600000)),
     kaitlyn_bot_id: admin.id, kaitlyn_present: present, kaitlyn_checked_at: new Date() }]);
   if (name === "kaitlyn_zoom_posts") return send([{ posted_at: new Date(), message: "Yes, registrants get it by email tomorrow morning." }]);
@@ -37,7 +38,7 @@ const browser = await chromium.launch({ channel: "chrome" });
 const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "35488"], {
   stdio: "inherit", env: { PATH: process.env.PATH, DEVICE_SECRET: "fixture", NEXT_TELEMETRY_DISABLED: "1",
     NEXT_PUBLIC_SUPABASE_URL: base, SUPABASE_URL: base, NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture", SUPABASE_SERVICE_ROLE_KEY: "fixture",
-    RECALL_API_KEY: "fixture" },
+    RECALL_API_KEY: "fixture", live_sends_enabled: "1" },
 });
 const exit = once(server, "exit");
 try {
@@ -59,6 +60,22 @@ try {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/" + width + "-" + state + ".png", fullPage: true });
     }
+    ended = false;
+    present = true;
+    for (challengeDay of [1, 2]) {
+      await page.goto(local + "/admin/live/challenge?date=2027-01-1" + challengeDay, { waitUntil: "networkidle" });
+      const button = page.getByRole("button", { name: "Send booking link · Zoom only" });
+      assert.equal(await page.locator("input[readonly]").inputValue(), "https://join.bookmoreshowings.com/book/challenge?utm_content=chat&utm_term=d" + challengeDay);
+      const message = new Promise(resolve => page.once("dialog", async dialog => {
+        resolve(dialog.message());
+        await dialog.dismiss(); // no provider call
+      }));
+      await button.click({ timeout: 3000 });
+      assert.equal(await message, "Post to everyone in Zoom chat?\n\nHere’s the link to book your call: https://join.bookmoreshowings.com/book/challenge?utm_content=chat&utm_term=d" + challengeDay);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/desk-" + width + "-d" + challengeDay + ".png", fullPage: true });
+    }
+    challengeDay = null;
     await page.close();
   }
 } finally {
