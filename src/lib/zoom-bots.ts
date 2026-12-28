@@ -31,19 +31,19 @@ export async function runZoomBots(env: Env = process.env, connect = db, send = f
     const update = (values: object) => store.from("live_sessions").update(values)
       .eq("event_id", row.event_id).eq("session_date", row.session_date).neq("status", "Vacation").eq("kaitlyn_stopped", false);
     let id = row.kaitlyn_bot_id;
-    if (!id && !row.kaitlyn_claimed_at) {
-      const claim = await update({ kaitlyn_claimed_at: at }).is("kaitlyn_claimed_at", null).is("kaitlyn_bot_id", null)
-        .or(`zoom_starts_at.lte.${until.toISOString()},and(zoom_starts_at.is.null,starts_at.lte.${until.toISOString()})`).select("event_id");
-      if (claim.error) throw Error("Zoom reservation failed");
-      if (!claim.data.length) return;
-    } else if (!id && now - Date.parse(row.kaitlyn_claimed_at!) < 60_000) return;
-    checked++;
+    if (!id && row.kaitlyn_claimed_at && now - Date.parse(row.kaitlyn_claimed_at) < 60_000) return;
     let present: boolean | null = false;
     try {
       const api = recall(env, send);
       if (!id) {
         if (row.kaitlyn_claimed_at) throw Error("Unconfirmed join");
-        id = await api.join(webinar);
+        // Invalid configuration can be corrected on the next minute tick. Only claim just before sending.
+        const create = api.prepareJoin(webinar);
+        const claim = await update({ kaitlyn_claimed_at: at }).is("kaitlyn_claimed_at", null).is("kaitlyn_bot_id", null)
+          .or(`zoom_starts_at.lte.${until.toISOString()},and(zoom_starts_at.is.null,starts_at.lte.${until.toISOString()})`).select("event_id");
+        if (claim.error) throw Error("Zoom reservation failed");
+        if (!claim.data.length) return;
+        id = await create();
         const saved = await update({ kaitlyn_bot_id: id }).is("kaitlyn_bot_id", null).select("event_id");
         if (!saved.data?.length) {
           await api.leave(id);
@@ -54,6 +54,7 @@ export async function runZoomBots(env: Env = process.env, connect = db, send = f
       if (code === "in_call_recording" || code === "in_call_not_recording") present = true;
       else if (now < start && ["ready", "joining_call", "in_waiting_room"].includes(code ?? "")) present = null;
     } catch { /* A failed lookup must clear green. Never retry an ambiguous create. */ }
+    checked++;
     const state = await update({ kaitlyn_present: present, kaitlyn_checked_at: at, ...(present ? { kaitlyn_alerted: false } : {}) });
     if (state.error) throw Error("Cannot save Zoom status");
     if (present !== false) return;

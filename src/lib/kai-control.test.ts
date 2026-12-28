@@ -31,6 +31,11 @@ function fixture() {
     const table = pathname.split("/").at(-1)!;
     calls.push(table);
     if (q.has("offset") && q.get("offset") !== "0") return Response.json([]);
+    if (table === "kaitlyn_zoom_posts") return Response.json([]);
+    if (table === "live_sessions" && init?.method === "PATCH") {
+      assert.equal(q.get("kaitlyn_bot_id"), "eq." + bot);
+      return Response.json([{ event_id: "kai" }]);
+    }
     if (table === "live_sessions") {
       assert.equal(q.get("event.slug"), "eq.kai-live");
       assert.equal(q.get("session_date"), "eq." + day);
@@ -61,11 +66,11 @@ function fixture() {
   const read = (env: Env = paused, second = 300) => loadControl(db, day, optOuts, at(second), env, "kai-live");
   const press = (key: Confirmation | null, env: Env = paused, op: Operation | "remove" = "booking", second = 300) =>
     runPress(db, { id: "admin", role: "admin" }, "kai-live", day, op, key, optOuts, job => jobs.push(job), env, {
-      bot: (id, remove, flags, _, event) => kaitlyn(id, remove, flags, async (url, init) => {
+      bot: (id, remove, flags, store, event) => kaitlyn(id, remove, flags, store, event, async (url, init) => {
         assert.ok(String(url).includes(bot));
         chats.push(remove ? "removed" : JSON.parse(String(init?.body)).message);
         return new Response(null);
-      }, event),
+      }),
       sender: async (action, flags, _api, _signal, event) => {
         assert.equal(event, "kai-live");
         return async (seat, allowed) => {

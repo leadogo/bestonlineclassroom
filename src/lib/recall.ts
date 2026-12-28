@@ -3,18 +3,21 @@ import { UUID_RE } from "./registrants.ts";
 
 export type Env = Record<string, string | undefined>;
 
-export function recallReady(env: Env) {
-  return env.kaitlyn_zoom_enabled === "1" && !!env.RECALL_API_KEY?.trim()
+export function recallReady(env: Env, remove = false) {
+  return (remove || env.kaitlyn_zoom_enabled === "1") && !!env.RECALL_API_KEY?.trim()
     && /^(us-east-1|us-west-2|eu-central-1|ap-northeast-1)$/.test(env.RECALL_REGION ?? "us-east-1");
 }
 
 export function recall(env: Env, send = fetch) {
   const simulated = send !== fetch;
-  if (!recallReady(env) || (simulated && (process.env.NODE_ENV === "production" || env.NODE_ENV === "production"))
-    || (!simulated && (process.env.CI || process.env.NODE_TEST_CONTEXT || process.env.NODE_ENV === "test"))) {
+  const testing = process.env.NODE_TEST_CONTEXT || process.env.NODE_ENV === "test" || process.env.GITHUB_ACTIONS
+    || (process.env.CI && process.env.VERCEL_ENV !== "production");
+  if (!recallReady(env, true) || (simulated && (process.env.NODE_ENV === "production" || env.NODE_ENV === "production"))
+    || (!simulated && testing)) {
     throw Error("Recall unavailable");
   }
   const request = async (path: string, method: string, body?: object) => {
+    if (env.kaitlyn_zoom_enabled !== "1" && !path.endsWith("/leave_call/")) throw Error("Recall disabled");
     const response = await send(`https://${env.RECALL_REGION ?? "us-east-1"}.recall.ai/api/v1/bot/${path}`, {
       method, redirect: "error", signal: AbortSignal.timeout(5000), cache: "no-store",
       headers: { Authorization: "Token " + env.RECALL_API_KEY, "Content-Type": "application/json" },
@@ -28,18 +31,21 @@ export function recall(env: Env, send = fetch) {
     return id + "/";
   }
   return {
-    async join(webinar: string) {
+    prepareJoin(webinar: string) {
       const url = new URL(JSON.parse(env.RECALL_PANELIST_URLS ?? "{}")[webinar]);
       if (url.protocol !== "https:" || !/(^|\.)zoom\.us$/.test(url.hostname) || url.username || url.password
         || !["/w/" + webinar, "/j/" + webinar].includes(url.pathname) || !url.searchParams.get("tk")
-        || !env.RECALL_ZOOM_EMAIL) throw Error("Missing panelist invitation");
-      const result = await request("", "POST", {
+        || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.RECALL_ZOOM_EMAIL ?? "")) throw Error("Missing panelist invitation");
+      const payload = {
         meeting_url: url.href, bot_name: "Kaitlyn", zoom: { user_email: env.RECALL_ZOOM_EMAIL },
         recording_config: null,
-      });
-      const { id } = await result.json();
-      if (typeof id !== "string" || !UUID_RE.test(id)) throw Error("Invalid bot");
-      return id;
+      };
+      return async () => {
+        const result = await request("", "POST", payload);
+        const { id } = await result.json();
+        if (typeof id !== "string" || !UUID_RE.test(id)) throw Error("Invalid bot");
+        return id;
+      };
     },
     async status(id: string) {
       const result = await (await request(path(id), "GET")).json();

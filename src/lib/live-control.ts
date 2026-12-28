@@ -21,12 +21,16 @@ type Occurrence = {
   kaitlyn_bot_id: string | null; status?: string; zoom_starts_at?: string | null; zoom_ends_at?: string | null;
 };
 
-export function canPreview(role: string | undefined, event: string, date: unknown, env: Env = process.env): event is LiveSlug {
+export function canRemove(role: string | undefined, event: string, date: unknown, env: Env = process.env): event is LiveSlug {
   if (role !== "admin" || !liveEventsEnabled(env) || env.live_control_enabled !== "1") return false;
   if (event !== AILG_LIVE && !(event === CHALLENGE && env.challenge_live_enabled === "1") && !(event === KAI_LIVE && kaiControlEnabled(env))) return false;
   if (date === undefined) return true;
   return typeof date === "string" && /^\d{4}-\d\d-\d\d$/.test(date) && Number.isFinite(Date.parse(date))
     && new Date(date).toISOString().slice(0, 10) === date;
+}
+
+export function canPreview(role: string | undefined, event: string, date: unknown, env: Env = process.env): event is LiveSlug {
+  return canRemove(role, event, date, env) && (event !== CHALLENGE || env.kaitlyn_zoom_enabled === "1");
 }
 
 // The desk follows Zoom even when the advertised time moves. Keep the session
@@ -91,8 +95,8 @@ export function trigger(action: Send, env: Env, event: LiveSlug = AILG_LIVE) {
   return tag && /^ailg-l_[a-z0-9_-]+$/.test(tag) && !["ailg-l_pitch", "ailg-l_registered"].includes(tag) ? tag : null;
 }
 
-export function botReady(bot: string | null, env: Env) {
-  return !!bot && UUID_RE.test(bot) && recallReady(env);
+export function botReady(bot: string | null, env: Env, remove = false) {
+  return !!bot && UUID_RE.test(bot) && recallReady(env, remove);
 }
 
 export async function loadControl(db: SupabaseClient, date: string | undefined, optOuts: () => Promise<Set<string>>,
@@ -109,17 +113,17 @@ export async function loadControl(db: SupabaseClient, date: string | undefined, 
     errors: results.filter(x => x.result === "error").length,
     pending: results.filter(x => x.result === null).length,
   }));
+  const pitch = controlPitch(event, env);
   const bot = botReady(session.bot, env);
   // A failed create must not disable an otherwise configured AILG audience send.
-  const failedJoin = event === AILG_LIVE && !session.bot && env.kaitlyn_zoom_enabled === "1"
+  const failedJoin = event === AILG_LIVE && !pitch.chatOnly && !session.bot && env.kaitlyn_zoom_enabled === "1"
     && (await db.from("live_sessions").select("kaitlyn_present").eq("event_id", eventId)
       .eq("session_date", day).maybeSingle()).data?.kaitlyn_present === false;
   const ac = !!env.ACTIVECAMPAIGN_API_URL && !!env.ACTIVECAMPAIGN_API_KEY;
-  const pitch = controlPitch(event, env);
   const base = {
     date: day, start, end, checked: +now, history,
     sends: env.live_sends_enabled === "1" && env.zoom_attendance_enabled === "1",
-    bot,
+    bot: botReady(session.bot, env, true),
     disabled: {
       booking: !pitch.link ? "checkout page not set"
         : pitch.chatOnly && history.some(p => p.action === "booking") ? "Chat post already requested."
@@ -193,9 +197,3 @@ export async function loadControl(db: SupabaseClient, date: string | undefined, 
     return { session, targets, view: { ...base, ...empty, ...status } };
   }
 }
-
-export async function audience(...args: Parameters<typeof loadControl>) {
-  return (await loadControl(...args))?.view ?? null;
-}
-
-export type Preview = NonNullable<Awaited<ReturnType<typeof audience>>>;

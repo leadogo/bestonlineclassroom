@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createClient } from "@supabase/supabase-js";
-import { audience, canPreview, type Confirmation, type Operation, type Result } from "./live-control.ts";
+import { loadControl, canPreview, type Confirmation, type Operation, type Result } from "./live-control.ts";
 import { runPress, kaitlyn, tagSender } from "./live-dispatch.ts";
 import { pollDelay, pollRoom } from "./live-control-poll.ts";
 
@@ -40,6 +40,7 @@ function fixture(events: ReturnType<typeof visit>[] | null, sessions: unknown[] 
     const page = (rows: unknown[]) => Response.json(rows.slice(from, from + 2));
     switch (table) {
       case "live_sessions": return Response.json(sessions);
+      case "kaitlyn_zoom_posts": return Response.json([]);
       case "registrants": return page(people);
       case "claim_live_send": {
         const { p_action, p_ids, p_count, p_retry } = JSON.parse(String(init?.body));
@@ -69,7 +70,7 @@ function fixture(events: ReturnType<typeof visit>[] | null, sessions: unknown[] 
     }
   } } });
   const stopped = async () => new Set(["+14035550123"]);
-  const read = (seconds = 300, flags = env) => audience(db, date, stopped, at(seconds), flags);
+  const read = (seconds = 300, flags = env) => loadControl(db, date, stopped, at(seconds), flags).then(c => c?.view ?? null);
   const provider = {
     sender: async () => async (seat: { id: string }, allowed: () => Promise<boolean>): Promise<Result> => {
       if (!await allowed()) return "skipped";
@@ -106,7 +107,7 @@ test("060 works with the directory writer off, 067 skips Vacation and uses Zoom 
     starts_at: at(86400), ends_at: at(93600), zoom_starts_at: at(30), zoom_ends_at: at(7230) };
   const on = { ...session, status: "On", zoom_starts_at: null, zoom_ends_at: null };
   const { db, requests } = fixture([], [vacation, moved]);
-  const read = (day?: string) => audience(db, day, async () => new Set(), at(7300), flags);
+  const read = (day?: string) => loadControl(db, day, async () => new Set(), at(7300), flags).then(c => c?.view ?? null);
   assert.equal(await read(date), null);
   assert.match(requests[0].q.get("select")!, /status,zoom_starts_at,zoom_ends_at/);
   const current = await read();
@@ -195,7 +196,7 @@ test("outside the session only the schedule and history are read, no-show previe
 
 test("STOP read failure keeps the room count but hides both previews", async () => {
   const { db } = fixture([visit("p", "a", "join", 5)]);
-  const view = await audience(db, date, async () => { throw Error("offline"); }, at(300), env);
+  const view = (await loadControl(db, date, async () => { throw Error("offline"); }, at(300), env))?.view;
   assert.equal(view?.room, 1);
   assert.equal(view?.booking, null);
   assert.equal(view?.noShows, null);
@@ -274,9 +275,9 @@ test("click fallback requires its own confirmation, no reminders, provider error
 
 test("Remove Kaitlyn runs immediately and independently of attendance, STOP and AC", async () => {
   const f = fixture(null);
-  await f.press("remove", null, 300, { kaitlyn_zoom_enabled: "0" });
+  await f.press("remove", null, 300, { RECALL_API_KEY: "" });
   assert.deepEqual(f.bot, []);
-  await f.press("remove", null, 300, { live_sends_enabled: "0", zoom_attendance_enabled: "0", ACTIVECAMPAIGN_API_KEY: "" });
+  await f.press("remove", null, 300, { kaitlyn_zoom_enabled: "0", live_sends_enabled: "0", zoom_attendance_enabled: "0", ACTIVECAMPAIGN_API_KEY: "" });
   assert.deepEqual(f.bot, [true]);
   assert.equal(f.history[0].chat, "removed");
   assert.equal(f.jobs.length, 0);
@@ -285,6 +286,7 @@ test("Remove Kaitlyn runs immediately and independently of attendance, STOP and 
 
 test("only the assigned bot gets the chat link or leave request", async () => {
   const id = "11111111-2222-3333-4444-555555555555";
+  const { db } = fixture(null);
   const fake = { kaitlyn_zoom_enabled: "1", RECALL_API_KEY: "fixture" };
   const calls: string[] = [];
   const send: typeof fetch = async (input, init) => {
@@ -293,10 +295,10 @@ test("only the assigned bot gets the chat link or leave request", async () => {
     if (init?.body) assert.match(JSON.parse(String(init.body)).message, /book\/ailg-live\?utm_content=chat/);
     return new Response(null);
   };
-  assert.equal(await kaitlyn(id, false, {}, send), "off");
-  assert.equal(await kaitlyn(null, false, fake, send), "failed");
-  assert.equal(await kaitlyn(id, false, fake, send), "posted");
-  assert.equal(await kaitlyn(id, true, fake, send), "removed");
+  assert.equal(await kaitlyn(id, false, {}, db, "ailg-l", send), "off");
+  assert.equal(await kaitlyn(null, false, fake, db, "ailg-l", send), "failed");
+  assert.equal(await kaitlyn(id, false, fake, db, "ailg-l", send), "posted");
+  assert.equal(await kaitlyn(id, true, fake, db, "ailg-l", send), "removed");
   assert.deepEqual(calls, ["send_chat_message", "leave_call"].map(path => "https://us-east-1.recall.ai/api/v1/bot/" + id + "/" + path + "/"));
 });
 
