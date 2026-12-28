@@ -372,3 +372,18 @@ grep -q 'Reconcile pending' "$dir/guard"
 [[ $(sql -Atc "select count(created_at) from kaitlyn_zoom_messages where bot_id='$bot'") == 60 ]]
 sql -c "update kaitlyn_zoom_messages set created_at=now()-interval '61 seconds' where bot_id='$bot' and message_id='first-1'"
 [[ $(sql -Atc "select claim_kaitlyn_message('$bot','next',1)") == ailg-l ]]
+
+# MAR-95. Compare all three installed definitions and grants after rollback.
+registration_definitions() {
+  sql -Atc "select pg_get_functiondef(oid), proacl from pg_proc where pronamespace='public'::regnamespace
+    and proname in ('register_live','kai_register_live','challenge_register_live') order by proname"
+}
+before_consent=$(registration_definitions)
+apply_migration 080_challenge_consent.sql
+sql -f supabase/tests/080_challenge_consent.sql
+sql -f supabase/migrations/080_challenge_consent.rollback.sql
+[[ $(registration_definitions) == "$before_consent" ]]
+apply_migration 080_challenge_consent.sql
+sql -f supabase/tests/080_challenge_consent.sql
+sql -f supabase/tests/062_live_consent.sql
+sql -f supabase/tests/063_live_receipt_calendar.sql
