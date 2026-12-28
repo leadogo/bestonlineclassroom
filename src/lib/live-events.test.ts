@@ -44,10 +44,27 @@ test("060 uses all listed dates, including moved occurrence IDs, and selects unt
     ["2027-01-05T23:59:59Z", "2027-01-05"], ["2027-01-06T00:00:00Z", "2027-01-05"],
     ["2027-01-06T01:59:59Z", "2027-01-05"], ["2027-01-06T02:00:00Z", "2027-01-19"],
     ["2027-07-06T23:00:00Z", "2027-07-08"], ["2027-07-09T01:00:00Z", "2027-07-20"],
-  ]) assert.equal((await liveSession(db, undefined, new Date(at)))?.details.session_date, expected);
-  assert.equal((await liveSession(db, "2027-01-05"))?.details.session_start_iso, "2027-01-06T00:00:00.000Z");
-  assert.equal((await liveSession(db, "2027-03-16"))?.details.session_start_iso, "2027-03-16T23:00:00.000Z");
-  assert.equal(await liveSession(db, undefined, new Date(sessions.at(-1)!.ends_at)), null);
+  ]) assert.equal((await liveSession(db, { now: new Date(at) }))?.details.session_date, expected);
+  assert.equal((await liveSession(db, { date: "2027-01-05" }))?.details.session_start_iso, "2027-01-06T00:00:00.000Z");
+  assert.equal((await liveSession(db, { date: "2027-03-16" }))?.details.session_start_iso, "2027-03-16T23:00:00.000Z");
+  assert.equal(await liveSession(db, { now: new Date(sessions.at(-1)!.ends_at) }), null);
+});
+
+test("public next session switches at 7:00 PM ET and skips gaps in the schedule", async () => {
+  const db = dbWith(async url => {
+    const q = new URL(String(url)).searchParams;
+    const after = q.get("starts_at");
+    assert.ok(after && after.startsWith("gt."));
+    assert.equal(q.has("ends_at"), false);
+    return Response.json(sessions.filter(s => s.starts_at > after.slice(3)).slice(0, 1));
+  });
+  for (const [time, expected] of [
+    ["18:59", "2027-01-05"], ["19:00", "2027-01-19"], ["19:01", "2027-01-19"],
+  ]) {
+    const now = new Date(`2027-01-05T${time}:00-05:00`);
+    assert.equal((await liveSession(db, { by: "start", now }))?.details.session_date, expected);
+  }
+  assert.equal(await liveSession(db, { by: "start", now: new Date(sessions.at(-1)!.starts_at) }), null);
 });
 
 test("the live gate is explicit and the recorded room retains its own schedule and URLs", () => {

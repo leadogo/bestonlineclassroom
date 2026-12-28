@@ -90,6 +90,13 @@ const fixture = http.createServer(async (request, response) => {
         assert.equal(q.get("session_date"), "eq.2020-07-09");
         return send(upload ? [upload] : []);
       }
+      if (q.has("session_date")) {
+        assert.equal(q.get("session_date"), "eq." + session_date);
+        assert.equal(q.has("starts_at"), false);
+      } else {
+        assert.match(q.get("starts_at"), /^gt\./);
+      }
+      assert.equal(q.has("ends_at"), false);
       return send(noDates ? [] : [session]);
     case "attendance": return send([]);
     case "save_live_answer": {

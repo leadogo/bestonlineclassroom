@@ -31,7 +31,9 @@ const fixture = http.createServer(async (req, res) => {
     case "link_clicks":
       taps.push(JSON.parse(body));
       return send([]);
-    case "live_sessions": return send([{ ...session, event: { slug: "ailg-l", short_name: seat.short_name } }]);
+    case "live_sessions":
+      assert.match(new URL(req.url, origin).searchParams.get("starts_at"), /^gt\./);
+      return send([{ ...session, event: { slug: "ailg-l", short_name: seat.short_name } }]);
     case "allow_live_recovery":
       limits++;
       return send(false);

@@ -23,12 +23,15 @@ type Occurrence = {
 };
 
 // With a date, retrieve the registrant's actual session even after it ended.
-// Otherwise a seat is available through the last instant before ends_at.
-export async function liveSession(db: SupabaseClient, date?: string, now = new Date()) {
+// Recovery and the admin desk include the running session. Sign-ups close at start.
+export async function liveSession(db: SupabaseClient, {
+  date, by = "end", now = new Date(),
+}: { date?: string; by?: "start" | "end"; now?: Date } = {}) {
   const query = db.from("live_sessions")
     .select("event_id, session_date, starts_at, ends_at, event:events!inner(slug, full_title, short_name)")
     .eq("event.slug", AILG_LIVE).eq("event.join_mode", "zoom");
-  const result = await (date ? query.eq("session_date", date) : query.gt("ends_at", now.toISOString()))
+  const cutoff = by === "start" ? "starts_at" : "ends_at";
+  const result = await (date ? query.eq("session_date", date) : query.gt(cutoff, now.toISOString()))
     .order("starts_at").limit(1).maybeSingle<Occurrence>();
   if (result.error) throw new Error("Session lookup failed");
   const row = result.data;

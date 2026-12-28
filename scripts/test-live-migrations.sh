@@ -38,12 +38,14 @@ apply_links_and_consent() {
   apply_migration 061_live_links.sql
   apply_migration 062_live_consent.sql
   apply_migration 063_live_receipt_calendar.sql
+  register_063=$(sql -Atc "select pg_get_functiondef('register_live(jsonb)'::regprocedure)")
+  apply_migration 064_live_signup_start.sql
 }
 for pass in apply reapply; do
   echo "$pass 059"
   apply_migration 059_live_events.sql
   sql -f supabase/tests/059_live_events.sql
-  # Exercise both rollout orders. 061 through 063 need 059 but never the 060 seed.
+  # Exercise both rollout orders. 061 through 064 need 059 but never the 060 seed.
   if [[ $pass == apply ]]; then apply_links_and_consent; fi
   echo "$pass 060"
   apply_migration 060_live_sessions.sql
@@ -52,7 +54,10 @@ for pass in apply reapply; do
   sql -f supabase/tests/061_live_links.sql
   sql -f supabase/tests/062_live_consent.sql
   sql -f supabase/tests/063_live_receipt_calendar.sql
+  sql -f supabase/tests/064_live_signup_start.sql
   if [[ $pass == apply ]]; then
+    sql -f supabase/migrations/064_live_signup_start.rollback.sql
+    [[ $(sql -Atc "select pg_get_functiondef('register_live(jsonb)'::regprocedure)") == "$register_063" ]]
     sql -c "insert into registrants(event_id,session_date,token,first_name,source,consent_at,consent_received_at)
       select id,'2027-01-05','abcdefghjkmn','Fixture','test',now(),now() from events where slug='ailg-l'"
     if sql -f supabase/migrations/063_live_receipt_calendar.rollback.sql 2>"$dir/guard"; then
@@ -104,7 +109,7 @@ SQL
 do $$ begin
   assert (select count(*) = 1 and min(slug) = 'ailg-r' from events);
   assert to_regclass('public.live_sessions') is null;
-  assert not exists (select 1 from _migrations where name ~ '^(059|060|061|062|063)_');
+  assert not exists (select 1 from _migrations where name ~ '^(059|060|061|062|063|064)_');
 end $$;
 SQL
   fi
