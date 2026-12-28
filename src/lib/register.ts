@@ -1,5 +1,6 @@
 // One registration (SPEC-registration-webhook.md): POST /api/register's core, shared with the kit purchase that arrives
 // without a registration id (MAR-5, Dec 7), so a Whop buyer is registered exactly the way an opt-in is.
+import { KAI_R, recordedOff } from "./recorded-events.ts";
 import { after } from "next/server";
 import { db } from "@/lib/db";
 import { sendConfirmation } from "@/lib/mailer";
@@ -13,7 +14,7 @@ export type Registered = { ok: true; id: string; token: string; event: EventRow;
 /** Idempotent on event + session date + email: a retry (or a second opt-in) returns the existing registrant. */
 export async function register(input: RegisterInput): Promise<Registered> {
   const event = await getEvent(input.event).catch(() => null);
-  if (!event) return { ok: false, status: 404, error: "Unknown event" };
+  if (!event || recordedOff(event)) return { ok: false, status: 404, error: "Unknown event" };
   const schedule = scheduleOf(event);
   const session = signupSession(schedule, input.session_date);
 
@@ -48,7 +49,8 @@ export async function register(input: RegisterInput): Promise<Registered> {
     return { ok: true, ...again.data, event, session, created: false };
   }
   const { id } = inserted.data;
-  if (!isTestIdentity(input.email)) {
+  // The encore has its own follow-up flow. Do not send the AILG confirmation.
+  if (event.slug !== KAI_R && !isTestIdentity(input.email)) {
     const person = { id, first_name: input.first_name, email: input.email, token };
     after(async () => {
       await sendConfirmation(person, event, session);

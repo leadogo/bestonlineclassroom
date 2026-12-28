@@ -10,7 +10,10 @@ if (!slugs.length) throw new Error("Which webinars? e.g. ailg-r test-run");
 const sb = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 const SEEDED_AT = "2026-10-18T05:30:00Z";
 
-const text = readFileSync(new URL("../docs/kaitlyn-answers-2026-10-17.md", import.meta.url), "utf8");
+const encore = slugs.includes("kai-r");
+if (encore && slugs.length !== 1) throw new Error("Seed kai-r drafts separately");
+const file = encore ? "kaitlyn-kai-r.md" : "kaitlyn-answers-2026-10-17.md";
+const text = readFileSync(new URL(`../docs/${file}`, import.meta.url), "utf8");
 const rows = [];
 for (const block of text.split(/^## /m).slice(1)) {
   const [key, ...lines] = block.split("\n");
@@ -18,11 +21,23 @@ for (const block of text.split(/^## /m).slice(1)) {
   const handling = get("handling") || "answer";
   rows.push({ key: key.trim(), question: get("question"), asked: Number(get("asked")) || 0, handling, answer: get("answer") || null, approved: handling === "answer" ? get("approved") || null : null });
 }
-if (rows.length < 40) throw new Error(`Only ${rows.length} blocks parsed`);
+if (rows.length < (encore ? 6 : 40)) throw new Error(`Only ${rows.length} blocks parsed`);
 
 for (const slug of slugs) {
   const ev = await sb.from("events").select("id").eq("slug", slug).maybeSingle();
   if (!ev.data) { console.log("no such webinar", slug); continue; }
+  if (encore) {
+    // A proposed line with no approval timestamp stays in Waiting for your OK.
+    // Never replace William's edits or approvals on a rerun.
+    const drafts = rows.map(({ key, question, answer }) => ({
+      event_id: ev.data.id, key, question, answer, approved: answer, approved_at: null,
+      handling: "answer", asked: 0, answered_at: new Date().toISOString(),
+    }));
+    const { error } = await sb.from("kaitlyn_kb").upsert(drafts, { onConflict: "event_id,key", ignoreDuplicates: true });
+    if (error) throw error;
+    console.log(slug, "drafts prepared", drafts.length);
+    continue;
+  }
   const have = await sb.from("kaitlyn_kb").select("key, asked, approved_at").eq("event_id", ev.data.id);
   const prior = new Map((have.data ?? []).map((r) => [r.key, r]));
   let written = 0;

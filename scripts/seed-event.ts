@@ -4,6 +4,36 @@ import { parseArgs } from "node:util";
 import { db } from "../src/lib/db.ts";
 
 const EVENTS: Record<string, Record<string, unknown>> = {
+  "kai-r": {
+    slug: "kai-r",
+    title: "Katherine AI Masterclass",
+    host_name: "William Kabrall",
+    timezone: "America/New_York",
+    start_time: "19:00",
+    days: [], // OFF until William previews. Do not inherit AILG campaigns or reminders.
+    tags: {},
+    reminder_rules: [],
+    autopilot: "off",
+    katherine_enabled: false,
+    kaitlyn_mode: "off",
+    kaitlyn_facts: "Katherine AI Masterclass has no replay. The Get Katherine AI button opens checkout. Use only William’s approved knowledge for current product details. Refer unanswered questions to the team.",
+    cta_at_seconds: 3711, // First checkout link at 1:12:15, minus 10:24.
+    cta_hide_seconds: 5919, // William leaves the link up through his farewell.
+    cta_label: "Get Katherine AI",
+    cta_title: "Katherine AI",
+    cta_subtitle: "Choose your payment option at checkout.",
+    cta_href: "https://whop.com/checkout/plan_QjtHK0cjVcJfJ",
+    end_url: "https://aiforagentsmasterclass.com/join-community-expired",
+    chapters: [
+      { at: 0, label: "Start" },
+      { at: 482, label: "Who William is" },
+      { at: 956, label: "Katherine AI call demo" },
+      { at: 1249, label: "Three secrets to booking appointments" },
+      { at: 2905, label: "What the setup includes" },
+      { at: 3711, label: "Offer and next steps" },
+      { at: 3758, label: "Q&A and payment options" },
+    ],
+  },
   "ailg-r": {
     slug: "ailg-r",
     title: "AI For Agents Masterclass",

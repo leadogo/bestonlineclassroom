@@ -11,7 +11,7 @@ const DRIFT_SECONDS = 5;
 const STALL_MS = 5000;
 const SOUND_KEY = "bc_sound";
 
-export function VideoStage({ token, available, expected, videoRef, title, artwork, captions, cc, poster }: { token: string; available: boolean; expected: () => number; videoRef: MutableRefObject<HTMLVideoElement | null>; title: string; artwork: string | null; captions: boolean; cc: boolean; poster: string | null }) {
+export function VideoStage({ token, preview, available, expected, videoRef, title, artwork, captions, cc, poster }: { token: string; preview: boolean; available: boolean; expected: () => number; videoRef: MutableRefObject<HTMLVideoElement | null>; title: string; artwork: string | null; captions: boolean; cc: boolean; poster: string | null }) {
   const [ready, setReady] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [sound, setSound] = useState(false);
@@ -24,7 +24,14 @@ export function VideoStage({ token, available, expected, videoRef, title, artwor
   useEffect(() => {
     if (!available) return;
     let stop = false;
-    fetch(`/api/video?token=${encodeURIComponent(token)}`, { cache: "no-store" })
+    const params = new URLSearchParams({ token });
+    const headers = new Headers();
+    if (preview) {
+      const query = new URLSearchParams(window.location.search);
+      params.set("at", query.get("at") ?? "");
+      if (query.has("key")) headers.set("x-preview-key", query.get("key")!);
+    }
+    fetch(`/api/video?${params}`, { cache: "no-store", headers })
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then((j: { url: string }) => {
         if (!stop) setSrc(j.url);
@@ -35,7 +42,7 @@ export function VideoStage({ token, available, expected, videoRef, title, artwor
     return () => {
       stop = true;
     };
-  }, [token, available]);
+  }, [token, available, preview]);
 
   // Attached once: React does not write the muted attribute, and the browser must see muted before it decides on
   // autoplay. A stable callback, so re-renders (the clock ticks every second) never touch the element again.

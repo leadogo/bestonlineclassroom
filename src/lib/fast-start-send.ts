@@ -2,6 +2,7 @@
 // or a second run never sends twice; a failed send releases the claim. Used by the purchase webhook and by
 // scripts/fast-start-welcome.ts (a purchase stored while the email was off).
 // The recording email (part B) goes out by the same claim, ~3h after each buyer's own session ends (cron/fast-start-recording).
+import { hasReplay } from "./recorded-events.ts";
 import { db } from "./db.ts";
 import { scheduleOf, sessionFor } from "./daily-schedule.ts";
 import { getEvent } from "./events.ts";
@@ -64,7 +65,7 @@ export async function buyerSession(registrantId: string | null) {
       videoUrl: live.data?.recording_url ?? null,
     };
   }
-  const event = ev.data ? await getEvent(ev.data.slug) : null;
+  const event = ev.data && hasReplay(ev.data.slug) ? await getEvent(ev.data.slug) : null;
   const session = event ? sessionFor(scheduleOf(event), reg.data.session_date) : null;
   return {
     ...buyer,

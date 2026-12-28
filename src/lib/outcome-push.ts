@@ -1,6 +1,7 @@
+import { hasReplay } from "./recorded-events.ts";
 import { planLiveOutcomes, pushLiveOutcome } from "./live-outcomes.ts";
+import { scheduledRoomEvent } from "./events.ts";
 import { KAI_LIVE, liveConfig } from "./live-events.ts";
-import { roomEvent } from "./events.ts";
 // The outcome tags to ActiveCampaign, planned and pushed under a time budget (SPEC-post-session.md, A). Oct 20's 770
 // registrants left about 2,700 tags; two unpaced requests per tag met the 5-a-second limit and every run died at 300 s.
 // Now: newest session first, the session-end tags (they fire the replay and follow-up automations) before the rest, one
@@ -67,7 +68,7 @@ export async function planOutcomeTags(now = Date.now()): Promise<Planned[]> {
   const { data: events } = await db().from("events").select("*");
   const out: Planned[] = [];
   for (const e of (events ?? []) as Array<{ id: string; slug: string; timezone: string; start_time: string; video_seconds: number | null; days?: number[] | null; tags?: TagNames | null }>) {
-    if (!roomEvent(e)) continue;
+    if (!scheduledRoomEvent(e)) continue;
     const names = (e.tags ?? {}) as TagNames;
     const endNames = new Set(SESSION_END_KEYS.map((k) => names[k]).filter((n): n is string => Boolean(n)));
     // Paged: a Tuesday night alone can put the 8-day window past the 1,000-row answer cap.
@@ -89,7 +90,7 @@ export async function planOutcomeTags(now = Date.now()): Promise<Planned[]> {
       for (const tag of tagsFor(r as unknown as Outcome, names, over)) {
         const missed = tag === names.missed;
         if (missed ? !missedOwed(lastMissed.get(r.registrant_id as string), r.session_date as string, today) : have.has(`${r.registrant_id}:${tag}`)) continue;
-        out.push({ registrant_id: r.registrant_id as string, email: r.email as string, first_name: String(r.first_name ?? ""), tag, session_date: r.session_date as string, end: endNames.has(tag), registered: tag === names.registered, ...(missed ? { missed: true } : {}) });
+        out.push({ registrant_id: r.registrant_id as string, email: r.email as string, first_name: String(r.first_name ?? ""), tag, session_date: r.session_date as string, end: endNames.has(tag), registered: hasReplay(e.slug) && tag === names.registered, ...(missed ? { missed: true } : {}) });
       }
     }
   }

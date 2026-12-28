@@ -30,6 +30,7 @@ export function sessionWords(session: Session, timezone: string): { time: string
 
 export function emailVars(p: Person, e: EventRow, session: Session): Record<string, string> {
   const w = sessionWords(session, e.timezone);
+  const replay = replayUrl(p.token, undefined, e.slug);
   return {
     first_name: p.first_name,
     title: e.title,
@@ -37,8 +38,8 @@ export function emailVars(p: Person, e: EventRow, session: Session): Record<stri
     // ?src= tells the room which link brought the person in (join-sources.ts): email body vs calendar entry.
     join_url: `${joinUrl(p.token)}?src=email`,
     event_link: `${joinUrl(p.token)}?src=calendar`,
-    replay_url: replayUrl(p.token),
-    replay_link: replayUrl(p.token),
+    replay_url: replay,
+    replay_link: replay,
     webinar_time: w.time,
     webinar_date: w.date,
     start_local: w.time,

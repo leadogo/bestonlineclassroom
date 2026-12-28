@@ -12,15 +12,17 @@ const MODEL = process.env.KAITLYN_MODEL ?? "claude-sonnet-5-5";
 const KEY = process.env.ANTHROPIC_API_KEY ?? "";
 if (!KEY) throw new Error("ANTHROPIC_API_KEY is required");
 
-const ev = (await db().from("events").select("id, slug, captions_url, video_seconds").eq("slug", values.event!).maybeSingle()).data;
+const ev = (await db().from("events").select("id, slug, title, captions_url, video_seconds").eq("slug", values.event!).maybeSingle()).data;
 if (!ev?.captions_url) throw new Error(`${values.event}: no captions_url`);
-const cues = parseVtt(await (await fetch(ev.captions_url as string)).text());
+const response = await fetch(ev.captions_url);
+if (!response.ok) throw new Error(`Captions request failed: ${response.status}`);
+const cues = parseVtt(await response.text());
 if (!cues.length) throw new Error("the transcript is empty");
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const transcript = cues.map((c) => `[${mmss(c.start)}] ${c.text}`).join("\n");
 const total = Math.floor(Number(ev.video_seconds ?? cues[cues.length - 1].end) / 60);
 
-const SYSTEM = `You outline a recorded real estate webinar ("AI For Agents Masterclass", William presenting) for Kaitlyn, the chat moderator, so she can tell someone "he gets to that around minute N". Write 10 to 15 lines, in order, covering the whole ${total}-minute class. Each line: "minute N: " then what he covers in that stretch, plain words, the specific things (tools, steps, examples, questions he answers), no marketing words, no dashes, under 160 characters. Mark where he asks the room to type something, where the offer starts, and where live Q&A starts. Nothing but the lines.`;
+const SYSTEM = `You outline a recorded real estate webinar ("${ev.title}", William presenting) for Kaitlyn, the chat moderator, so she can tell someone "he gets to that around minute N". Write 10 to 15 lines, in order, covering the whole ${total}-minute class. Each line: "minute N: " then what he covers in that stretch, plain words, the specific things (tools, steps, examples, questions he answers), no marketing words, no dashes, under 160 characters. Mark where he asks the room to type something, where the offer starts, and where live Q&A starts. Nothing but the lines.`;
 const res = await fetch("https://api.anthropic.com/v1/messages", {
   method: "POST",
   headers: { "x-api-key": KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },

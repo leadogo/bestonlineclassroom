@@ -1,5 +1,6 @@
 // Everything about turning an opt-in into a registrant that can be tested without a database: the token, the
 // email identity, the attribution allowlist and the request validation (SPEC-registration-webhook.md).
+import { hasReplay } from "./recorded-events.ts";
 import { cleanName } from "./chat-filter.ts";
 import { createHash, randomBytes } from "node:crypto";
 
@@ -103,7 +104,8 @@ export function joinUrl(token: string, base = APP_URL): string {
 }
 
 /** The replay: the same recording, any time, with controls. */
-export function replayUrl(token: string, base = APP_URL): string {
+export function replayUrl(token: string, base = APP_URL, slug = "ailg-r"): string {
+  if (!hasReplay(slug)) return "";
   return `${base.replace(/\/+$/, "")}/replay/${token}`;
 }
 

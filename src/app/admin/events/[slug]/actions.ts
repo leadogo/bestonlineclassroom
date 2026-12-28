@@ -9,6 +9,7 @@ import { asMode } from "@/lib/kaitlyn";
 import { localDate, scheduleOf } from "@/lib/daily-schedule";
 import { mp4Info } from "@/lib/mp4";
 import { REPLAY_COPY } from "@/lib/replay-content";
+import { hasReplay, KAI_R } from "@/lib/recorded-events";
 import { isZone } from "@/lib/clock-agreement";
 
 async function guard(slug: string) {
@@ -53,7 +54,7 @@ export async function saveSettings(slug: string, _prev: ActionState, fd: FormDat
     end_url: str(fd, "end_url", 500) || event.end_url,
     replay_hours: Number.isFinite(replay_hours) && replay_hours >= 0 ? Math.floor(replay_hours) : 72,
     replay_opens_at: replay_opens_at ? `${replay_opens_at}:00` : null,
-    katherine_enabled: fd.get("katherine") === "on",
+    katherine_enabled: hasReplay(slug) && fd.get("katherine") === "on",
     kaitlyn_mode: asMode(fd.get("kaitlyn_mode")),
     kaitlyn_facts: str(fd, "kaitlyn_facts", 12000) || null,
     people_curve_enabled: fd.get("people_curve") === "on",
@@ -73,7 +74,7 @@ export async function saveSettings(slug: string, _prev: ActionState, fd: FormDat
     cta_title: str(fd, "cta_title", 80) || null,
     cta_subtitle: str(fd, "cta_subtitle", 140) || null,
   };
-  if (patch.days.length === 0) return { error: "Pick at least one day." };
+  if (slug !== KAI_R && patch.days.length === 0) return { error: "Pick at least one day." };
   const { error } = await db().from("events").update(patch).eq("id", event.id);
   if (error) return { error: "Could not save." };
   done(slug);

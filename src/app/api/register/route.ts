@@ -53,7 +53,7 @@ export async function POST(request: Request) {
     registrant_id: id,
     token,
     join_url: joinUrl(token),
-    replay_url: replayUrl(token),
+    replay_url: replayUrl(token, undefined, r.event.slug),
     session_date: session.date,
     session_start_iso: session.start.toISOString(),
     session_end_iso: session.end.toISOString(),

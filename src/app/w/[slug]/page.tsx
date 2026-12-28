@@ -1,3 +1,5 @@
+import { forcedPreview, recordedOff } from "@/lib/recorded-events";
+import { getTeamMember } from "@/lib/auth";
 import { notFound, redirect } from "next/navigation";
 import { isCrawlerAgent, isScannerAgent } from "@/lib/scanner";
 import { GuestForm } from "./guest-form";
@@ -36,11 +38,19 @@ export default async function OpenPage({ params, searchParams }: { params: Promi
   const one = (k: string) => (Array.isArray(sp[k]) ? (sp[k] as string[])[0] : (sp[k] as string | undefined)) ?? "";
   const schedule = scheduleOf(event);
   const nowClock = new Date();
+  const previewOnly = recordedOff(event);
+  if (previewOnly && (!one("at") || !forcedPreview(one("at"), one("key"), Boolean(await getTeamMember().catch(() => null))))) notFound();
   // Holiday blackout: show the notice and create no guest seats, including a known identity that would otherwise get a new row.
   if (isBlackoutNow(nowClock)) {
     return <HolidayNotice logoUrl={event.logo_url} next={nextSession(schedule, nowClock)} timezone={event.timezone} />;
   }
   const sessionDate = signupSession(schedule, one("sd") || null, nowClock).date;
+  if (previewOnly) {
+    // Keep the admin preview out of registration, email, tag and attendance flows.
+    const email = "kai-preview-test-sample@thefuturerealestateagent.com";
+    const seat = await createGuest({ eventId: event.id, sessionDate, firstName: "Preview", source: "test", email, emailHash: emailHash(email) });
+    redirect(`/j/${seat.token}${toQuery({ at: one("at"), key: one("key") })}`);
+  }
   const srcRaw = one("src");
   const src = (["legacy", "skool", "sms", "email"].includes(srcRaw) ? srcRaw : !srcRaw ? "skool" : "guest") as "legacy" | "skool" | "sms" | "email" | "guest";
   const email = normalizeEmail(one("e"));

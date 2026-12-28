@@ -1,3 +1,4 @@
+import { hasReplay } from "./recorded-events.ts";
 import { LIVE_SLUG_FILTER } from "./events.ts";
 // Tags the moment something happens (SPEC-analytics.md): registered, asked a question, clicked the offer, opened
 // the replay. The hourly job still runs behind this for the outcomes that only make sense once the session has
@@ -10,10 +11,10 @@ export type InstantOutcome = "registered" | "asked_question" | "clicked_offer" |
 export async function tagNow(registrantId: string, outcome: InstantOutcome): Promise<void> {
   if (!activeCampaignConfigured()) return;
   try {
-    const { data: r } = await db().from("registrants").select("id, email, first_name, phone, source, token, event:events!inner(tags)").eq("id", registrantId).not("event.slug", "in", LIVE_SLUG_FILTER).maybeSingle();
+    const { data: r } = await db().from("registrants").select("id, email, first_name, phone, source, token, event:events!inner(slug,tags)").eq("id", registrantId).not("event.slug", "in", LIVE_SLUG_FILTER).maybeSingle();
     if (!r || !r.email || r.source === "test") return;
-    const tags = ((r.event as unknown as { tags?: Record<string, string> } | null)?.tags ?? {}) as Record<string, string>;
-    const tag = tags[outcome];
+    const event = r.event as unknown as { slug: string; tags?: Record<string, string> };
+    const tag = event?.tags?.[outcome];
     if (!tag) return;
     const { data: have } = await db().from("outcome_tags").select("tag").eq("registrant_id", r.id).eq("tag", tag).maybeSingle();
     if (have) return;
@@ -22,7 +23,7 @@ export async function tagNow(registrantId: string, outcome: InstantOutcome): Pro
     const ok = await tagContact(r.email, tag);
     if (ok) await db().from("outcome_tags").upsert({ registrant_id: r.id, tag }, { onConflict: "registrant_id,tag", ignoreDuplicates: true });
     // After the tag, so a hung ActiveCampaign call never costs it; a miss here is the sweep's.
-    if (outcome === "registered") await setLinks(r.email, String(r.token)).catch((err) => console.error("[tagging] links not written", { err: String(err) }));
+    if (outcome === "registered" && hasReplay(event.slug)) await setLinks(r.email, String(r.token)).catch((err) => console.error("[tagging] links not written", { err: String(err) }));
   } catch (err) {
     console.error("[tagging] failed", { outcome, err: String(err) });
   }

@@ -1,3 +1,4 @@
+import { hasReplay } from "@/lib/recorded-events";
 import Link from "next/link";
 import { btnQuiet, input, PageHeader, Stat, td, th } from "../../../../ui";
 import { notFound } from "next/navigation";
@@ -139,9 +140,9 @@ export default async function SessionAdmin({ params, searchParams }: { params: P
                     <a href={joinUrl(r.token)} className="text-brand underline" target="_blank" rel="noopener">
                       join
                     </a>{" "}
-                    <a href={replayUrl(r.token)} className="text-brand underline" target="_blank" rel="noopener">
+                    {hasReplay(slug) && <a href={replayUrl(r.token)} className="text-brand underline" target="_blank" rel="noopener">
                       replay
-                    </a>
+                    </a>}
                   </td>
                   <td className={td}>
                     {readOnly ? (

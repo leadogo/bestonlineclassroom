@@ -7,6 +7,8 @@ import http from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 
 const recorded = { video_url: "https://fixture.invalid/room.mp4", id: "rec", slug: "ailg-r", timezone: "America/New_York", start_time: "19:00", video_seconds: 8386, days: [] };
+const encore = { ...recorded, id: "encore", slug: "kai-r", end_url: "https://fixture.invalid/expired", replay_hours: 0 };
+const encoreToken = "abcdefghjkm8";
 const event = { slug: "ailg-l", join_mode: "zoom", full_title: "Test title", short_name: "Live" };
 const starts_at = "2027-01-06T00:00:00.000Z";
 const ends_at = "2027-01-06T02:00:00.000Z";
@@ -88,9 +90,10 @@ const fixture = http.createServer(async (request, response) => {
     case "events":
       if (q.get("id") === "eq.live") return send([{ slug: "ailg-l" }]);
       if (q.get("id") === "eq.rec") return send([{ slug: "ailg-r" }]);
+      if (q.get("slug") === "eq.kai-r") return send([encore]);
       if (q.get("slug") === "eq.ailg-r") return send([recorded]);
       // No valid room schedule. Any cron that tries to use it fails this test.
-      return send(["ailg-l", "kai-live", "challenge", "future"].map(slug => ({ slug, join_mode: "zoom", timezone: "invalid" })));
+      return send([encore, ...["ailg-l", "kai-live", "challenge", "future"].map(slug => ({ slug, join_mode: "zoom", timezone: "invalid" }))]);
     case "live_sessions":
       if (q.get("select") === "ends_at,recording_url") {
         assert.equal(q.get("event_id"), "eq.live");
@@ -147,6 +150,7 @@ const fixture = http.createServer(async (request, response) => {
       if (failLookup) { response.statusCode = 400; return send({}); }
       return send(aliasCreated && q.get("site_registration_id") === "eq." + alias ? [{ registrant_id: seat.id }] : []);
     case "registrants":
+      if (q.get("token") === "eq." + encoreToken) return send([{ ...old, event: encore, token: encoreToken }]);
       if (q.get("site_registration_id") === "eq." + kaiRid || q.get("token") === "eq." + kaiSeat.token ||
           (q.get("id") === "eq.k" && q.get("event.slug") === "in.(ailg-l,kai-live)")) return send([kaiSeat]);
       if (q.get("select") === "first_name,email,session_date,event_id") {
@@ -333,6 +337,17 @@ async function testRoutes(on, kaiOn = false) {
       await call(next, null, 404);
       await call("register", signup, 404);
     }
+    await call("register", { ...person, event: "kai-r" }, 404);
+    await call("guest", { slug: "kai-r", session_date }, 404);
+    await call("simulated?event=kai-r", null, 404);
+    await call("video?at=0&token=" + encoreToken, null, 403);
+    assert.equal((await fetch(new URL("/w/kai-r?at=0", base))).status, 404);
+    await call("video?kind=replay&token=" + encoreToken, null, 410);
+    await call("video?token=" + encoreToken, null, 403);
+    assert.equal(JSON.parse(await call("video?kind=replay&token=" + token)).url, recorded.video_url);
+    const expired = await fetch(new URL("/replay/" + encoreToken, base));
+    assert.equal(expired.status, 200);
+    assert.match(await expired.text(), /There is no replay for this masterclass/);
     await checkPayment(recordedRid, old);
     before059 = false;
     await call(status + rid.replace("12345", "12349"), null, 404);
