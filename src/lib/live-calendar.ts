@@ -1,4 +1,6 @@
-import { buildInvite, stamp } from "./ics.ts";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { pageAll } from "./db.ts";
+import { buildCalendar } from "./ics.ts";
 import { liveJoinUrl } from "./live-events.ts";
 
 export const providers = { google: "Google", outlook: "Outlook", apple: "Apple", ics: "ICS" } as const;
@@ -8,30 +10,23 @@ export function isProvider(value: string): value is Provider {
   return Object.hasOwn(providers, value);
 }
 
-type Session = { starts_at: string; ends_at: string; short_name: string; session_date: string };
+type Session = { starts_at: string; ends_at: string; session_date: string };
 
-export function calendarEntry(session: Session, code: string, provider: Provider) {
+// The event ID comes from live_link, which only resolves unblocked ailg-l seats.
+// An older seat can download future dates without claiming a new Zoom seat.
+export function calendarSessions(db: SupabaseClient, eventId: string, now = new Date()) {
+  return pageAll<Session>((from, to) => db.from("live_sessions")
+    .select("session_date, starts_at, ends_at").eq("event_id", eventId).gt("starts_at", now.toISOString())
+    .order("starts_at").order("session_date").range(from, to));
+}
+
+export function calendarFile(sessions: Session[], title: string, code: string) {
   const url = liveJoinUrl(code);
-  const title = session.short_name;
-  const description = "Your private link to join the training: " + url;
-  const start = new Date(session.starts_at);
-  const end = new Date(session.ends_at);
-  if (provider === "google") {
-    const query = new URLSearchParams({
-      action: "TEMPLATE", text: title, dates: stamp(start) + "/" + stamp(end), location: url, details: description,
-    });
-    return { location: "https://calendar.google.com/calendar/render?" + query };
-  }
-  if (provider === "outlook") {
-    const query = new URLSearchParams({
-      path: "/calendar/action/compose", rru: "addevent", subject: title, startdt: start.toISOString(),
-      enddt: end.toISOString(), location: url, body: description,
-    });
-    return { location: "https://outlook.office.com/calendar/0/deeplink/compose?" + query };
-  }
-  return { file: buildInvite({
-    start, end, title, url, description, uid: code + "-" + session.session_date + "@join.bookmoreshowings.com",
-  }) };
+  return buildCalendar(sessions.map(session => ({
+    start: new Date(session.starts_at), end: new Date(session.ends_at), title, url,
+    description: "Your private link to join the training: " + url,
+    uid: code + "-" + session.session_date + "@join.bookmoreshowings.com",
+  })));
 }
 
 export type CalendarTap = { at: string; src: string | null };

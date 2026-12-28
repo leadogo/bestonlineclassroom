@@ -10,7 +10,7 @@ const messages = {
   sent: ["Check your inbox", "If you have a seat, we’ll email your private link. Check your spam folder too."],
   ended: ["This session has ended", "You can register for the next training below."],
   invalid: ["Find your join link", "This link didn’t work. Enter the email you used to sign up."],
-  pending: ["Your link is being prepared", "Open your original link again in a minute."],
+  pending: ["You’re in", "Your link is on its way. Try your original link again in a minute."],
   unavailable: ["We couldn’t open your link", "Try your original link again in a minute."],
   lookup: ["Find your join link", "Enter the email you used to sign up. We’ll send your private link to that inbox."],
 };

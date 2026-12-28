@@ -3,7 +3,8 @@ import { createHmac, hkdfSync } from "node:crypto";
 import test from "node:test";
 import { createClient } from "@supabase/supabase-js";
 import { recoverLink } from "./live-recovery.ts";
-import { validZoomUrl } from "./zoom-registration.ts";
+import { joinLive } from "./live-links.ts";
+import { validZoomUrl, zoomClient } from "./zoom-registration.ts";
 
 test("only HTTPS Zoom hosts without credentials or unusual ports can receive a join", () => {
   assert.ok(validZoomUrl("https://us06web.zoom.us/w/123?tk=fixture"));
@@ -78,3 +79,72 @@ test("at 7:30 PM ET recovery rate limits lookups and mails only tonight's brande
   assert.equal(lookups, 3);
   assert.equal(sent, 1);
 });
+
+for (const status of [201, 429]) {
+  test(`Jan 5 link at Jan 19 6:55 PM ET claims the new occurrence (Zoom ${status})`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-19T18:55:00-05:00") });
+    const warnings = t.mock.method(console, "warn", () => {});
+    const token = "abcdefghjkmn";
+    const email = "fixture@example.invalid";
+    const target = "https://us06web.zoom.us/w/new";
+    const lease = "2027-01-20T00:00:00Z";
+    const posts: string[] = [];
+    const clicks: unknown[] = [];
+    let saved: string | null = null;
+    let retryAt: string | null = lease;
+    const db = createClient("https://fixture.invalid", "fixture", { global: { fetch: async (url, init) => {
+      const { pathname, searchParams } = new URL(String(url));
+      const body = JSON.parse(String(init?.body));
+      switch (pathname.split("/").at(-1)) {
+        case "live_link":
+          assert.deepEqual(body, { p_token: token, p_zoom: true });
+          return Response.json([{ seat_id: "old", session_date: "2027-01-05", ends_at: "2027-01-06T02:00:00Z", destination: null }]);
+        case "reseat_live_link":
+          assert.equal(body.p_token, token);
+          assert.match(body.p_new_token, /^[a-z2-9]{12}$/);
+          return Response.json([{ seat_id: "new", event_id: "live", session_date: "2027-01-19",
+            starts_at: "2027-01-20T00:00:00Z", ends_at: "2027-01-20T02:00:00Z", destination: saved }]);
+        case "claim_live_zoom":
+          assert.equal(body.p_id, "new");
+          return Response.json([{ id: "new", email, first_name: "Fixture", lease, webinar: "12345", occurrence: "1800403200000", retry: false }]);
+        case "reserve_zoom_post":
+          assert.deepEqual(body, { p_id: "new", p_lease: lease });
+          return Response.json(true);
+        case "registrants":
+          assert.equal(searchParams.get("id"), "eq.new");
+          assert.equal(searchParams.get("zoom_retry_at"), "eq." + lease);
+          assert.equal(searchParams.get("zoom_join_url"), "is.null");
+          if (status === 429) assert.deepEqual(Object.keys(body), ["zoom_retry_at"]);
+          retryAt = body.zoom_retry_at;
+          saved = body.zoom_join_url ?? null;
+          return Response.json([{ id: "new" }]);
+        case "link_clicks":
+          clicks.push(body);
+          return Response.json([]);
+        default: throw Error("Unexpected query");
+      }
+    } } });
+    const client = zoomClient({ ZOOM_CLIENT_ID: "fake", ZOOM_CLIENT_SECRET: "fake", ZOOM_ACCOUNT_ID: "fake" }, async (url, init) => {
+      if (String(url).endsWith("/oauth/token")) return Response.json({ access_token: "fake" });
+      assert.equal(init?.method, "POST");
+      assert.equal(JSON.parse(String(init.body)).email, email);
+      posts.push(String(url));
+      return Response.json(status === 429 ? { message: "Private details " + email } : { registrant_id: "new", join_url: target }, { status });
+    });
+    const response = await joinLive(db, token, client);
+    assert.deepEqual(posts, ["https://api.zoom.us/v2/webinars/12345/registrants?occurrence_ids=1800403200000"]);
+    if (status === 429) {
+      assert.equal(response.status, 303);
+      assert.equal(response.headers.get("location"), "https://join.bookmoreshowings.com/?state=pending");
+      assert.deepEqual(warnings.mock.calls.map(call => call.arguments), [["[zoom] 429"]]);
+      assert.equal(saved, null);
+      assert.equal(retryAt, "2027-01-19T23:56:00.000Z");
+      assert.deepEqual(clicks, []);
+    } else {
+      assert.equal(response.status, 302);
+      assert.equal(response.headers.get("location"), target);
+      assert.equal(retryAt, null);
+      assert.deepEqual(clicks, [{ path: "zoom", outcome: "live", event_id: "live", registrant_id: "new", session_date: "2027-01-19" }]);
+    }
+  });
+}

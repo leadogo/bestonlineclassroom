@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { liveEventsEnabled } from "./live-events.ts";
-import { TOKEN_RE } from "./registrants.ts";
+import { tryZoom, validZoomUrl, type ZoomClient } from "./zoom-registration.ts";
+import { newToken, TOKEN_RE } from "./registrants.ts";
 import { isCrawlerAgent, isScannerAgent } from "./scanner.ts";
 
 export const joinOrigin = "https://join.bookmoreshowings.com";
@@ -43,4 +44,35 @@ export async function linkSeat(db: SupabaseClient, code: string, zoom = false) {
 
 export function joinMessage(state: "ended" | "pending" | "invalid" | "sent" | "unavailable") {
   return new Response(null, { status: 303, headers: { ...privateHeaders, Location: joinOrigin + "/?state=" + state } });
+}
+
+export async function joinLive(db: SupabaseClient, code: string, zoom: ZoomClient | null) {
+  const original = await linkSeat(db, code, true);
+  if (!original) return joinMessage("invalid");
+
+  // Only a human join can move into a later occurrence. Calendar reads never do.
+  async function reseat() {
+    const result = await db.rpc("reseat_live_link", { p_token: code, p_new_token: newToken() }).maybeSingle<Seat>();
+    if (result.error) throw new Error("Session unavailable");
+    return result.data;
+  }
+  let seat = original.ended ? await reseat() : original;
+  if (!seat) return joinMessage("ended");
+  if (!seat.destination) {
+    const result = await tryZoom(db, zoom, seat.seat_id, 5000);
+    if (result !== "ready") return joinMessage("pending");
+    // Recheck access and read the committed URL, never the provider response.
+    seat = original.ended ? await reseat() : await linkSeat(db, code, true);
+    if (!seat) return joinMessage("invalid");
+  }
+  if (Date.parse(seat.ends_at) <= Date.now()) return joinMessage("ended");
+  if (!validZoomUrl(seat.destination)) return joinMessage("pending");
+
+  // A count failure must never keep someone out of the webinar.
+  const tap = await db.from("link_clicks").insert({
+    path: "zoom", outcome: "live", event_id: seat.event_id,
+    session_date: seat.session_date, registrant_id: seat.seat_id,
+  }).abortSignal(AbortSignal.timeout(1200));
+  if (tap.error) console.error("[live] join count unavailable");
+  return new Response(null, { status: 302, headers: { ...privateHeaders, Location: seat.destination } });
 }

@@ -13,6 +13,8 @@ const session = { starts_at: "2099-01-06T00:00:00Z", ends_at: "2099-01-06T02:00:
   event_id: "live", session_date: "2099-01-05", short_name: "AI Appointments LIVE Training" };
 const seat = { ...session, seat_id: "s", destination };
 let result = seat;
+const dates = [session, { ...session, session_date: "2099-03-17", starts_at: "2099-03-17T23:00:00Z", ends_at: "2099-03-18T01:00:00Z" }];
+let upcoming = dates;
 let lookups = 0;
 let limits = 0;
 const taps = [];
@@ -28,11 +30,18 @@ const fixture = http.createServer(async (req, res) => {
       assert.equal(p_token, path.slice(1));
       assert.equal(typeof p_zoom, "boolean");
       return send(result ? [{ ...result, destination: p_zoom ? result.destination : null }] : []);
+    case "reseat_live_link":
+      return send([]);
     case "link_clicks":
       taps.push(JSON.parse(body));
       return send([]);
     case "live_sessions":
       assert.match(new URL(req.url, origin).searchParams.get("starts_at"), /^gt\./);
+      const query = new URL(req.url, origin).searchParams;
+      if (query.get("event_id") === "eq.live") {
+        assert.equal(query.get("select"), "session_date,starts_at,ends_at");
+        return send(upcoming.slice(Number(query.get("offset"))));
+      }
       return send([{ ...session, event: { slug: "ailg-l", short_name: seat.short_name } }]);
     case "allow_live_recovery":
       limits++;
@@ -100,14 +109,17 @@ async function run(enabled) {
     assert.equal((await call(path)).location, origin + "/?state=invalid");
     result = { ...seat, destination: null };
     assert.equal((await call(path)).location, origin + "/?state=pending");
+    assert.match((await call("/?state=pending")).html, /Your link is on its way. Try your original link again in a minute/);
     result = { ...seat, ends_at: "2020-01-01T00:00:00Z" };
     assert.equal((await call(path)).location, origin + "/?state=ended");
     const ended = await call("/?state=ended");
     assert.match(ended.html, /This session has ended/);
     assert.match(ended.html, /January 5/);
     assert.deepEqual(taps, [{ path: "zoom", outcome: "live", event_id: "live", registrant_id: "s", session_date: seat.session_date }]);
+    upcoming = [];
     assert.equal((await call(calendar + "/ics")).location, origin + "/?state=ended");
-    result = seat;
+    // Even an expired registration can download the remaining dates.
+    upcoming = dates;
     assert.equal((await call(calendar + "/external")).status, 404);
     assert.equal((await call(calendar + "/ics", { "user-agent": "Slackbot" })).status, 204);
     assert.equal((await call(calendar + "/google", {}, "HEAD")).status, 204);
@@ -115,21 +127,21 @@ async function run(enabled) {
     const choose = await call(calendar);
     assert.equal(choose.status, 200);
     assert.match(choose.html, /Add to your calendar/);
+    assert.match(choose.html, /all 2 upcoming sessions/);
     assert.equal(taps.length, 1);
     for (const provider of ["apple", "ics", "google", "outlook"]) {
       assert.ok(choose.html.includes(calendar + "/" + provider));
       const entry = await call(calendar + "/" + provider);
       assert.equal(entry.headers["referrer-policy"], "no-referrer");
       assert.match(entry.headers["cache-control"], /no-store/);
-      if (provider === "ics" || provider === "apple") {
-        assert.equal(entry.status, 200);
-        assert.match(entry.headers["content-type"], /text\/calendar/);
-        assert.match(entry.html, /TRIGGER:-PT15M/);
-        assert.ok(entry.html.includes("LOCATION:" + origin + path));
-      } else {
-        assert.equal(entry.status, 302);
-        assert.equal(new URL(entry.location).searchParams.get("location"), origin + path);
-      }
+      assert.equal(entry.status, 200);
+      assert.match(entry.headers["content-type"], /text\/calendar/);
+      assert.match(entry.headers["content-disposition"], provider === "apple" ? /^inline/ : /^attachment/);
+      assert.equal(entry.html.match(/BEGIN:VEVENT/g)?.length, 2);
+      assert.match(entry.html, /DTSTART:20990106T000000Z/);
+      assert.match(entry.html, /DTSTART:20990317T230000Z/);
+      assert.match(entry.html, /TRIGGER:-PT15M/);
+      assert.ok(entry.html.includes("LOCATION:" + origin + path));
       assert.deepEqual(taps.at(-1), { path: "calendar", src: provider, outcome: "add",
         event_id: "live", session_date: session.session_date, registrant_id: "s" });
     }

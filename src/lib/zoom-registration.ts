@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 type Claim = { id: string; email: string; first_name: string; webinar: string; occurrence: string; retry: boolean; lease: string; recovery_cursor?: string | null };
 type Link = { zoom_registrant_id: string; zoom_join_url: string };
-export type ZoomClient = (claim: Claim, signal: AbortSignal, reserve: () => Promise<boolean>, checkpoint: (cursor: string | null) => Promise<boolean>) => Promise<Link | null>;
+export type ZoomClient = (claim: Claim, signal: AbortSignal, reserve: () => Promise<boolean>, checkpoint: (cursor: string | null) => Promise<boolean>) => Promise<Link | "rate-limited" | null>;
 
 export function validZoomUrl(url: unknown): url is string {
   if (typeof url !== "string" || !URL.canParse(url) || /[\s\\]/.test(url)) return false;
@@ -26,7 +26,7 @@ export function zoomAuth(env: Record<string, string | undefined>, send: typeof f
       ...options, method: "POST", headers: { authorization: "Basic " + basic },
       body: new URLSearchParams({ grant_type: "account_credentials", account_id: ZOOM_ACCOUNT_ID }),
     });
-    if (!auth.ok) return null;
+    if (!auth.ok) { console.warn("[zoom] " + auth.status); return null; }
     const { access_token } = await auth.json();
     if (!access_token || typeof access_token !== "string") return null;
     return { ...options, headers: { authorization: "Bearer " + access_token, "content-type": "application/json" } };
@@ -52,6 +52,7 @@ export function zoomClient(env: Record<string, string | undefined> = process.env
       for (let pages = 1; ; pages++) {
         const res = await send(endpoint + "?" + params, options);
         if (!res.ok) {
+          console.warn("[zoom] " + res.status);
           // Restart an expired cursor on a fresh run. Never POST on a failed search.
           if (res.status === 400 && params.has("next_page_token")) await checkpoint(null);
           return null;
@@ -74,7 +75,10 @@ export function zoomClient(env: Record<string, string | undefined> = process.env
     const res = await send(endpoint + "?occurrence_ids=" + occurrence, {
       ...options, method: "POST", body: JSON.stringify({ email, first_name }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.warn("[zoom] " + res.status);
+      return res.status === 429 ? "rate-limited" : null;
+    }
     const row = await res.json();
     return link(row.registrant_id, row.join_url);
   };
@@ -99,6 +103,12 @@ export async function tryZoom(db: SupabaseClient, client: ZoomClient | null, id:
         .eq("id", seat).eq("zoom_retry_at", lease).is("zoom_join_url", null).select("id").abortSignal(signal).maybeSingle();
       return !!result.data && !result.error;
     });
+    if (link === "rate-limited") {
+      // Allow a one-minute retry without resetting the rolling POST quota.
+      await db.from("registrants").update({ zoom_retry_at: new Date(Date.now() + 60_000).toISOString() })
+        .eq("id", seat).eq("zoom_retry_at", lease).is("zoom_join_url", null).abortSignal(signal);
+      return "pending" as const;
+    }
     if (!link || signal.aborted) return "pending" as const;
     const saved = await db.from("registrants").update({ ...link, zoom_retry_at: null, zoom_recovery_cursor: null })
       .eq("id", seat).eq("zoom_retry_at", lease).is("zoom_join_url", null).select("id").abortSignal(signal).maybeSingle();

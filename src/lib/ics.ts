@@ -41,12 +41,25 @@ function fold(line: string): string {
 type CalendarEntry = Pick<Invite, "uid" | "start" | "end" | "title" | "description" | "url">;
 
 export function buildInvite(i: Invite | CalendarEntry): string {
+  return buildCalendar([i]);
+}
+
+export function buildCalendar(entries: CalendarEntry[]): string {
+  const request = entries.length === 1 && "organizerEmail" in entries[0];
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//BestOnlineClassroom//Webinar//EN",
     "CALSCALE:GREGORIAN",
-    ...("organizerEmail" in i ? ["METHOD:REQUEST"] : []),
+    ...(request ? ["METHOD:REQUEST"] : []),
+    ...entries.flatMap(eventLines),
+    "END:VCALENDAR",
+  ];
+  return lines.map(fold).join("\r\n") + "\r\n";
+}
+
+function eventLines(i: Invite | CalendarEntry) {
+  return [
     "BEGIN:VEVENT",
     `UID:${i.uid}`,
     `DTSTAMP:${stamp(new Date())}`,
@@ -66,9 +79,7 @@ export function buildInvite(i: Invite | CalendarEntry): string {
     `DESCRIPTION:${esc(i.title)}`,
     "END:VALARM",
     "END:VEVENT",
-    "END:VCALENDAR",
   ];
-  return lines.map(fold).join("\r\n") + "\r\n";
 }
 
 type SessionLike = { date: string; start: Date; end: Date };
