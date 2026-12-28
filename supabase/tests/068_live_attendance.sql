@@ -1,7 +1,7 @@
 begin;
 do $$
 declare
-  fn text := 'record_live_attendance(text,text,text,text,timestamptz,bigint,text,text,text,text)';
+  fn text := 'record_live_attendance(text,text,text,text,timestamptz,bigint,text,text)';
   live_id uuid;
   jane uuid;
   bob uuid;
@@ -27,41 +27,38 @@ begin
           (live_id,'2027-01-05','abcdefghjkm4','Fixture','test@example.invalid','test');
 
   -- Late join delivery, retry, rejoin and second connection. Receipt order is irrelevant.
-  perform record_live_attendance(w,null,'a','leave',t+interval '5 min',2000,'z1',null,null,null);
-  perform record_live_attendance(w,'1799193600000','a','join',t,1000,'z1',null,null,null);
-  perform record_live_attendance(w,'1799193600000','a','join',t,1000,'z1',null,null,null);
-  perform record_live_attendance(w,null,'a','join',t+interval '7 min',3000,'z1',null,null,null);
-  perform record_live_attendance(w,null,'b','join',t,1000,'missing','jane@example.invalid',null,null);
+  perform record_live_attendance(w,null,'a','leave',t+interval '5 min',2000,'z1',null);
+  assert record_live_attendance(w,'1799193600000','a','join',t,1000,'z1',null)=1;
+  assert record_live_attendance(w,'1799193600000','a','join',t,1010,'z1',null)=1;
+  assert (select event_ts=1000 from live_attendance_events where kind='join' and participant_key='a');
+  perform record_live_attendance(w,null,'a','join',t+interval '7 min',3000,'z1',null);
+  perform record_live_attendance(w,null,'b','join',t,1000,'missing','jane@example.invalid');
   assert (select count(*)=4 and bool_and(received_at is not null) from live_attendance_events
     where registrant_id=jane and event_id=live_id and session_date='2027-01-05');
   assert (select array_agg(kind order by occurred_at) from live_attendance_events where participant_key='a')
     = array['join','leave','join'];
-  perform record_live_attendance(w,null,'c','join',t,1000,null,'other@example.invalid','bob','+1-202-555-0102');
+  perform record_live_attendance(w,null,'c','join',t,1000,null,'bob@example.invalid');
   assert (select registrant_id=bob from live_attendance_events where participant_key='c');
-  perform record_live_attendance(w,null,'shared','join',t,1000,'z1','other@example.invalid','bob','2025550102');
-  assert (select registrant_id=bob from live_attendance_events where participant_key='shared');
-  perform record_live_attendance(w,null,'unknown','join',t,1000,'z1','other@example.invalid',null,null);
-  assert exists(select from live_attendance_events where participant_key='unknown' and registrant_id is null);
 
   -- Unknown, conflicting, test, blocked, ambiguous and wrong-night seats stay unmatched.
-  perform record_live_attendance(w,null,'d','join',t,1000,null,null,null,null);
-  perform record_live_attendance(w,null,'e','join',t,1000,'z1','bob@example.invalid',null,null);
-  perform record_live_attendance(w,null,'f','join',t,1000,null,'test@example.invalid',null,null);
-  perform record_live_attendance(w,null,'g','join',t,1000,null,'later@example.invalid',null,null);
-  perform record_live_attendance(w,null,'h','join',t,1000,null,null,'jane','2025550102');
+  perform record_live_attendance(w,null,'shared','join',t,1000,'z1','other@example.invalid');
+  perform record_live_attendance(w,null,'d','join',t,1000,null,null);
+  perform record_live_attendance(w,null,'e','join',t,1000,'z1','bob@example.invalid');
+  perform record_live_attendance(w,null,'f','join',t,1000,null,'test@example.invalid');
+  perform record_live_attendance(w,null,'g','join',t,1000,null,'later@example.invalid');
   update registrants set blocked_at=now() where id=bob;
-  perform record_live_attendance(w,null,'i','join',t,1000,null,'bob@example.invalid',null,null);
-  update registrants set first_name='Jane',phone='2025550101',blocked_at=null where id=bob;
-  perform record_live_attendance(w,null,'j','join',t,1000,null,null,'jane','2025550101');
-  assert (select count(*)=8 from live_attendance_events where registrant_id is null);
+  perform record_live_attendance(w,null,'i','join',t,1000,null,'bob@example.invalid');
+  update registrants set email='jane@example.invalid',blocked_at=null where id=bob;
+  perform record_live_attendance(w,null,'j','join',t,1000,null,'jane@example.invalid');
+  assert (select count(*)=7 from live_attendance_events where registrant_id is null);
 
-  perform record_live_attendance(w,'1800403200000','wrong','join',t,1000,'z1',null,null,null);
-  perform record_live_attendance(w,null,'outside','join',t+interval '1 day',1000,'z1',null,null,null);
+  assert record_live_attendance(w,'1800403200000','wrong','join',t,1000,'z1',null)=0;
+  perform record_live_attendance(w,null,'outside','join',t+interval '1 day',1000,'z1',null);
   update events set zoom_webinar_id='1234' where slug='ailg-r';
-  perform record_live_attendance('1234',null,'recorded','join',t,1000,'z1',null,null,null);
+  perform record_live_attendance('1234',null,'recorded','join',t,1000,'z1',null);
   update live_sessions set starts_at=t,ends_at=t+interval '1 hour' where event_id=live_id and session_date='2027-01-19';
-  perform record_live_attendance(w,null,'ambiguous','join',t,1000,'z1',null,null,null);
-  assert (select count(*)=14 from live_attendance_events);
+  assert record_live_attendance(w,null,'ambiguous','join',t,1000,'z1',null)=2;
+  assert (select count(*)=12 from live_attendance_events);
   assert not exists(select from attendance);
 end $$;
 
@@ -74,11 +71,11 @@ declare
   t timestamptz := '2027-01-08 00:02:00Z';
 begin
   update live_sessions set status='Vacation' where zoom_occurrence_id='1799193600000';
-  perform record_live_attendance(w,'1799193600000','vacation','join','2027-01-06 00:02:00Z',1000,null,null,null,null);
+  perform record_live_attendance(w,'1799193600000','vacation','join','2027-01-06 00:02:00Z',1000,null,null);
   update live_sessions set status='Moved', zoom_starts_at=t, zoom_ends_at=t+interval '2 hours'
     where zoom_occurrence_id='1799193600000';
-  perform record_live_attendance(w,'1799193600000','advertised','join','2027-01-06 00:02:00Z',1000,null,null,null,null);
-  perform record_live_attendance(w,null,'verified','join',t,1000,null,null,null,null);
+  perform record_live_attendance(w,'1799193600000','advertised','join','2027-01-06 00:02:00Z',1000,null,null);
+  perform record_live_attendance(w,null,'verified','join',t,1000,null,null);
   assert not exists(select from live_attendance_events where participant_key in ('vacation','advertised'));
   assert exists(select from live_attendance_events where participant_key='verified' and session_date='2027-01-05');
 end $$;

@@ -8,7 +8,7 @@ const { POST } = await import("../app/api/webhooks/zoom/route.ts");
 const { GET } = await import("../app/api/registrants/live-attendance/route.ts");
 
 const participant = { user_id: "42", participant_uuid: "connection", registrant_id: "z1",
-  email: " Jane@Example.invalid ", user_name: "Jane", phone_number: "+12025550101",
+  email: " Jane@Example.invalid ", user_name: "Jane Example", phone_number: "+12025550101",
   join_time: "2027-01-06T00:02:00Z", leave_time: "2027-01-06T00:40:00Z" };
 const webinar = { id: 86531146094, uuid: "instance", participant };
 const joined = { event: "webinar.participant_joined", event_ts: 1799193720000,
@@ -35,7 +35,7 @@ beforeEach(() => {
   globalThis.fetch = async (input, init) => {
     assert.equal(String(input), "https://db.invalid/rest/v1/rpc/record_live_attendance");
     writes.push(JSON.parse(String(init?.body)));
-    return new Response(null, { status: 204 });
+    return Response.json(1);
   };
 });
 
@@ -67,6 +67,29 @@ test("URL challenge requires a fresh signed raw body and never writes", async ()
   assert.equal(writes.length, 0);
 });
 
+test("reject over 64 KiB before reading a declared oversized body, allow the exact limit", async () => {
+  const limit = 64 * 1024;
+  const oversized = signed(JSON.stringify(joined).padEnd(limit + 1));
+  oversized.headers.set("content-length", String(limit + 1));
+  assert.equal((await POST(oversized)).status, 413);
+  assert.equal(oversized.bodyUsed, false);
+  assert.equal((await POST(signed(" ".repeat(limit + 1)))).status, 413);
+  const exact = signed(JSON.stringify(joined).padEnd(limit));
+  exact.headers.set("content-length", String(limit));
+  assert.equal((await POST(exact)).status, 204);
+  assert.equal(writes.length, 1);
+});
+
+test("skipped events log only the session window count", async t => {
+  const warn = t.mock.method(console, "warn", () => {});
+  for (const windows of [0, 1, 2, 3]) {
+    globalThis.fetch = async () => Response.json(windows);
+    assert.equal((await POST(signed(joined))).status, 204);
+  }
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments),
+    [0, 2, 3].map(matchingWindows => ["[zoom-attendance] skipped event", { matchingWindows }]));
+});
+
 test("invalid data, other accounts and unrelated Zoom events never reach the database", async () => {
   assert.equal((await POST(signed("{"))).status, 400);
   assert.equal((await POST(signed({ ...joined, event: "meeting.participant_joined" }))).status, 204);
@@ -86,12 +109,15 @@ test("late delivery preserves Zoom times, connection and retry identity, plus op
   assert.match(String(first.p_key), /^[a-f0-9]{64}$/);
   assert.deepEqual(first, { p_webinar: "86531146094", p_occurrence: null, p_key: left.p_key,
     p_kind: "join", p_when: participant.join_time, p_event_ts: joined.event_ts,
-    p_zoom_id: "z1", p_email: "jane@example.invalid", p_name: "jane", p_phone: "+12025550101" });
+    p_zoom_id: "z1", p_email: "jane@example.invalid" });
   assert.deepEqual(left, { ...first, p_kind: "leave", p_when: participant.leave_time, p_event_ts: leave.event_ts });
-  const object = { ...webinar, occurrence_id: "1799193600000", participant: { ...participant, participant_uuid: "", email: "" } };
+  const object = { ...webinar, occurrence_id: "1799193600000",
+    participant: { ...participant, participant_uuid: "", registrant_id: "", email: "" } };
   assert.equal((await POST(signed({ ...joined, payload: { ...joined.payload, object } }))).status, 204);
   assert.equal(writes[3].p_occurrence, object.occurrence_id);
   assert.equal(writes[3].p_email, null);
+  assert.equal(writes[3].p_zoom_id, null);
+  assert.equal("p_name" in writes[3] || "p_phone" in writes[3], false);
   assert.notEqual(writes[3].p_key, first.p_key);
 });
 

@@ -65,7 +65,7 @@ for pass in apply reapply; do
   apply_migration 068_live_attendance.sql
   sql -f supabase/tests/068_live_attendance.sql
   if [[ $pass == apply ]]; then
-    sql -c "select record_live_attendance('86531146094',null,'guard','join','2027-01-06 00:02:00Z',1000,null,null,null,null)"
+    sql -c "select record_live_attendance('86531146094',null,'guard','join','2027-01-06 00:02:00Z',1000,null,null)"
     if sql -f supabase/migrations/068_live_attendance.rollback.sql 2>"$dir/guard"; then
       echo "Unsafe attendance rollback succeeded" >&2
       exit 1

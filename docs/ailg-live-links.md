@@ -8,6 +8,12 @@ Use `join_url` as returned, even when Zoom is pending. It points to `https://joi
 
 The bare join host accepts a recovery request. Every address gets the same check-your-inbox screen and sign-up link. The server can send the branded URL to the current seat’s inbox through Postmark. Recovery allows 30 requests per IP in 15 minutes. Only a matching seat counts toward the 3 requests per address in that window. The server derives a recovery key from REGISTER_SECRET using HKDF. If the limiter is unavailable, no email goes out.
 
+## Zoom attendance webhook
+
+Use the main host at `https://bestonlineclassroom.com/api/webhooks/zoom`. The join host `join.bookmoreshowings.com` blocks API requests.
+
+The feed ships OFF. After approval, Main applies migration 068 and configures `ZOOM_ACCOUNT_ID` and `ZOOM_WEBHOOK_SECRET`. Set `zoom_attendance_enabled=1` **before Zoom’s URL validation** and keep it on for revalidation. When OFF, the endpoint returns 404 even for the signed challenge.
+
 ## Consent evidence
 
 Apply 063 after 062. It works before or after the 060 session seed. The classroom records when it received the request (`consent_received_at`) alongside the time reported by the site (`consent_at`), the first IP from the site’s `x-vercel-forwarded-for` header, the user agent and the sign-up page. The stored URL keeps only the origin, path and `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` and `utm_content` parameters.
