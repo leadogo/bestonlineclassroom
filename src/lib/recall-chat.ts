@@ -66,7 +66,9 @@ export async function recallChat(request: Request, env: Env = process.env, conne
   if (claim.error) return response(503);
   if (!claim.data) return response();
 
-  const answer = await zoomAnswer(store, question, classify).catch(() => "desk");
+  const retryDesk = claim.data.startsWith("desk:");
+  const room = retryDesk ? claim.data.slice(5) : claim.data;
+  const answer = retryDesk ? "desk" : await zoomAnswer(store, question, classify).catch(() => "desk");
   if (!answer) return response();
   if (answer !== "desk") {
     const slot = await store.rpc("reserve_kaitlyn_reply", args);
@@ -81,12 +83,13 @@ export async function recallChat(request: Request, env: Env = process.env, conne
   const threadTs = env.KAITLYN_ZOOM_DESK_TS;
   const line = escapeMrkdwn(first + " asked “" + question.replace(/\s+/g, " ") + "”");
   const sent = threadTs && /^\d+\.\d+$/.test(threadTs) && await notify(CHAT_CHANNEL, {
-    kind: "alert", headline: `Kaitlyn needs help in ${claim.data}`,
+    kind: "alert", headline: `Kaitlyn needs help in ${room}`,
     ...(line.length <= 390 ? { note: line } : { note: first + " asked a question", detail: [line] }),
   }, { threadTs });
   if (!sent || !sent.ok) {
-    // Only release unanswered desk work. Never release a Zoom reservation.
-    await store.from("kaitlyn_zoom_messages").delete().eq("bot_id", id).eq("message_id", message).is("reserved_at", null);
+    // Keep the original timestamp in the rolling window even during a desk outage.
+    await store.from("kaitlyn_zoom_messages").update({ desk_retry: true })
+      .eq("bot_id", id).eq("message_id", message).is("reserved_at", null);
     return response(503);
   }
   return response();
