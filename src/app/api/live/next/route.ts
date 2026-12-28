@@ -7,7 +7,7 @@ export async function GET(request: Request) {
   if (!liveEventsEnabled()) return liveOff();
   if (new URL(request.url).searchParams.get("event") !== AILG_LIVE) return Response.json({ error: "Not found" }, { status: 404 });
   try {
-    const session = await liveSession(db());
+    const session = await liveSession(db(), { by: "start" });
     if (!session) return Response.json({ error: "Not found" }, { status: 404 });
     return Response.json(session.details, { headers: { "cache-control": "no-store" } });
   } catch {

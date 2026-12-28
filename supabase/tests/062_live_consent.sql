@@ -25,7 +25,7 @@ begin
 
   select id into strict e from events where slug='ailg-l';
   insert into live_sessions(event_id,session_date,zoom_occurrence_id,starts_at,ends_at)
-    values(e,'2099-01-05','fixture',now(),now()+interval '2 hours');
+    values(e,'2099-01-05','fixture',now()+interval '1 minute',now()+interval '2 hours');
   signup := jsonb_build_object('token','abcdefghjkmn','site_registration_id',gen_random_uuid(),
     'first_name','Fixture','source','test','email','fixture@example.invalid','email_hash','test',
     'attribution','{}'::jsonb,'sms_consent',true,'consent_version','live-v4','consent_text','Yes',

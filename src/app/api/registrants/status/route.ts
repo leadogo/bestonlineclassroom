@@ -36,7 +36,7 @@ export async function GET(request: Request) {
   let extra = {};
   if (event.slug === AILG_LIVE) {
     if (!liveEventsEnabled()) return liveOff();
-    const session = await liveSession(db(), reg.data.session_date).catch(() => null);
+    const session = await liveSession(db(), { date: reg.data.session_date }).catch(() => null);
     if (!session) return Response.json({ error: "Not found" }, { status: 404 });
     const { title, short_name, session_start_iso } = session.details;
     extra = { event: AILG_LIVE, title, short_name, session_start_iso, join_url: liveJoinUrl(reg.data.token) };

@@ -26,7 +26,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
   const value = (await searchParams).state;
   const state = typeof value === "string" && Object.hasOwn(messages, value) ? value as keyof typeof messages : "lookup";
   const [title, note] = messages[state];
-  const next = state === "ended" ? await liveSession(db()).catch(() => null) : null;
+  const next = state === "ended" ? await liveSession(db(), { by: "start" }).catch(() => null) : null;
   const date = next && new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
   }).format(new Date(next.details.session_start_iso));

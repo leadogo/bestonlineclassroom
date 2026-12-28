@@ -13,7 +13,8 @@ test("only HTTPS Zoom hosts without credentials or unusual ports can receive a j
   }
 });
 
-test("recovery limits before looking up the current seat and mails only its branded link", async () => {
+test("at 7:30 PM ET recovery rate limits lookups and mails only tonight's branded link", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-05T19:30:00-05:00") });
   const email = "fixture@example.invalid";
   let networkAllowed = true;
   let recipientAllowed = true;
@@ -39,12 +40,14 @@ test("recovery limits before looking up the current seat and mails only its bran
     }
     if (pathname.endsWith("/live_sessions")) {
       lookups++;
+      assert.equal(q.get("ends_at"), "gt.2027-01-06T00:30:00.000Z");
+      assert.equal(q.has("starts_at"), false);
       assert.equal(q.get("event.slug"), "eq.ailg-l");
-      return Response.json([{ event_id: "live", session_date: "2099-01-05", event: { slug: "ailg-l" },
-        starts_at: "2099-01-06T00:00:00Z", ends_at: "2099-01-06T02:00:00Z" }]);
+      return Response.json([{ event_id: "live", session_date: "2027-01-05", event: { slug: "ailg-l" },
+        starts_at: "2027-01-06T00:00:00Z", ends_at: "2027-01-06T02:00:00Z" }]);
     }
     assert.equal(q.get("event_id"), "eq.live");
-    assert.equal(q.get("session_date"), "eq.2099-01-05");
+    assert.equal(q.get("session_date"), "eq.2027-01-05");
     assert.equal(q.get("blocked_at"), "is.null");
     assert.equal(q.get("select"), "email,token");
     calls.push("lookup");
