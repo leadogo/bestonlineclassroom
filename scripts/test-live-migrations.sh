@@ -254,6 +254,36 @@ sql -f supabase/migrations/072_kai_live.rollback.sql
 apply_migration 072_kai_live.sql
 sql -f supabase/tests/072_kai_live.sql
 
+# MAR-85 keeps 069 intact. Run its original test again with the KAI RPC installed.
+apply_migration 074_kai_control.sql
+sql -f supabase/tests/074_kai_control.sql
+sql -f supabase/migrations/074_kai_control.rollback.sql
+[[ $(sql -Atc "select to_regproc('kai_claim_live_send') is null and not exists(select from _migrations where name like '074_%')") == t ]]
+apply_migration 074_kai_control.sql
+sql -f supabase/tests/069_live_control.sql
+sql -f supabase/tests/074_kai_control.sql
+
+# Concurrent confirmations can claim only one chat and one individual pitch per seat.
+sql -c "insert into auth.users values (gen_random_uuid()),(gen_random_uuid());
+  insert into team_members(id,email,display_name) select id,id||'@example.invalid','Desk' from auth.users;
+  update live_sessions set zoom_starts_at=now(), zoom_ends_at=now()+interval '1 hour', kaitlyn_bot_id=gen_random_uuid()
+    where session_date='2027-01-06' and event_id=(select id from events where slug='kai-live');
+  insert into registrants(event_id,session_date,token,first_name,email,phone,sms_consent)
+    select id,'2027-01-06','kai-race','Race','race@example.invalid','4035550111',true from events where slug='kai-live';
+  select record_live_attendance('81730470332','1799280000000','kai-race','join',now(),1,null,'race@example.invalid')"
+kai_race() {
+  sql -Atc "begin; select kai_claim_live_send(event_id,session_date,(select id from team_members order by id limit 1 offset $1),
+    'booking','zoom',array[r.id],false,1,$2,kaitlyn_bot_id) is not null
+    from registrants r join live_sessions using(event_id,session_date) where token='kai-race'; select pg_sleep(0.2); commit;"
+}
+for chat_only in true false; do
+  kai_race 0 "$chat_only" >"$dir/a" & first=$!
+  kai_race 1 "$chat_only" >"$dir/b" & second=$!
+  wait "$first"
+  wait "$second"
+  [[ $(cat "$dir/a" "$dir/b" | sort | tr -d '\n') == ft ]]
+done
+
 # Challenge registration and links are independent of the two single-day events.
 for pass in apply reapply; do
   apply_migration 075_challenge_live.sql

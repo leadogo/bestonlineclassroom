@@ -18,8 +18,8 @@ export default async function LiveControlPage({ params, searchParams }: {
   });
   return (
     <>
-      <PageHeader crumbs={[["Webinars", "/admin"]]} title="AILG Live" subtitle={when} />
-      <Controls key={initial.date} event={event} initial={initial} />
+      <PageHeader crumbs={[["Webinars", "/admin"]]} title={initial.pitch.title} subtitle={when} />
+      <Controls key={event + initial.date} event={event} initial={initial} />
     </>
   );
 }

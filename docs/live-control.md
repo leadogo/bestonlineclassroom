@@ -21,3 +21,13 @@ The server rechecks who qualifies at confirmation and reserves up to the confirm
 **Re-send to failures** requires a new admin confirmation. It targets only currently eligible seats whose latest result for this session and action is `error`, including a second 429 or work left at 270 seconds. Review ambiguous provider timeouts in AC first. Tagged, skipped and pending seats stay excluded. Unknown results after an interrupted write require manual reconciliation. No-show checks include other registrations with the same phone, both at reservation and before tagging.
 
 Rollback refuses to discard history or assigned bot IDs.
+
+## Katherine AI Live controls (MAR-85)
+
+Use `/admin/live/kai-live?date=2027-01-06` on a trusted admin device. Main owns migration 074 after review. It adds a service-role reservation function and reuses the 069 log. The internal `booking` action records the checkout pitch for this event. Disable `kai_control_enabled` before rollback. The log survives rollback.
+
+All switches ship off. Preview requires `live_events_enabled`, `live_control_enabled` and `kai_control_enabled`. Public registration has its own switch. The room count uses the same Zoom attendance feed and time window as AILG.
+
+- Leave `KAI_CHECKOUT_URL` unset until MAR-45 supplies the HTTPS checkout page. The button stays disabled with “checkout page not set” until then. The displayed link and Kaitlyn’s post use that same URL.
+- During the AC pause leave `KAI_PITCH_TAG`, `KAI_REJOIN_TAG` and `KAI_JOIN_FIELD_ID` unset. With the checkout configured, one confirmed press can post to the entire Zoom chat once per session. This requires `live_sends_enabled`, `zoom_attendance_enabled`, `kaitlyn_zoom_enabled`, a configured session bot and at least one eligible attendee in the Zoom feed. No personal messages or retries are queued. Removal remains independent of sending.
+- After approval and provisioning, `KAI_PITCH_TAG=kail_pitch` selects individual sends. Verify the automation points to the same checkout. Late arrivals require another confirmed press. Only newly eligible people receive the pitch and the chat post never repeats. No-show texts also require a separate provisioned Katherine trigger in `KAI_REJOIN_TAG`, the Katherine personal join field in `KAI_JOIN_FIELD_ID` and `live_rejoin_enabled`. The same contact, consent, timing and delivery checks apply.
