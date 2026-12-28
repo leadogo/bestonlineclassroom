@@ -3,6 +3,8 @@ import { PageHeader } from "../../ui";
 import { snapshot } from "./actions";
 import { Controls } from "./Controls";
 
+export const maxDuration = 300;
+
 export default async function LiveControlPage({ params, searchParams }: {
   params: Promise<{ event: string }>;
   searchParams: Promise<{ date?: string | string[] }>;

@@ -1,72 +1,153 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Preview } from "@/lib/live-control";
-import { snapshot } from "./actions";
+import type { Preview, Send, Operation, Confirmation } from "@/lib/live-control";
+import { pollRoom } from "@/lib/live-control-poll";
+import { btn, btnQuiet, btnDanger } from "../../ui";
+import { press, snapshot } from "./actions";
 
 const clock = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/New_York", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short",
 });
+const labels = { booking: "Send booking link", rejoin: "Re-send join link to no-shows", remove: "Remove Kaitlyn" };
+const link = "https://join.bookmoreshowings.com/book/ailg-live?utm_content=chat";
 
 export function Controls({ event, initial }: { event: string; initial: Preview }) {
   const [view, setView] = useState<Preview | null>(initial);
+  const [last, setLast] = useState(initial.room === null ? null : initial);
+  const [stale, setStale] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [confirm, setConfirm] = useState<{ action: Send; op: Operation; key: Confirmation } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+
   useEffect(() => {
     let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
-    function schedule(current: Preview) {
-      if (current.checked > current.end + 60 * 60_000) return;
-      const untilOpen = current.start - 30 * 60_000 - current.checked;
-      timer = setTimeout(refresh, Math.max(5000, Math.min(untilOpen, 3_600_000)));
-    }
-    async function refresh() {
+    if (initial.checked > initial.end + 3_600_000) return;
+    const delay = retry ? 0 : Math.max(5000, Math.min(initial.start - 1_800_000 - initial.checked, 3_600_000));
+    const stop = pollRoom(document, async () => {
       try {
-        // Pin the occurrence even if the next session becomes available mid-poll.
         const next = await snapshot(event, initial.date);
-        if (disposed) return;
+        if (disposed) return "stop";
         setView(next);
-        if (next) schedule(next);
+        if (!next) return "stop";
+        setConfirm(old => old && next.keys?.[old.op].count && next.keys[old.op].scope === old.key.scope && next.sends && !next.disabled[old.action] ? old : null);
+        setStale(false);
+        if (next.room !== null) setLast(next);
+        if (next.checked > next.end + 3_600_000) return "stop";
+        if (next.feed === "clicks" || (next.feed === "zoom" && !next.keys)) return "failed";
+        return "success";
       } catch {
-        if (disposed) return;
-        setView(null);
-        timer = setTimeout(refresh, 5000);
+        if (!disposed) { setStale(true); setConfirm(null); }
+        return "failed";
       }
-    }
-    schedule(initial);
-    return () => { disposed = true; clearTimeout(timer); };
-  }, [event, initial]);
+    }, () => setPaused(true), delay);
+    return () => { disposed = true; stop(); };
+  }, [event, initial, retry]);
 
-  if (!view) return <p role="alert" className="py-6">Room data unavailable. Reload to check your access.</p>;
-  if (view.feed === "outside") return <p className="py-6 text-muted">Room preview opens 30 minutes before the session and closes one hour after it ends.</p>;
+  if (!view) return <p role="alert" className="py-6">Room unavailable. Reload to check your access.</p>;
+  const outside = view.feed === "outside";
   const fallback = view.feed === "clicks";
-  const waiting = view.feed === "waiting";
-  const early = view.checked >= view.start && view.checked < view.start + 15 * 60_000;
+  const prior = stale || fallback;
+  const show = prior ? last : view;
+  function refresh() {
+    setPaused(false);
+    setConfirm(null);
+    setRetry(n => n + 1);
+  }
+  async function submit(action: Operation | "remove", key: Confirmation | null) {
+    setBusy(true);
+    setConfirm(null);
+    setNotice("");
+    try {
+      setNotice(await press(event, initial.date, action, key));
+    } catch {
+      setNotice("Couldn’t verify the result. Check Zoom and the log before trying again.");
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  }
+
+  function sendButton(action: Send, op: Operation) {
+    const key = view?.keys?.[op];
+    const disabled = !view?.sends || !key?.count || busy || stale || !!view.disabled[action];
+    if (op !== action && !key?.count) return null;
+    if (!disabled && confirm?.op === op && confirm.key.scope === key.scope) {
+      return <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => setConfirm(null)} className={btnQuiet}>Cancel</button>
+        <button type="button" onClick={() => submit(op, confirm.key)} className={btn}>Yes, {op === action ? "send" : "re-send"} to {confirm.key.count}</button>
+      </div>;
+    }
+    return <button type="button" disabled={disabled} onClick={() => key && setConfirm({ action, op, key })}
+      className={op === "booking" ? btn : btnQuiet}>{op === action ? labels[action] : `Re-send to failures (${key?.count})`}</button>;
+  }
+
   return (
     <div className="max-w-2xl">
-      <section className="flex flex-wrap items-end justify-between gap-4 border-b border-line py-7">
-        <div>
-          <h2 className="font-bold">Room now</h2>
-          <p className="mt-2 text-6xl font-bold tabular-nums" aria-live="polite">{view.room ?? "—"}</p>
+      {outside ? <p className="py-6 text-muted">Controls open 30 minutes before the session and close one hour after it ends.</p> : <>
+        <section className="flex flex-wrap items-end justify-between gap-4 border-b border-line py-6">
+          <div>
+            <h2 className="font-bold">{prior ? "Last known room count" : "Room now"}</h2>
+            <p className="mt-2 text-6xl font-bold tabular-nums" aria-live="polite">{show?.room ?? "—"}</p>
+          </div>
+          <div className="text-sm tabular-nums text-muted">
+            {show?.lastDelivery && <p>Last Zoom update · {clock.format(show.lastDelivery)}</p>}
+            {show && <p>Checked · {clock.format(show.checked)}</p>}
+          </div>
+        </section>
+        {stale ? <p role="alert" className="pt-4 text-cta">Refresh failed. The last count may be out of date.</p> :
+          fallback ? <p role="alert" className="pt-4 text-cta">Zoom feed unavailable. Booking uses this session’s join clicks. No-shows are unknown.</p> :
+          view.feed === "waiting" ? <p role="status" className="pt-4 text-cta">Waiting for the first Zoom update.</p> :
+          !view.keys && <p role="alert" className="pt-4 text-cta">Couldn’t verify recipients. Sending paused.</p>}
+        {paused && <button type="button" onClick={refresh} className={btnQuiet + " mt-3"}>Updates paused · Retry</button>}
+        <h2 className="mt-6 font-bold">{view.sends ? "Send links" : "Audience preview"}</h2>
+        {!view.sends && <p className="mt-1 text-sm text-muted">Sending is off.</p>}
+        <div className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel px-4">
+          {(["booking", "rejoin"] as const).map(action => {
+            const count = action === "booking" ? view.booking : view.noShows;
+            return <div key={action} className="flex flex-wrap items-center justify-between gap-3 py-4">
+              <div>
+                <p className="font-bold tabular-nums">{stale ? "—" : count ?? "—"} eligible for first send</p>
+                <p className="text-sm text-muted">{action === "booking" ? fallback ? "Join clicks only" : "Currently in Zoom" :
+                  "Never joined · First 15 minutes only"}</p>
+                {view.disabled[action] && <p className="text-sm text-muted">{view.disabled[action]}</p>}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {sendButton(action, action)}
+                {sendButton(action, action === "booking" ? "retryBooking" : "retryRejoin")}
+              </div>
+            </div>;
+          })}
         </div>
-        <div className="text-sm tabular-nums text-muted">
-          {view.lastDelivery && <p>Last Zoom update · {clock.format(view.lastDelivery)}</p>}
-          <p>Checked · {clock.format(view.checked)}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 py-4">
+          <p className="text-sm text-muted">{view.bot ? "Kaitlyn · Zoom chat" : "Kaitlyn is off or missing a session bot. Paste the link manually."}</p>
+          <button type="button" className={btnDanger} disabled={!view.bot || busy} onClick={() => submit("remove", null)}>Remove Kaitlyn</button>
         </div>
-      </section>
-      {waiting && <p role="status" className="pt-5 text-cta">Waiting for the first Zoom update. Attendance is unconfirmed.</p>}
-      {fallback && <p role="status" className="pt-5 text-cta">Zoom feed unavailable. The booking preview uses this session’s join clicks. No-shows are unknown.</p>}
-      {!waiting && view.booking === null && <p role="alert" className="pt-5 text-cta">Couldn’t verify recipients. Previews unavailable.</p>}
-      <h2 className="mt-7 font-bold">Audience preview</h2>
-      <p className="mt-1 text-sm text-muted">Read only. Sending and Zoom controls are off.</p>
-      <dl className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel px-4">
-        <div className="flex items-center justify-between gap-4 py-4">
-          <dt>Send booking link<p className="text-sm text-muted">{fallback ? "Eligible join-link visitors" : "Eligible attendees in Zoom"}</p></dt>
-          <dd className="text-2xl font-bold tabular-nums">{view.booking ?? "—"}</dd>
-        </div>
-        <div className="flex items-center justify-between gap-4 py-4">
-          <dt>Re-send join link to no-shows<p className="text-sm text-muted">{early ? "Eligible registrants who never joined" : "First 15 minutes only"}</p></dt>
-          <dd className="text-2xl font-bold tabular-nums">{view.noShows ?? "—"}</dd>
-        </div>
-      </dl>
+        <label className="block text-sm text-muted">Booking link for chat
+          <input className="mt-1 block w-full rounded-lg border border-line bg-panel p-3 text-ink" readOnly value={link} onFocus={e => e.target.select()} />
+        </label>
+      </>}
+      <p role="status" className="mt-4 text-cta">{notice}</p>
+      <h2 className="mt-6 font-bold">Send log</h2>
+      <p className="text-sm text-muted">Counts show requests accepted by ActiveCampaign. Delivery can take longer.</p>
+      {!view.history.length && <p className="mt-3 text-sm">No actions yet.</p>}
+      <ol className="divide-y divide-line">
+        {view.history.map((entry, i) => <li key={i} className="py-3 text-sm">
+          <p>{entry.actor_name} · {clock.format(Date.parse(entry.pressed_at))} · {labels[entry.action]}{entry.retry && " · Re-send to failures"}</p>
+          {entry.action !== "remove" && <p>Sent to {entry.accepted} of {entry.confirmed}
+            {entry.errors > 0 && <span className="text-cta"> · {entry.errors} failed</span>}
+            {entry.confirmed - entry.accepted - entry.errors - entry.pending > 0 &&
+              <span> · {entry.confirmed - entry.accepted - entry.errors - entry.pending} skipped</span>}
+          </p>}
+          {entry.chat === null && <p className="text-muted">Awaiting results. Recipients reserved.</p>}
+          {entry.chat !== null && entry.pending > 0 && <p className="text-cta">Check {entry.pending} unverified results in ActiveCampaign.</p>}
+          {entry.chat === "failed" && <p className="text-cta">{entry.action === "remove" ? "Remove Kaitlyn manually in Zoom." : "Kaitlyn not in room or chat failed. Paste the link manually."}</p>}
+          {entry.chat === "posted" && <p>Posted in chat</p>}
+          {entry.chat === "removed" && <p>Removal requested</p>}
+        </li>)}
+      </ol>
     </div>
   );
 }

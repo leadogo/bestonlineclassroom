@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { pageAll } from "./db.ts";
 import { AILG_LIVE, liveEventsEnabled } from "./live-events.ts";
+import { UUID_RE } from "./registrants.ts";
 import { toE164 } from "./sms-opt-out.ts";
 
 type Env = Record<string, string | undefined>;
@@ -10,10 +12,10 @@ type Visit = {
   kind: "join" | "leave";
   received_at: string;
 };
-type Seat = { id: string; phone: string | null; sms_consent: boolean | null; blocked_at: string | null };
+type Seat = { id: string; email: string | null; token: string; phone: string | null; sms_consent: boolean | null; blocked_at: string | null };
 type Occurrence = {
   event_id: string; session_date: string; starts_at: string; ends_at: string;
-  status?: string; zoom_starts_at?: string | null; zoom_ends_at?: string | null;
+  kaitlyn_bot_id: string | null; status?: string; zoom_starts_at?: string | null; zoom_ends_at?: string | null;
 };
 
 export function canPreview(role: string | undefined, event: string, date: unknown, env: Env = process.env) {
@@ -25,15 +27,14 @@ export function canPreview(role: string | undefined, event: string, date: unknow
 
 // The desk follows Zoom even when the advertised time moves. Keep the session
 // available through end + 60 minutes, including when opening the undated URL.
-async function controlSession(db: SupabaseClient, date: string | undefined, now: Date, directory: boolean) {
-  const extra = directory ? ",status,zoom_starts_at,zoom_ends_at" : ""; // 060 works before 067.
-  const query = db.from("live_sessions").select("event_id,session_date,starts_at,ends_at,event:events!inner(slug)" + extra)
+export async function controlSession(db: SupabaseClient, date: string | undefined, now: Date) {
+  const query = db.from("live_sessions").select("event_id,session_date,starts_at,ends_at,status,zoom_starts_at,zoom_ends_at,kaitlyn_bot_id,event:events!inner(slug)")
     .eq("event.slug", AILG_LIVE).eq("event.join_mode", "zoom");
   if (date) query.eq("session_date", date);
   const { data, error } = await query.overrideTypes<Occurrence[], { merge: false }>();
   if (error) throw new Error("Session lookup failed");
   return data.filter(row => row.status !== "Vacation").map(row => ({
-    eventId: row.event_id, day: row.session_date,
+    eventId: row.event_id, day: row.session_date, bot: row.kaitlyn_bot_id,
     start: Date.parse(row.zoom_starts_at ?? row.starts_at), end: Date.parse(row.zoom_ends_at ?? row.ends_at),
   })).sort((a, b) => a.start - b.start).find(row => date ? row.day === date : row.end + 60 * 60_000 >= +now);
 }
@@ -60,26 +61,73 @@ async function attendance(db: SupabaseClient, eventId: string, date: string) {
   return { seen, present, lastDelivery };
 }
 
-export async function audience(db: SupabaseClient, date: string | undefined, optOuts: () => Promise<Set<string>>,
+export type Send = "booking" | "rejoin";
+export type Operation = Send | "retryBooking" | "retryRejoin";
+export type Confirmation = { scope: string; count: number };
+export type Result = "tagged" | "skipped" | "error";
+export type Recipient = { id: string; email: string; phone: string; token: string };
+type Press = {
+  action: Send | "remove"; actor_name: string; pressed_at: string; retry: boolean; confirmed: number;
+  results: { registrant_id: string; result: Result | null }[];
+  chat: "posted" | "removed" | "failed" | "off" | null;
+};
+type Session = NonNullable<Awaited<ReturnType<typeof controlSession>>>;
+export const inWindow = (s: Session, now: Date) => +now >= s.start - 30 * 60_000 && +now <= s.end + 60 * 60_000;
+
+// Main configures these only after provisioning the MAR-43 automations.
+export function trigger(action: Send, env: Env) {
+  if (action === "booking") return env.AILG_L_PITCH_TAG === "ailg-l_pitch" ? env.AILG_L_PITCH_TAG : null;
+  const tag = env.AILG_L_REJOIN_TAG;
+  return tag && /^ailg-l_[a-z0-9_-]+$/.test(tag) && !["ailg-l_pitch", "ailg-l_registered"].includes(tag) ? tag : null;
+}
+
+export function botReady(bot: string | null, env: Env) {
+  return !!bot && UUID_RE.test(bot) && env.kaitlyn_zoom_enabled === "1" && !!env.RECALL_API_KEY
+    && /^(us-east-1|us-west-2|eu-central-1|ap-northeast-1)$/.test(env.RECALL_REGION ?? "us-east-1");
+}
+
+export async function loadControl(db: SupabaseClient, date: string | undefined, optOuts: () => Promise<Set<string>>,
   now = new Date(), env: Env = process.env) {
-  const session = await controlSession(db, date, now, env.live_directory_enabled === "1");
+  const session = await controlSession(db, date, now);
   if (!session) return null;
   const { eventId, day, start, end } = session;
-  const base = { date: day, start, end, checked: +now };
-  const empty = { room: null, booking: null, noShows: null, lastDelivery: null };
-  if (+now < start - 30 * 60_000 || +now > end + 60 * 60_000) {
-    return { ...base, ...empty, feed: "outside" as const };
-  }
+  const presses = await pageAll<Press>((from, to) => db.from("live_control_presses")
+    .select("action, actor_name, pressed_at, confirmed, retry, chat, results:live_control_results(registrant_id,result)")
+    .eq("event_id", eventId).eq("session_date", day).order("pressed_at", { ascending: false }).order("id").range(from, to));
+  const history = presses.map(({ results, ...entry }) => ({
+    ...entry, accepted: results.filter(x => x.result === "tagged").length,
+    errors: results.filter(x => x.result === "error").length,
+    pending: results.filter(x => x.result === null).length,
+  }));
+  const bot = botReady(session.bot, env);
+  const ac = !!env.ACTIVECAMPAIGN_API_URL && !!env.ACTIVECAMPAIGN_API_KEY;
+  const base = {
+    date: day, start, end, checked: +now, history,
+    sends: env.live_sends_enabled === "1" && env.zoom_attendance_enabled === "1",
+    bot,
+    disabled: {
+      booking: !ac || !trigger("booking", env) ? "ActiveCampaign booking trigger not configured."
+        : !bot ? "Booking needs Kaitlyn connected to this session." : null,
+      rejoin: !ac || !trigger("rejoin", env) ? "ActiveCampaign no-show trigger not configured."
+        : env.live_rejoin_enabled !== "1" ? "No-show texts off · 20-minute spacing applies." : null,
+    },
+  };
+  const empty = { room: null, booking: null, noShows: null, lastDelivery: null, keys: null };
+  const targets: Record<Operation, Recipient[]> = { booking: [], rejoin: [], retryBooking: [], retryRejoin: [] };
+  if (!inWindow(session, now)) return { session, targets, view: { ...base, ...empty, feed: "outside" as const } };
 
-  const feed = env.zoom_attendance_enabled === "1" ? await attendance(db, eventId, day).catch(() => null) : null;
-  if (feed && !feed.lastDelivery) return { ...base, ...empty, feed: "waiting" as const };
+  const feed = env.zoom_attendance_enabled === "1" ? await attendance(db, eventId, day).catch(() => {
+    console.error("[live-control] 068 attendance read failed", { eventId, day });
+    return null;
+  }) : null;
+  if (feed && !feed.lastDelivery) return { session, targets, view: { ...base, ...empty, feed: "waiting" as const } };
   const status = feed
     ? { feed: "zoom" as const, room: feed.present.size, lastDelivery: feed.lastDelivery }
     : { feed: "clicks" as const, room: null, lastDelivery: null };
 
   try {
-    const [seats, stopped, targets] = await Promise.all([
-      pageAll<Seat>((from, to) => db.from("registrants").select("id, phone, sms_consent, blocked_at")
+    const [seats, stopped, present] = await Promise.all([
+      pageAll<Seat>((from, to) => db.from("registrants").select("id, email, phone, token, sms_consent, blocked_at")
         .eq("event_id", eventId).eq("session_date", day).neq("source", "test").order("id").range(from, to)),
       optOuts(),
       feed?.present ?? pageAll<{ registrant_id: string }>((from, to) => db.from("link_clicks").select("registrant_id")
@@ -87,20 +135,47 @@ export async function audience(db: SupabaseClient, date: string | undefined, opt
         .gte("at", new Date(start - 30 * 60_000).toISOString()).lte("at", now.toISOString())
         .order("id").range(from, to)).then(rows => new Set(rows.map(row => row.registrant_id))),
     ]);
-    const eligible = seats.filter(seat => {
-      const phone = toE164(seat.phone);
-      return !seat.blocked_at && seat.sms_consent === true && phone && !stopped.has(phone);
+    const early = feed && +now >= start && +now < start + 15 * 60_000;
+    const phones = new Map(seats.map(s => [s.id, toE164(s.phone)]));
+    const seen = new Set(Array.from(feed?.seen ?? [], id => phones.get(id)));
+    for (const action of ["booking", "rejoin"] as const) {
+      if (action === "rejoin" && !early) continue;
+      // Newest first. A pending, skipped or tagged retry supersedes any older error.
+      const latest = new Map<string, Result | null>();
+      for (const p of presses) if (p.action === action) {
+        for (const x of p.results) if (!latest.has(x.registrant_id)) latest.set(x.registrant_id, x.result);
+      }
+      const used = new Map(Array.from(latest.keys(), id => [phones.get(id), id]));
+      const retry = action === "booking" ? "retryBooking" : "retryRejoin";
+      for (const seat of seats) {
+        const phone = phones.get(seat.id);
+        if (!phone || !seat.email || seat.blocked_at || seat.sms_consent !== true || stopped.has(phone)
+          || (used.has(phone) && used.get(phone) !== seat.id)) continue;
+        if (latest.has(seat.id) && latest.get(seat.id) !== "error") continue;
+        if (action === "booking" ? !present.has(seat.id) : seen.has(phone)) continue;
+        targets[latest.has(seat.id) ? retry : action].push({ id: seat.id, email: seat.email, token: seat.token, phone });
+        used.set(phone, seat.id);
+      }
+    }
+    // Keep the confirmation across room churn, never across a change of
+    // session, feed or operation. Only counts and a scope go to the browser.
+    const confirmation = (op: Operation): Confirmation => ({
+      scope: createHash("sha256").update(JSON.stringify([eventId, day, op, status.feed, session.bot])).digest("hex"),
+      count: targets[op].length,
     });
-    return {
-      ...base, ...status,
-      booking: eligible.filter(seat => targets.has(seat.id)).length,
-      noShows: feed && +now >= start && +now < start + 15 * 60_000
-        ? eligible.filter(seat => !feed.seen.has(seat.id)).length : null,
+    const keys = {
+      booking: confirmation("booking"), rejoin: confirmation("rejoin"),
+      retryBooking: confirmation("retryBooking"), retryRejoin: confirmation("retryRejoin"),
     };
+    return { session, targets, view: { ...base, ...status, keys,
+      booking: targets.booking.length, noShows: early ? targets.rejoin.length : null } };
   } catch {
-    // A missing STOP list or partial read must never look like an eligible audience.
-    return { ...base, ...empty, ...status };
+    return { session, targets, view: { ...base, ...empty, ...status } };
   }
+}
+
+export async function audience(...args: Parameters<typeof loadControl>) {
+  return (await loadControl(...args))?.view ?? null;
 }
 
 export type Preview = NonNullable<Awaited<ReturnType<typeof audience>>>;
