@@ -10,8 +10,8 @@ export function signingKey(env: Env) {
   return bytes.length >= 16 ? bytes : null;
 }
 
-export function recallReady(env: Env, remove = false) {
-  return (remove || env.kaitlyn_zoom_enabled === "1") && !!env.RECALL_API_KEY?.trim()
+export function recallReady(env: Env) {
+  return !!env.RECALL_API_KEY?.trim()
     && /^(us-east-1|us-west-2|eu-central-1|ap-northeast-1)$/.test(env.RECALL_REGION ?? "us-east-1");
 }
 
@@ -19,12 +19,11 @@ export function recall(env: Env, send = fetch) {
   const simulated = send !== fetch;
   const testing = process.env.NODE_TEST_CONTEXT || process.env.NODE_ENV === "test" || process.env.GITHUB_ACTIONS
     || (process.env.CI && process.env.VERCEL_ENV !== "production");
-  if (!recallReady(env, true) || (simulated && (process.env.NODE_ENV === "production" || env.NODE_ENV === "production"))
+  if (!recallReady(env) || (simulated && (process.env.NODE_ENV === "production" || env.NODE_ENV === "production"))
     || (!simulated && testing)) {
     throw Error("Recall unavailable");
   }
   const request = async (path: string, method: string, body?: object) => {
-    if (env.kaitlyn_zoom_enabled !== "1" && !path.endsWith("/leave_call/")) throw Error("Recall disabled");
     const response = await send(`https://${env.RECALL_REGION ?? "us-east-1"}.recall.ai/api/v1/bot/${path}`, {
       method, redirect: "error", signal: AbortSignal.timeout(5000), cache: "no-store",
       headers: { Authorization: "Token " + env.RECALL_API_KEY, "Content-Type": "application/json" },

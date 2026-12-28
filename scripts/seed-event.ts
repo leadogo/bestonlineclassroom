@@ -10,12 +10,12 @@ const EVENTS: Record<string, Record<string, unknown>> = {
     host_name: "William Kabrall",
     timezone: "America/New_York",
     start_time: "19:00",
-    days: [], // OFF until William previews. Do not inherit AILG campaigns or reminders.
+    days: [0, 1, 2, 3, 4, 5, 6],
     tags: {},
     reminder_rules: [],
-    autopilot: "off",
+    autopilot: "auto",
     katherine_enabled: false,
-    kaitlyn_mode: "off",
+    kaitlyn_mode: "assisted",
     kaitlyn_facts: "Katherine AI Masterclass has no replay. The Get Katherine AI button opens checkout. Use only William’s approved knowledge for current product details. Refer unanswered questions to the team.",
     cta_at_seconds: 3711, // First checkout link at 1:12:15, minus 10:24.
     cta_hide_seconds: 5919, // William leaves the link up through his farewell.

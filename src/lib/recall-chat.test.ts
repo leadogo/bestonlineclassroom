@@ -6,7 +6,7 @@ import { parseDecision } from "./kaitlyn.ts";
 import { recallChat } from "./recall-chat.ts";
 
 const secret = Buffer.alloc(32, 42);
-const env = { live_events_enabled: "1", kaitlyn_zoom_enabled: "1", RECALL_API_KEY: "fixture",
+const env = { RECALL_API_KEY: "fixture",
   RECALL_WEBHOOK_SECRET: "whsec_" + secret.toString("base64"), KAITLYN_ZOOM_DESK_TS: "111.222" };
 const bot = "11111111-2222-3333-4444-555555555555";
 const replay = { key: "replay", question: "Is there a replay?", handling: "answer",
@@ -75,9 +75,8 @@ function fixture() {
   return { state, run };
 }
 
-test("off, missing verification secret, invalid, unsigned, expired and oversized never reach storage", async () => {
+test("missing verification secret, invalid, unsigned, expired and oversized never reach storage", async () => {
   const { run, state } = fixture(), payload = chat("Price?");
-  assert.equal((await run(signed(payload), { ...env, kaitlyn_zoom_enabled: "0" })).status, 404);
   assert.equal((await run(signed(payload), { ...env, RECALL_WEBHOOK_SECRET: "" })).status, 503);
   for (const signature of ["", "v1,broken", "v1," + secret.toString("base64")]) {
     assert.equal((await run(signed(payload, "msg", undefined, signature))).status, 401);

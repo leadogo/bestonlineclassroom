@@ -3,7 +3,6 @@ import { MAX_BODY, escapeMrkdwn } from "./chat.ts";
 import { autoGhostReason, checkMessage, cleanName } from "./chat-filter.ts";
 import { db } from "./db.ts";
 import { decide, isAsideToAttendee } from "./kaitlyn.ts";
-import { liveEventsEnabled } from "./live-events.ts";
 import { postOnce, recall, signingKey, type Env } from "./recall.ts";
 import { UUID_RE } from "./registrants.ts";
 import { CHAT_CHANNEL, postNotice } from "./slack.ts";
@@ -41,7 +40,6 @@ async function verify(request: Request, env: Env) {
 
 export async function recallChat(request: Request, env: Env = process.env, connect = db, send = fetch,
   notify = postNotice, classify = decide) {
-  if (!liveEventsEnabled(env) || env.kaitlyn_zoom_enabled !== "1") return response(404);
   const signed = await verify(request, env);
   if (signed instanceof Response) return signed;
   const event = signed.payload;

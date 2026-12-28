@@ -1,6 +1,6 @@
-import { hasReplay, KAI_R, recordedOff } from "@/lib/recorded-events";
+import { hasReplay, KAI_R } from "@/lib/recorded-events";
 import { dailyCalendarCounts, providers, type CalendarTap } from "@/lib/live-calendar";
-import { AILG_LIVE, liveEventsEnabled, liveSession } from "@/lib/live-events";
+import { AILG_LIVE, liveSession } from "@/lib/live-events";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { importSimulated, removeSimulatedName, saveConfirmation, saveCopy, saveNames, saveReminders, saveSettings, saveTags } from "./actions";
@@ -22,7 +22,7 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
   const { slug } = await params;
   const me = await getTeamMember();
   if (me?.role !== "admin") redirect("/admin");
-  if (slug === AILG_LIVE && liveEventsEnabled()) {
+  if (slug === AILG_LIVE) {
     const session = await liveSession(db());
     const taps = await pageAll<CalendarTap & { path: string; session_date: string }>((from, to) => db().from("link_clicks")
       .select("path, session_date, at, src, event:events!inner(slug)").eq("event.slug", AILG_LIVE)
@@ -79,7 +79,7 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
       <PageHeader
         crumbs={[["Webinars", "/admin"], [event.title, `/admin/events/${slug}`]]}
         title={event.title}
-        subtitle={recordedOff(event) ? "Off. Only authorized previews can open the room." : <>Next session {next.date}. The open link is /w/{slug}; a landing page or Zap registers people with <code className="rounded bg-panel px-1.5 py-0.5 text-[13px]">event: {slug}</code>.</>}
+        subtitle={<>Next session {next.date}. The open link is /w/{slug}; a landing page or Zap registers people with <code className="rounded bg-panel px-1.5 py-0.5 text-[13px]">event: {slug}</code>.</>}
         action={
           <>
             <Link href={`/admin/events/${slug}/sessions/${next.date}`} className={btnQuiet}>
@@ -122,10 +122,10 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
             <Field label="Timezone" name="timezone" value={event.timezone} hint="IANA name, e.g. America/New_York (the AI Leads masterclass runs on Eastern)" />
           </div>
           <fieldset className="flex flex-wrap gap-2 text-sm">
-            <legend className="mb-1.5 w-full font-bold">Days it runs{slug === KAI_R && " (leave all unchecked to keep it off)"}</legend>
+            <legend className="mb-1.5 w-full font-bold">Days it runs</legend>
             {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d, i) => (
               <label key={d} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line px-3 has-[:checked]:border-brand has-[:checked]:bg-brand/10">
-                <input type="checkbox" name={`day_${i}`} defaultChecked={(event.days ?? [0, 1, 2, 3, 4, 5, 6]).includes(i)} className="h-4 w-4 accent-brand" />
+                <input type="checkbox" name={`day_${i}`} defaultChecked={!event.days?.length || event.days.includes(i)} className="h-4 w-4 accent-brand" />
                 {d}
               </label>
             ))}

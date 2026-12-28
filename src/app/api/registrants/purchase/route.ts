@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { bearerOk, parsePurchaseReport, type KitBuyerReport } from "@/lib/purchases";
 import { sendFastStartWelcome } from "@/lib/fast-start-send";
 import { getEvent, roomEvent } from "@/lib/events";
-import { AILG_LIVE, liveEventsEnabled } from "@/lib/live-events";
+import { AILG_LIVE } from "@/lib/live-events";
 import { register } from "@/lib/register";
 import { saleStats } from "@/lib/sale-stats";
 
@@ -11,11 +11,8 @@ export const dynamic = "force-dynamic";
 
 const BUYER_COLUMNS = "id, first_name, email, ip, attribution, session_date, event_id, event:events!inner(slug, join_mode)";
 type RegistrantRow = { id: string; first_name: string | null; email: string | null; ip: string | null; attribution: Record<string, unknown> | null; session_date: string | null; event_id: string | null; event: { slug: string; join_mode?: string | null } };
-// Keep recorded purchases working if this deployment precedes 059.
 async function readBuyer<T>(read: (columns: string) => PromiseLike<{ data: T | null; error: { code: string } | null }>) {
-  const result = await read(BUYER_COLUMNS);
-  if (result.error?.code === "42703" && !liveEventsEnabled()) return read(BUYER_COLUMNS.replace(", join_mode", ""));
-  return result;
+  return read(BUYER_COLUMNS);
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v.slice(0, 200) : null);
@@ -48,7 +45,7 @@ async function registrantForBuyer(buyer: KitBuyerReport): Promise<{ data: Regist
 
 async function buyerByRid(rid: string) {
   const direct = await readBuyer(columns => db().from("registrants").select(columns).eq("site_registration_id", rid).order("created_at", { ascending: false }).limit(1).maybeSingle<RegistrantRow>());
-  if (direct.error || direct.data || !liveEventsEnabled()) return direct;
+  if (direct.error || direct.data) return direct;
 
   // Like status, only resolve repeat IDs to an AILG Live seat. Fail before saving on a transient read error.
   const alias = await db().from("live_registration_aliases").select("registrant_id").eq("site_registration_id", rid).maybeSingle();

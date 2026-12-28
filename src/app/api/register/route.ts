@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { bearerOk } from "@/lib/purchases";
 import { db } from "@/lib/db";
-import { CHALLENGE, KAI_LIVE, liveEventsEnabled, liveOff, signupEvent } from "@/lib/live-events";
+import { signupEvent } from "@/lib/live-events";
 import { liveConsent, registerLive } from "@/lib/live-registration";
 import { zoomClient } from "@/lib/zoom-registration";
 import { register } from "@/lib/register";
@@ -27,9 +27,6 @@ export async function POST(request: Request) {
   } catch {
     return Response.json({ error: "Invalid JSON" }, { status: 400 });
   }
-  if (typeof body === "object" && body && "event" in body && signupEvent(String(body.event).trim()) && !liveEventsEnabled()) {
-    return liveOff();
-  }
   const parsed = parseRegisterBody(body);
   if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 422 });
   const input = parsed.input;
@@ -44,7 +41,6 @@ export async function POST(request: Request) {
     }
   }
 
-  if (input.event === KAI_LIVE || input.event === CHALLENGE) return Response.json({ error: "Unknown event" }, { status: 404 });
   const r = await register(input);
   if (!r.ok) return Response.json({ error: r.error }, { status: r.status });
   const { id, token, session } = r;

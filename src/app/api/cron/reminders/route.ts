@@ -1,4 +1,4 @@
-import { scheduledRoomEvent } from "@/lib/events";
+import { allowsRecordedOutreach } from "@/lib/events";
 import { currentOrNextSession, scheduleOf } from "@/lib/daily-schedule";
 import { db } from "@/lib/db";
 import type { EventRow } from "@/lib/events";
@@ -25,7 +25,7 @@ export async function GET(request: Request) {
   let failed = 0;
   const planned: string[] = [];
   for (const e of (events ?? []) as EventRow[]) {
-    if (!scheduledRoomEvent(e)) continue;
+    if (!allowsRecordedOutreach(e)) continue;
     const session = currentOrNextSession(scheduleOf(e), now);
     const due = dueRules(e.reminder_rules ?? [], session.start, windowStart, now);
     if (due.length === 0) continue;

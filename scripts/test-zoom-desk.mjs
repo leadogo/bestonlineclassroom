@@ -37,7 +37,7 @@ const browser = await chromium.launch({ channel: "chrome" });
 const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "35488"], {
   stdio: "inherit", env: { PATH: process.env.PATH, DEVICE_SECRET: "fixture", NEXT_TELEMETRY_DISABLED: "1",
     NEXT_PUBLIC_SUPABASE_URL: base, SUPABASE_URL: base, NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture", SUPABASE_SERVICE_ROLE_KEY: "fixture",
-    live_events_enabled: "1", live_control_enabled: "1", zoom_attendance_enabled: "1", kaitlyn_zoom_enabled: "1", RECALL_API_KEY: "fixture" },
+    RECALL_API_KEY: "fixture" },
 });
 const exit = once(server, "exit");
 try {

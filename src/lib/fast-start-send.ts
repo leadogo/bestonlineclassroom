@@ -6,7 +6,7 @@ import { hasReplay } from "./recorded-events.ts";
 import { db } from "./db.ts";
 import { scheduleOf, sessionFor } from "./daily-schedule.ts";
 import { getEvent } from "./events.ts";
-import { AILG_LIVE, liveEventsEnabled } from "./live-events.ts";
+import { AILG_LIVE } from "./live-events.ts";
 import { accessToken, fastStartOn, fastStartRecording, fastStartUrl, fastStartWelcome, recordingAvailableAt, recordingState, withLogo } from "./fast-start.ts";
 import { sendEmail } from "./postmark.ts";
 import { toHtml } from "./reminders.ts";
@@ -54,7 +54,6 @@ export async function buyerSession(registrantId: string | null) {
   if (ev.error) throw ev.error;
   if (ev.data?.slug === AILG_LIVE) {
     // Live buyers keep the recording of their occurrence. Never substitute a room video or Zoom join URL.
-    if (!liveEventsEnabled()) return { ...buyer, availableAt: null, videoUrl: null };
     const live = await db().from("live_sessions").select("ends_at, recording_url")
       .eq("event_id", reg.data.event_id).eq("session_date", reg.data.session_date)
       .maybeSingle<{ ends_at: string; recording_url: string | null }>();

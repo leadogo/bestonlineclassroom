@@ -44,7 +44,7 @@ jobs:
       - name: Test personal links, calendar buttons and recovery against local fixtures
         timeout-minutes: 2
         run: node scripts/test-live-links.mjs
-      - name: Verify the AILG review page makes no outside requests
+      - name: Verify the public AILG booking widget with intercepted iClosed
         timeout-minutes: 3
         run: |
           node_modules/.bin/next start -H 127.0.0.1 -p 3192 &

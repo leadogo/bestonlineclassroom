@@ -13,8 +13,7 @@ type Actor = { id: string; role: string };
 type Chat = "off" | "posted" | "removed" | "failed";
 
 export async function kaitlyn(bot: string | null, remove: boolean, env: Env, db: SupabaseClient, event: LiveSlug = AILG_LIVE, send = fetch): Promise<Chat> {
-  if (!remove && env.kaitlyn_zoom_enabled !== "1") return "off";
-  if (!bot || !botReady(bot, env, remove)) return "failed";
+  if (!bot || !botReady(bot, env)) return "failed";
   const api = recall(env, send);
   if (remove) {
     await api.leave(bot);
@@ -71,7 +70,7 @@ export async function runPress(db: SupabaseClient, actor: Actor | null, event: s
   confirmed: Confirmation | null, optOuts: () => Promise<Set<string>>, after: (work: () => Promise<void>) => void,
   env: Env = process.env, provider = providers, clock = () => new Date()) {
   const permitted = op === "remove" ? canRemove : canPreview;
-  if (!actor || !date || !permitted(actor.role, event, date, env)) return "Access denied.";
+  if (!actor || !date || !permitted(actor.role, event, date)) return "Access denied.";
   if (event === CHALLENGE && op !== "remove") return "Access denied.";
   const now = clock();
   const action = op === "retryBooking" ? "booking" : op === "retryRejoin" ? "rejoin" : op;
@@ -89,7 +88,7 @@ export async function runPress(db: SupabaseClient, actor: Actor | null, event: s
   // The emergency stop never waits for a working attendance or messaging provider.
   if (action === "remove") {
     const session = await controlSession(db, date, now, event);
-    if (!session || !inWindow(session, now) || !botReady(session.bot, env, true)) return "Kaitlyn is unavailable.";
+    if (!session || !inWindow(session, now) || !botReady(session.bot, env)) return "Kaitlyn is unavailable.";
     const reservation = event === CHALLENGE ? { id: null } : await claim(session.eventId, "bot", [], session.bot);
     if (!reservation) return "Check the session before removing Kaitlyn.";
     const outcome = await provider.bot(session.bot, true, env, db, event).catch(() => "failed" as const);
@@ -97,7 +96,7 @@ export async function runPress(db: SupabaseClient, actor: Actor | null, event: s
     return outcome === "removed" ? "Kaitlyn removal requested." : "Removal failed. Remove Kaitlyn in Zoom.";
   }
   if ((action !== "booking" && action !== "rejoin") || env.live_sends_enabled !== "1"
-    || env.zoom_attendance_enabled !== "1" || (action === "rejoin" && env.live_rejoin_enabled !== "1")) return "Sending is off.";
+    || (action === "rejoin" && env.live_rejoin_enabled !== "1")) return "Sending is off.";
   if (!confirmed || !Number.isSafeInteger(confirmed.count) || confirmed.count < 1 || confirmed.count > 2147483647) return "Confirm the audience first.";
   if (chatOnly && op !== "booking") return "Individual sends are paused.";
   const fresh = await loadControl(db, date, optOuts, now, env, event);

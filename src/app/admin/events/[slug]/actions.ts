@@ -9,7 +9,7 @@ import { asMode } from "@/lib/kaitlyn";
 import { localDate, scheduleOf } from "@/lib/daily-schedule";
 import { mp4Info } from "@/lib/mp4";
 import { REPLAY_COPY } from "@/lib/replay-content";
-import { hasReplay, KAI_R } from "@/lib/recorded-events";
+import { hasReplay } from "@/lib/recorded-events";
 import { isZone } from "@/lib/clock-agreement";
 
 async function guard(slug: string) {
@@ -74,7 +74,7 @@ export async function saveSettings(slug: string, _prev: ActionState, fd: FormDat
     cta_title: str(fd, "cta_title", 80) || null,
     cta_subtitle: str(fd, "cta_subtitle", 140) || null,
   };
-  if (slug !== KAI_R && patch.days.length === 0) return { error: "Pick at least one day." };
+  if (patch.days.length === 0) return { error: "Pick at least one day." };
   const { error } = await db().from("events").update(patch).eq("id", event.id);
   if (error) return { error: "Could not save." };
   done(slug);

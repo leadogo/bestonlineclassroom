@@ -4,7 +4,6 @@ import { bearerOk } from "../../../../lib/purchases.ts";
 // MAR-55 reads one session's matched connections. Consent, opt-outs and
 // whether a leave is still actionable are checked by Katherine at dial time.
 export async function GET(request: Request) {
-  if (process.env.zoom_attendance_enabled !== "1") return new Response(null, { status: 404 });
   if (!bearerOk(request.headers.get("authorization"), process.env.REGISTER_SECRET ?? ""))
     return new Response(null, { status: 401 });
   const params = new URL(request.url).searchParams;

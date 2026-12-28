@@ -45,7 +45,7 @@ export function attendanceTags(funnel: string, date: string, row: Row, offer: st
 
 export async function sessionReview(s: Session, signal: AbortSignal) {
   const funnel = prefix(s);
-  if (!funnel || s.session_date < FIRST || process.env.zoom_attendance_enabled !== "1") return null;
+  if (!funnel || s.session_date < FIRST) return null;
   const { data, error } = await db().from("live_attendance_reviews").select("review,notified_at")
     .eq("event_id", s.event_id).eq("session_date", s.session_date).abortSignal(signal).maybeSingle<Snapshot>();
   if (error) throw Error("Attendance unavailable");
@@ -64,7 +64,7 @@ export async function sessionReview(s: Session, signal: AbortSignal) {
 }
 
 export async function adminReview(member: Admin, event: string, date: string) {
-  if (member?.role !== "admin" || process.env.zoom_attendance_enabled !== "1" ||
+  if (member?.role !== "admin" ||
     !reviewedFunnels.includes(event) || !/^\d{4}-\d\d-\d\d$/.test(date)) return null;
   const signal = AbortSignal.timeout(15_000);
   const { data: session, error } = await db().from("live_sessions")

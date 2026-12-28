@@ -1,5 +1,4 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { challengeLiveEnabled, kaiLiveEnabled } from "./switches.ts";
 
 export const AILG_LIVE = "ailg-l";
 export const KAI_LIVE = "kai-live";
@@ -14,18 +13,8 @@ export const liveConfig = {
   [KAI_LIVE]: { signup: "/katherine", ac: { fields: null, tags: null } },
 } as const;
 
-export function signupEvent(slug: string | null, env: Record<string, string | undefined> = process.env) {
-  if (slug === CHALLENGE && challengeLiveEnabled(env)) return slug;
-  if (slug === AILG_LIVE || (slug === KAI_LIVE && kaiLiveEnabled(env))) return slug;
-  return null;
-}
-
-export function liveEventsEnabled(env: Record<string, string | undefined> = process.env) {
-  return env.live_events_enabled === "1";
-}
-
-export function liveOff() {
-  return Response.json({ error: "live events are off" }, { status: 503 });
+export function signupEvent(slug: string | null) {
+  return slug === CHALLENGE || slug === AILG_LIVE || slug === KAI_LIVE ? slug : null;
 }
 
 export function liveJoinUrl(token: string) {
@@ -70,7 +59,7 @@ export async function liveSession(db: SupabaseClient, {
       ...secondDay(pair),
     } };
   }
-  // Turning off the writer freezes the cache. Match register_live even after switch-off.
+  // Match register_live even if a directory refresh fails.
   const query = db.from("live_sessions")
     .select("event_id, session_date, starts_at, ends_at, directory, event:events!inner(slug, full_title, short_name)")
     .eq("event.slug", event).eq("event.join_mode", "zoom").neq("status", "Vacation");
@@ -96,8 +85,8 @@ export async function liveSession(db: SupabaseClient, {
 export async function saveAnswer(db: SupabaseClient, token: string, want: string) {
   const args = { p_token: token, p_want: want };
   let result = await db.rpc("save_live_answer", args);
-  if (!result.error && result.data === false && kaiLiveEnabled()) result = await db.rpc("kai_save_live_answer", args);
-  if (!result.error && result.data === false && challengeLiveEnabled()) result = await db.rpc("challenge_save_live_answer", args);
+  if (!result.error && result.data === false) result = await db.rpc("kai_save_live_answer", args);
+  if (!result.error && result.data === false) result = await db.rpc("challenge_save_live_answer", args);
   if (result.error) throw new Error("Answer update failed");
   return result.data === true;
 }

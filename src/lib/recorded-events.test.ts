@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Registrant } from "./attendees.ts";
-import { scheduledRoomEvent, type EventRow } from "./events.ts";
+import { allowsRecordedOutreach, roomEvent, type EventRow } from "./events.ts";
 import { emailVars } from "./mailer.ts";
 import { replayUrl } from "./registrants.ts";
 import { buildRoom } from "./room-props.ts";
@@ -13,11 +13,16 @@ const event = {
 const reg = { token: "abcdefghjkmn", session_date: "2027-01-07", email: "fixture@example.invalid" } as Registrant;
 const now = new Date("2027-01-08T00:05:00Z");
 
-test("empty days block the encore even during showtime, except authorized previews", () => {
-  assert.equal(scheduledRoomEvent(event), false);
-  assert.equal(scheduledRoomEvent({ ...event, slug: "ailg-r" }), true);
-  assert.equal(scheduledRoomEvent({ ...event, days: [4] }), true);
-  assert.equal(buildRoom(event, reg, { at: "0" }, now).kind, "ended");
+test("existing empty-day encores open normally while outreach and forced seek stay restricted", () => {
+  assert.equal(roomEvent(event), true);
+  assert.equal(allowsRecordedOutreach(event), false);
+  assert.equal(allowsRecordedOutreach({ ...event, slug: "ailg-r" }), true);
+  const scheduled = { ...event, days: [4] };
+  assert.equal(allowsRecordedOutreach(scheduled), false);
+  const normal = buildRoom(event, reg, { at: "3711" }, now);
+  assert.equal(normal.kind, "room");
+  assert.ok(!normal.props.preview);
+  assert.equal(normal.props.startsAt, Date.parse("2027-01-08T00:00:00Z"));
   const preview = buildRoom(event, reg, { at: "3711" }, now, { team: true });
   assert.equal(preview.kind, "room");
   assert.equal(preview.props.preview, true);
