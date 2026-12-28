@@ -1,3 +1,4 @@
+import { planLiveOutcomes, pushLiveOutcome } from "./live-outcomes.ts";
 import { roomEvent } from "./events.ts";
 // The outcome tags to ActiveCampaign, planned and pushed under a time budget (SPEC-post-session.md, A). Oct 20's 770
 // registrants left about 2,700 tags; two unpaced requests per tag met the 5-a-second limit and every run died at 300 s.
@@ -99,10 +100,22 @@ export function withinBudget(startedMs: number, nowMs: number, budgetMs = PUSH_B
   return nowMs - startedMs < budgetMs;
 }
 
+/** The digest still counts only recorded-room tags. Dry and push share this
+ * combined plan, including seats waiting for a complete Zoom report. */
+export async function planCronOutcomes(now = Date.now(), budgetMs = PUSH_BUDGET_MS) {
+  const recorded = await planOutcomeTags(now);
+  const live = await planLiveOutcomes(now, budgetMs).catch(() => {
+    console.error("[live-outcomes] Session read failed");
+    return { planned: [], waiting: 0, emptyReports: 0 };
+  });
+  return { plan: [...live.planned, ...recorded], waiting: live.waiting, emptyReports: live.emptyReports };
+}
+
 /** Pushes in plan order until the budget is spent. A tag that lands is recorded in `outcome_tags` so it is never sent twice; a contact ActiveCampaign does not have is created first (the Zap may not have run); a call that fails or times out costs that tag only, and it stays owed. */
-export async function pushOutcomeTags(opts: { budgetMs?: number } = {}): Promise<{ sent: number; failed: number; owed: number }> {
+export async function pushOutcomeTags(opts: { budgetMs?: number } = {}): Promise<{ sent: number; failed: number; owed: number; emptyReports: number }> {
   const t0 = Date.now();
-  const plan = await planOutcomeTags(t0);
+  const { plan, waiting, emptyReports } = await planCronOutcomes(t0, opts.budgetMs);
+  const liveIds = new Map<string, string>();
   const cids = new Map<string, string | null>();
   const reruns = { left: MISSED_RERUNS_PER_RUN };
   let sent = 0, failed = 0;
@@ -111,6 +124,11 @@ export async function pushOutcomeTags(opts: { budgetMs?: number } = {}): Promise
     try {
       let cid = cids.get(p.email);
       if (cid === undefined) { cid = (await contactId(p.email)) ?? (await ensureContact(p.email, p.first_name || p.email.split("@")[0], null)); cids.set(p.email, cid); }
+      if ("live" in p) {
+        if (cid && await pushLiveOutcome(p, cid, liveIds)) sent++;
+        else failed++;
+        continue;
+      }
       const tid = await tagId(p.tag);
       if (cid && tid && p.missed) {
         const r = await pushMissed(cid, tid, p.session_date, reruns);
@@ -133,7 +151,7 @@ export async function pushOutcomeTags(opts: { budgetMs?: number } = {}): Promise
       failed += 1;
     }
   }
-  return { sent, failed, owed: plan.length - sent };
+  return { sent, failed, owed: plan.length + waiting - sent, emptyReports };
 }
 
 /** The repeat-miss rule against ActiveCampaign and the run log; "failed" leaves the tag owed for the next run. */

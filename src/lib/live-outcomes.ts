@@ -1,0 +1,153 @@
+import { acApi, addTag, contactTagIds, removeContactTag } from "./activecampaign.ts";
+import { db, pageAll } from "./db.ts";
+import { tagsFor, type TagNames } from "./outcomes.ts";
+import { zoomReport, type Participant } from "./zoom-report.ts";
+
+type Session = {
+  event_id: string;
+  session_date: string;
+  starts_at: string;
+  zoom_occurrence_id: string;
+  event: { slug: string; zoom_webinar_id: string; pitch_at_seconds: number | null; tags: TagNames };
+};
+type Seat = {
+  id: string;
+  email: string;
+  first_name: string | null;
+  zoom_registrant_id: string | null;
+  outcome_tags: { tag: string }[];
+};
+export type LivePlan = {
+  registrant_id: string;
+  email: string;
+  first_name: string;
+  tag: string;
+  session_date: string;
+  end: true;
+  live: { slug: string; names: TagNames; keepRegistered: boolean };
+};
+
+const keys = ["attended", "left_early", "missed", "registered"] as const;
+
+function validNames(tags: TagNames) {
+  const names = keys.map(key => tags?.[key]);
+  return names.every(n => typeof n === "string" && n.trim() && !/ailgr/i.test(n))
+    && new Set(names.map(n => n.trim().toLowerCase())).size === keys.length;
+}
+
+function attendance(seats: Seat[], participants: Participant[]) {
+  const byId = new Map(seats.filter(s => s.zoom_registrant_id).map(s => [s.zoom_registrant_id, s]));
+  const byEmail = new Map(seats.map(s => [s.email.trim().toLowerCase(), s]));
+  const visits = new Map<string, { join: number; leave: number }>();
+  for (const row of participants) {
+    if (row.status === "in_waiting_room") continue;
+    const seat = byId.get(row.registrant_id ?? null) ?? byEmail.get(row.user_email?.trim().toLowerCase() ?? "");
+    if (!seat) continue;
+    const join = Date.parse(row.join_time);
+    const leave = Date.parse(row.leave_time);
+    if (!(join <= leave)) throw Error("Incomplete participant times");
+    const prior = visits.get(seat.id);
+    visits.set(seat.id, { join: Math.min(join, prior?.join ?? join), leave: Math.max(leave, prior?.leave ?? leave) });
+  }
+  return visits;
+}
+
+export async function planLiveOutcomes(now: number, budgetMs: number) {
+  const planned: LivePlan[] = [];
+  let waiting = 0, emptyReports = 0;
+  if (process.env.live_outcomes_enabled !== "1" || budgetMs <= 0) return { planned, waiting, emptyReports };
+  // Bound live reads separately so a Zoom outage cannot consume the room push.
+  const signal = AbortSignal.timeout(Math.min(30_000, budgetMs));
+  // Catch up in time order so two outstanding nights leave the latest result.
+  const sessions = await pageAll<Session>((from, to) => db().from("live_sessions")
+    .select("event_id, session_date, starts_at, zoom_occurrence_id, event:events!inner(slug, join_mode, zoom_webinar_id, pitch_at_seconds, tags)")
+    .eq("event.join_mode", "zoom").lte("ends_at", new Date(now - 30 * 60_000).toISOString())
+    .gte("ends_at", new Date(now - 8 * 86_400_000).toISOString())
+    .order("ends_at").order("event_id").order("session_date").range(from, to).abortSignal(signal).returns<Session[]>());
+  for (const session of sessions) {
+    if (signal.aborted) break;
+    const { event, session_date } = session;
+    const context = { event: event.slug, session_date };
+    const seats = await pageAll<Seat>((from, to) => db().from("registrants")
+      .select("id, email, first_name, zoom_registrant_id, outcome_tags(tag)")
+      .eq("event_id", session.event_id).eq("session_date", session_date).neq("source", "test").not("email", "is", null)
+      .order("id").range(from, to).abortSignal(signal));
+    const outcomes = new Set([event.tags?.attended, event.tags?.left_early, event.tags?.missed]);
+    const done = (s: Pick<Seat, "outcome_tags">) => s.outcome_tags.some(t => outcomes.has(t.tag));
+    const owed = seats.filter(s => !done(s));
+    if (!owed.length) continue;
+    if (!validNames(event.tags)) {
+      waiting += owed.length;
+      console.error("[live-outcomes] missing or unsafe tags", context);
+      continue;
+    }
+    // Registration moves to the next session at start. A later seat owns
+    // the shared registered tag, and a later result supersedes an old retry.
+    const later = await pageAll<Pick<Seat, "email" | "outcome_tags">>((from, to) => db().from("registrants")
+      .select("email, outcome_tags(tag)").eq("event_id", session.event_id).gt("session_date", session_date)
+      .neq("source", "test").not("email", "is", null).order("id").range(from, to).abortSignal(signal));
+    const registered = new Set(later.map(s => s.email.toLowerCase()));
+    const superseded = new Set(later.filter(done).map(s => s.email.toLowerCase()));
+    const pending = owed.filter(s => !superseded.has(s.email.toLowerCase()));
+    if (!pending.length) continue;
+    waiting += pending.length;
+    try {
+      const rows = await zoomReport(event.zoom_webinar_id, session.zoom_occurrence_id, signal);
+      if (!rows.length) {
+        emptyReports++;
+        console.error("[live-outcomes] empty-report", context);
+        continue;
+      }
+      const visits = attendance(seats, rows);
+      if (!visits.size) {
+        console.error("[live-outcomes] no matched participants", context);
+        continue;
+      }
+      const pitch = event.pitch_at_seconds === null ? null : Date.parse(session.starts_at) + event.pitch_at_seconds * 1000;
+      if (pitch === null) console.info("[live-outcomes] No pitch set, counting all joiners as attended", event.slug, session_date);
+      for (const seat of pending) {
+        const visit = visits.get(seat.id);
+        const left_early = !!visit && pitch !== null && visit.leave < pitch;
+        const [tag] = tagsFor({
+          attended: !!visit && !left_early, left_early, missed: !visit,
+          registered: false, watched_replay: false, stayed_40min: false, asked_question: false,
+          clicked_offer: false, saw_offer_no_click: false,
+        }, event.tags, true);
+        planned.push({ registrant_id: seat.id, email: seat.email, first_name: seat.first_name ?? "", tag, session_date,
+          end: true, live: { slug: event.slug, names: event.tags, keepRegistered: registered.has(seat.email.toLowerCase()) } });
+        waiting--;
+      }
+    } catch {
+      console.warn("[live-outcomes] report unavailable", context);
+    }
+  }
+  return { planned, waiting, emptyReports };
+}
+
+// Main provisions the four tags. Never create a tag on a search miss or use
+// the recording's missed-tag automation. Resolve each name once per push.
+export async function pushLiveOutcome(p: LivePlan, cid: string, ids: Map<string, string>) {
+  const names = p.live.names;
+  for (const key of keys) {
+    const name = names[key];
+    if (ids.has(name)) continue;
+    const result = await acApi<{ tags: { id: string; tag: string }[] }>("/tags?search=" + encodeURIComponent(name) + "&limit=100");
+    const id = result?.tags.find(t => t.tag === name)?.id;
+    if (!id || String(id) === "447") return false;
+    ids.set(name, String(id));
+  }
+  const current = await contactTagIds(cid);
+  if (!current) return false;
+  const desired = ids.get(p.tag)!;
+  if (!current.has(desired) && !await addTag(cid, desired)) return false;
+  // Remove previous outcomes for this funnel and clear registered last. A
+  // partial failure retries from the actual AC state without re-adding a tag.
+  for (const key of keys) {
+    if (key === "registered" && p.live.keepRegistered) continue;
+    const id = ids.get(names[key])!;
+    const link = current.get(id);
+    if (id !== desired && link && !await removeContactTag(link)) return false;
+  }
+  const saved = await db().from("outcome_tags").insert({ registrant_id: p.registrant_id, tag: p.tag });
+  return !saved.error;
+}
