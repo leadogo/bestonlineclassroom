@@ -15,6 +15,9 @@ const seat = { ...session, seat_id: "s", destination };
 const kaiPath = "/abcdefghjkm3";
 const kaiSeat = { ...seat, event_id: "kai", seat_id: "k", short_name: "Katherine AI Live",
   starts_at: "2099-01-07T00:00:00Z", ends_at: "2099-01-07T02:00:00Z", session_date: "2099-01-06" };
+const challengePath = "/abcdefghjkm4";
+const pair = { ...seat, event_id: "challenge", short_name: "2-Day Challenge", seat_date: seat.session_date,
+  day2_start: kaiSeat.starts_at, day2_end: kaiSeat.ends_at };
 let result = seat;
 const dates = [session, { ...session, session_date: "2099-03-17", starts_at: "2099-03-17T23:00:00Z", ends_at: "2099-03-18T01:00:00Z" }];
 let upcoming = dates;
@@ -30,11 +33,18 @@ const fixture = http.createServer(async (req, res) => {
     case "live_link":
       lookups++;
       const { p_token, p_zoom } = JSON.parse(body);
-      if (p_token === kaiPath.slice(1)) return send([]);
+      if (p_token === kaiPath.slice(1) || p_token === challengePath.slice(1)) return send([]);
       assert.equal(p_token, path.slice(1));
       assert.equal(typeof p_zoom, "boolean");
       return send(result ? [{ ...result, destination: p_zoom ? result.destination : null }] : []);
+    case "challenge_pair":
+      assert.equal(JSON.parse(body).p_date, seat.session_date);
+      return send([pair]);
+    case "challenge_live_link":
+      assert.equal(JSON.parse(body).p_token, challengePath.slice(1));
+      return send([{ ...pair, destination: JSON.parse(body).p_zoom ? destination : null }]);
     case "kai_live_link":
+      if (JSON.parse(body).p_token === challengePath.slice(1)) return send([]);
       assert.equal(JSON.parse(body).p_token, kaiPath.slice(1));
       return send([{ ...kaiSeat, destination: JSON.parse(body).p_zoom ? destination : null }]);
     case "reseat_live_link":
@@ -69,7 +79,7 @@ async function run(enabled, kaiOn = false) {
   const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], {
     env: { PATH: process.env.PATH, NEXT_TELEMETRY_DISABLED: "1", POSTMARK_SERVER_TOKEN: "", REGISTER_SECRET: "fixture",
       SUPABASE_URL: "http://127.0.0.1:" + fixture.address().port, SUPABASE_SERVICE_ROLE_KEY: "fixture",
-      kai_live_enabled: kaiOn ? "1" : "0", live_events_enabled: enabled ? "1" : "0" }, stdio: "ignore",
+      challenge_live_enabled: kaiOn ? "1" : "0", kai_live_enabled: kaiOn ? "1" : "0", live_events_enabled: enabled ? "1" : "0" }, stdio: "ignore",
   });
   const exited = once(child, "exit");
   async function call(url, headers = {}, method = "GET", body) {
@@ -105,6 +115,16 @@ async function run(enabled, kaiOn = false) {
       return;
     }
     if (kaiOn) {
+      assert.equal((await call(challengePath)).location, destination);
+      const file = await call("/calendar" + challengePath + "/ics");
+      assert.match(file.headers["content-disposition"], /challenge.ics/);
+      assert.equal(file.html.match(/BEGIN:VCALENDAR/g).length, 1);
+      assert.equal(file.html.match(/BEGIN:VEVENT/g).length, 2);
+      assert.equal(new Set(file.html.match(/UID:.+/g)).size, 2);
+      assert.match(file.html, /DTSTART:20990106T000000Z/);
+      assert.match(file.html, /DTEND:20990107T020000Z/);
+      assert.equal(file.html.split("LOCATION:" + origin + challengePath).length, 3);
+      assert.ok(!file.html.includes("zoom.us"));
       assert.equal((await call(kaiPath)).location, destination);
       const ics = await call("/calendar" + kaiPath);
       assert.match(ics.html, /SUMMARY:Katherine AI Live/);
@@ -213,7 +233,7 @@ async function run(enabled, kaiOn = false) {
     }
     for (let i = 0; i < 50 && limits !== 2; i++) await delay(50);
     assert.equal(limits, 2);
-    for (const url of [kaiPath, "/calendar" + kaiPath]) {
+    for (const url of [kaiPath, "/calendar" + kaiPath, challengePath, "/calendar" + challengePath]) {
       assert.equal((await call(url)).location, origin + "/?state=invalid");
     }
   } finally {

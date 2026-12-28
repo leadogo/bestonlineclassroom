@@ -338,9 +338,10 @@ test("picker still skips Vacation and returns the cached title after switching s
   } finally { delete process.env.live_directory_enabled; }
 });
 
-test("only AILG and explicitly enabled Katherine can use the live signup path", () => {
+test("live signup switches are independent", () => {
   for (const kai_live_enabled of [undefined, "0", "true", "1"]) {
     const env = { kai_live_enabled };
+    assert.equal(signupEvent("challenge", { challenge_live_enabled: kai_live_enabled }), kai_live_enabled === "1" ? "challenge" : null);
     assert.equal(signupEvent("ailg-l", env), "ailg-l");
     assert.equal(signupEvent("kai-live", env), kai_live_enabled === "1" ? "kai-live" : null);
     for (const slug of ["challenge", "ailg-r", "unknown", "constructor", null]) assert.equal(signupEvent(slug, env), null);
@@ -376,4 +377,31 @@ test("Katherine signup uses its own seat and Zoom occurrence without queuing AIL
   const response = await registerLive(db, parsed.input, consent, zoom, undefined, () => assert.fail("queued AILG confirmation"));
   assert.equal((await response.json()).zoom, "ready");
   assert.deepEqual(calls, ["kai_register_live", "claim_live_zoom", "kai_claim_live_zoom", "registrants"]);
+});
+
+test("Challenge prepares both Zoom occurrences and queues no confirmation", async t => {
+  const parsed = parseRegisterBody({ ...claim, event: "challenge" });
+  assert.ok(parsed.ok);
+  const before = process.env;
+  process.env = { ...before, kai_live_enabled: "0", challenge_live_enabled: "1", live_confirmation_enabled: "1" };
+  t.after(() => { process.env = before; });
+  const db = dbWith(async (url, init) => {
+    const name = new URL(String(url)).pathname.split("/").at(-1)!;
+    if (name === "challenge_register_live") return Response.json([{ ...seatDetails, seat_id: "one", seat_token: "abcdefghjkm2",
+      created: true, day2_id: "two", day2_created: true, day2_start: "2027-01-13T00:00Z", day2_end: "2027-01-13T02:00Z" }]);
+    if (name === "claim_live_zoom") return Response.json([]);
+    if (name === "challenge_claim_live_zoom") {
+      const id = JSON.parse(String(init?.body)).p_id;
+      return Response.json([{ ...claim, id, webinar: "85742914769", occurrence: id === "one" ? "1799712000000" : "1799798400000" }]);
+    }
+    assert.equal(init?.method, "PATCH");
+    return Response.json([{ id: "saved" }]);
+  });
+  const jobs: string[] = [];
+  const response = await registerLive(db, parsed.input, consent, async row => {
+    jobs.push(row.occurrence);
+    return saved;
+  }, undefined, () => assert.fail("queued mail"));
+  assert.equal((await response.json()).zoom, "ready");
+  assert.deepEqual(jobs.sort(), ["1799712000000", "1799798400000"]);
 });

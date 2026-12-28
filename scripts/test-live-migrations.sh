@@ -283,3 +283,14 @@ for chat_only in true false; do
   wait "$second"
   [[ $(cat "$dir/a" "$dir/b" | sort | tr -d '\n') == ft ]]
 done
+
+# Challenge registration and links are independent of the two single-day events.
+for pass in apply reapply; do
+  apply_migration 075_challenge_live.sql
+  sql -f supabase/tests/075_challenge_live.sql
+  [[ $(live_definitions) == "$before_kai" ]]
+  if [[ $pass == apply ]]; then
+    sql -f supabase/migrations/075_challenge_live.rollback.sql
+    [[ $(sql -Atc "select to_regprocedure('challenge_pair(date)') is null and not exists(select from _migrations where name like '075_%')") == t ]]
+  fi
+done

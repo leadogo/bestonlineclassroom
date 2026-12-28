@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { AILG_LIVE, KAI_LIVE, liveEventsEnabled, type LiveSlug } from "./live-events.ts";
-import { kaiLiveEnabled } from "./switches.ts";
+import { AILG_LIVE, CHALLENGE, KAI_LIVE, liveEventsEnabled, type LiveSlug } from "./live-events.ts";
+import { challengeLiveEnabled, kaiLiveEnabled } from "./switches.ts";
 import { tryZoom, validZoomUrl, type ZoomClient } from "./zoom-registration.ts";
 import { newToken, TOKEN_RE } from "./registrants.ts";
 import { isCrawlerAgent, isScannerAgent } from "./scanner.ts";
@@ -44,6 +44,10 @@ export async function linkSeat(db: SupabaseClient, code: string, zoom = false) {
     event = KAI_LIVE;
     result = await lookup("kai_live_link");
   }
+  if (!result.error && !result.data && challengeLiveEnabled()) {
+    event = CHALLENGE;
+    result = await lookup("challenge_live_link");
+  }
   if (result.error) throw new Error("Session unavailable");
   const seat = result.data;
   return seat && { ...seat, event, ended: !(Date.parse(seat.ends_at) > Date.now()) };
@@ -60,7 +64,7 @@ export function nextSessionNote(startsAt: string, now = Date.now()) {
 }
 
 export function joinMessage(state: "next" | "ended" | "pending" | "invalid" | "sent" | "unavailable", event: LiveSlug = AILG_LIVE) {
-  const suffix = event === KAI_LIVE ? "&event=" + event : "";
+  const suffix = event !== AILG_LIVE ? "&event=" + event : "";
   return new Response(null, { status: 303, headers: { ...privateHeaders, Location: joinOrigin + "/?state=" + state + suffix } });
 }
 
@@ -68,6 +72,7 @@ export async function joinLive(db: SupabaseClient, code: string, zoom: ZoomClien
   const original = await linkSeat(db, code, true);
   if (!original) return joinMessage("invalid");
   const { event } = original;
+  if (event === CHALLENGE && original.ended) return joinMessage("ended", event);
 
   // Only a human join can move into a later occurrence. Calendar reads never do.
   async function reseat() {

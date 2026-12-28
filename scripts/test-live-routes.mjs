@@ -32,6 +32,12 @@ const kai = { slug: "kai-live", join_mode: "zoom", full_title: "Katherine AI Liv
 const kaiSession = { event_id: "kai", event: kai, session_date: "2027-01-06",
   starts_at: "2027-01-07T00:00:00.000Z", ends_at: "2027-01-07T02:00:00.000Z" };
 const kaiSeat = { ...person, id: "k", token: "abcdefghjkm3", event: kai, site_registration_id: kaiRid, session_date: kaiSession.session_date };
+const challengeRid = rid.replace("12345", "22349");
+const pair = { event_id: "challenge", title: "2-Day Challenge", short_name: "2-Day Challenge", seat_date: "2027-01-11",
+  starts_at: "2027-01-12T00:00:00.000Z", ends_at: "2027-01-12T02:00:00.000Z",
+  day2_start: "2027-01-13T00:00:00.000Z", day2_end: "2027-01-13T02:00:00.000Z" };
+const challenge = { ...person, id: "c", token: "abcdefghjkm4", event: { slug: "challenge" },
+  site_registration_id: challengeRid, session_date: pair.seat_date };
 let created = false;
 let expectedEvidence = evidence;
 const started = Date.now();
@@ -121,6 +127,19 @@ const fixture = http.createServer(async (request, response) => {
       lastAnswer = p_want;
       return send(true);
     }
+    case "challenge_pair":
+      assert.ok([null, pair.seat_date].includes(JSON.parse(text).p_date));
+      return send([pair]);
+    case "challenge_register_live": {
+      const { p_registration: row } = JSON.parse(text);
+      assert.equal(row.site_registration_id, challengeRid);
+      assert.ok(row.day2_token && row.day2_token !== row.token);
+      assert.equal(row.session_date, undefined);
+      return send([{ ...pair, seat_id: challenge.id, seat_token: challenge.token, created: true,
+        day2_id: "c2", day2_created: true, ready: false, day2_ready: false }]);
+    }
+    case "challenge_save_live_answer":
+      return send(JSON.parse(text).p_token === challenge.token);
     case "kai_save_live_answer":
       return send(JSON.parse(text).p_token === kaiSeat.token);
     case "kai_register_live": {
@@ -151,27 +170,28 @@ const fixture = http.createServer(async (request, response) => {
       return send(aliasCreated && q.get("site_registration_id") === "eq." + alias ? [{ registrant_id: seat.id }] : []);
     case "registrants":
       if (q.get("token") === "eq." + encoreToken) return send([{ ...old, event: encore, token: encoreToken }]);
+      if (q.get("site_registration_id") === "eq." + challengeRid || q.get("token") === "eq." + challenge.token) return send([challenge]);
       if (q.get("site_registration_id") === "eq." + kaiRid || q.get("token") === "eq." + kaiSeat.token ||
-          (q.get("id") === "eq.k" && q.get("event.slug") === "in.(ailg-l,kai-live)")) return send([kaiSeat]);
+          (q.get("id") === "eq.k" && ["in.(ailg-l,kai-live)", "in.(ailg-l,kai-live,challenge)"].includes(q.get("event.slug")))) return send([kaiSeat]);
       if (q.get("select") === "first_name,email,session_date,event_id") {
         if (q.get("id") === "eq.s") return send([{ ...person, event_id: "live", session_date: "2020-07-09" }]);
         if (q.get("id") === "eq.old") return send([{ ...person, event_id: "rec", session_date: "2020-07-09" }]);
       }
       if (q.get("event_id") === "eq.rec" || q.get("token") === "eq." + token || q.get("site_registration_id") === "eq." + recordedRid) return send([old]);
-      if (q.get("site_registration_id") === "eq." + rid || (q.get("id") === "eq.s" && ["eq.ailg-l", "in.(ailg-l,kai-live)"].includes(q.get("event.slug")))) return send([seat]);
+      if (q.get("site_registration_id") === "eq." + rid || (q.get("id") === "eq.s" && ["eq.ailg-l", "in.(ailg-l,kai-live)", "in.(ailg-l,kai-live,challenge)"].includes(q.get("event.slug")))) return send([seat]);
       return send([]);
     default: throw Error("Unexpected database request");
   }
 });
 
-async function testRoutes(on, kaiOn = false) {
+async function testRoutes(on, kaiOn = false, challengeOn = false) {
   noDates = created = aliasCreated = false;
   payments.clear();
   const port = on ? 3196 : 3195;
   const base = "http://127.0.0.1:" + port + "/api/";
   const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], {
     env: {
-      kai_live_enabled: kaiOn ? "1" : "0", PATH: process.env.PATH, NEXT_TELEMETRY_DISABLED: "1", REGISTER_SECRET: "fixture", CRON_SECRET: "fixture",
+      challenge_live_enabled: challengeOn ? "1" : "0", kai_live_enabled: kaiOn ? "1" : "0", PATH: process.env.PATH, NEXT_TELEMETRY_DISABLED: "1", REGISTER_SECRET: "fixture", CRON_SECRET: "fixture",
       SUPABASE_URL: "http://127.0.0.1:" + fixture.address().port, SUPABASE_SERVICE_ROLE_KEY: "fixture",
       FAST_START_SECRET: "fixture", VIP_WELCOME_ON: "0", live_events_enabled: on ? "1" : "0", ZOOM_ACCOUNT_ID: "", ZOOM_CLIENT_ID: "", ZOOM_CLIENT_SECRET: "",
     },
@@ -273,7 +293,26 @@ async function testRoutes(on, kaiOn = false) {
       assert.equal(requests.includes("live_sessions"), false);
       before059 = true;
     } else {
-      await call("live/next?event=challenge", null, 404);
+      const challengeSignup = { ...signup, event: "challenge", registration_id: challengeRid };
+      const challengeNext = "live/next?event=challenge";
+      const survey = { token: challenge.token, want: "learn_ai" };
+      if (challengeOn) {
+        const booking = JSON.parse(await call("register", challengeSignup));
+        assert.equal(booking.join_url, "https://join.bookmoreshowings.com/" + challenge.token);
+        for (const row of [booking, JSON.parse(await call(challengeNext)), JSON.parse(await call(status + challengeRid)),
+          JSON.parse(await call("registrants/status?token=" + challenge.token))]) {
+          assert.equal(row.session_start_iso, pair.starts_at);
+          assert.equal(row.day2_start_iso, pair.day2_start);
+          assert.equal(row.day2_end_iso, pair.day2_end);
+        }
+        await call(answer, survey, 204);
+      } else {
+        await call(challengeNext, null, 404);
+        await call("register", challengeSignup, 404);
+        await call(status + challengeRid, null, 404);
+        await call(answer, survey, 404);
+        assert.ok(!requests.some(name => name.startsWith("challenge_")));
+      }
       await call("live/next?event=unknown", null, 404);
       const unknown = await call("register", { ...signup, event: "unknown" }, 404);
       const body = { ...signup, event: kai.slug, registration_id: kaiRid };
@@ -370,7 +409,7 @@ async function testRoutes(on, kaiOn = false) {
       assert.deepEqual(result[field], [], name);
       assert.deepEqual(requests, ["events"], name);
     }
-    console.log("Registration, purchase, refund, status, answer, next and cron checks passed with live events " + (on ? "on" : "off") + ", Katherine " + (kaiOn ? "on" : "off"));
+    console.log("Registration, purchase, refund, status, answer, next and cron checks passed with live events " + (on ? "on" : "off") + ", Katherine " + (kaiOn ? "on" : "off") + ", Challenge " + (challengeOn ? "on" : "off"));
   } finally {
     child.kill();
     await exited;
@@ -383,6 +422,7 @@ try {
   await testRoutes(false);
   await testRoutes(true);
   await testRoutes(true, true);
+  await testRoutes(true, true, true);
 } finally {
   fixture.close();
 }

@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { bearerOk } from "@/lib/purchases";
 import { db } from "@/lib/db";
-import { KAI_LIVE, liveEventsEnabled, liveOff, signupEvent } from "@/lib/live-events";
+import { CHALLENGE, KAI_LIVE, liveEventsEnabled, liveOff, signupEvent } from "@/lib/live-events";
 import { liveConsent, registerLive } from "@/lib/live-registration";
 import { zoomClient } from "@/lib/zoom-registration";
 import { register } from "@/lib/register";
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
     }
   }
 
-  if (input.event === KAI_LIVE) return Response.json({ error: "Unknown event" }, { status: 404 });
+  if (input.event === KAI_LIVE || input.event === CHALLENGE) return Response.json({ error: "Unknown event" }, { status: 404 });
   const r = await register(input);
   if (!r.ok) return Response.json({ error: r.error }, { status: r.status });
   const { id, token, session } = r;

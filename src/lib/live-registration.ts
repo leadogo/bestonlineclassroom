@@ -1,7 +1,7 @@
 import { queueLiveConfirmation, type DeferConfirmation } from "./mailer.ts";
 import { isIP } from "node:net";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { AILG_LIVE, liveJoinUrl, signupEvent } from "./live-events.ts";
+import { AILG_LIVE, CHALLENGE, secondDay, liveJoinUrl, signupEvent } from "./live-events.ts";
 import { emailHash, isTestIdentity, newToken, type RegisterInput } from "./registrants.ts";
 import { tryZoom, type ZoomClient } from "./zoom-registration.ts";
 
@@ -53,23 +53,31 @@ export function liveConsent(body: unknown) {
 export async function registerLive(db: SupabaseClient, input: RegisterInput, consent: NonNullable<ReturnType<typeof liveConsent>>, zoom: ZoomClient | null, receivedAt = new Date().toISOString(), defer?: DeferConfirmation) {
   const event = signupEvent(input.event);
   if (!event) return Response.json({ error: "Unknown event" }, { status: 404 });
-  const { data: seat, error } = await db.rpc(event === AILG_LIVE ? "register_live" : "kai_register_live", { p_registration: {
+  const { data: seat, error } = await db.rpc(event === CHALLENGE ? "challenge_register_live" : event === AILG_LIVE ? "register_live" : "kai_register_live", { p_registration: {
+    ...(event === CHALLENGE ? { day2_token: newToken() } : {}),
     ...consent, consent_received_at: receivedAt, first_name: input.first_name,
     email: input.email, email_hash: emailHash(input.email), phone: input.phone || null,
     source: isTestIdentity(input.email) ? "test" : input.source,
     site_registration_id: input.registration_id, attribution: input.attribution, token: newToken(),
   } }).maybeSingle<{ seat_id: string; seat_token: string; ready: boolean; created: boolean;
+    day2_id: string; day2_created: boolean; day2_ready: boolean; day2_start: string; day2_end: string;
     seat_date: string; starts_at: string; ends_at: string; title: string; short_name: string }>();
   if (error?.code === "PT422") return Response.json({ error: "Invalid registration ID" }, { status: 422 });
   if (error) return Response.json({ error: "Could not register" }, { status: 500 });
   if (!seat) return Response.json({ error: "No live session" }, { status: 404 });
   const { seat_id: registrant_id, seat_token: token } = seat;
   if (seat.created && event === AILG_LIVE) queueLiveConfirmation(db, registrant_id, token, defer);
-  const ready = seat.ready || (seat.created && await tryZoom(db, zoom, registrant_id) === "ready");
+  const prepare = async (id: string, ready: boolean, created: boolean) =>
+    ready || (created && await tryZoom(db, zoom, id) === "ready");
+  const ready = (await Promise.all([
+    prepare(registrant_id, seat.ready, seat.created),
+    event !== CHALLENGE || prepare(seat.day2_id, seat.day2_ready, seat.day2_created),
+  ])).every(Boolean);
   return Response.json({
     registrant_id, token, join_url: liveJoinUrl(token), replay_url: "",
     session_date: seat.seat_date, session_start_iso: new Date(seat.starts_at).toISOString(),
     session_end_iso: new Date(seat.ends_at).toISOString(), title: seat.title, short_name: seat.short_name,
+    ...(event === CHALLENGE ? secondDay(seat) : {}),
     zoom: ready ? "ready" : "pending",
   }, { headers: { "cache-control": "no-store" } });
 }

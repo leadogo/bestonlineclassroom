@@ -1,7 +1,7 @@
 import { hasReplay } from "./recorded-events.ts";
 import { planLiveOutcomes, pushLiveOutcome } from "./live-outcomes.ts";
 import { scheduledRoomEvent } from "./events.ts";
-import { KAI_LIVE, liveConfig } from "./live-events.ts";
+import { CHALLENGE, KAI_LIVE, liveConfig } from "./live-events.ts";
 // The outcome tags to ActiveCampaign, planned and pushed under a time budget (SPEC-post-session.md, A). Oct 20's 770
 // registrants left about 2,700 tags; two unpaced requests per tag met the 5-a-second limit and every run died at 300 s.
 // Now: newest session first, the session-end tags (they fire the replay and follow-up automations) before the rest, one
@@ -124,8 +124,8 @@ export async function pushOutcomeTags(opts: { budgetMs?: number } = {}): Promise
   for (let i = 0; i < plan.length && withinBudget(t0, Date.now(), opts.budgetMs); i++) {
     const p = plan[i];
     // Keep the review preview available but hold even contact creation until MAR-76.
-    if ("live" in p && p.live.slug === KAI_LIVE) {
-      const { fields, tags } = liveConfig[KAI_LIVE].ac;
+    if ("live" in p && (p.live.slug === KAI_LIVE || p.live.slug === CHALLENGE)) {
+      const { fields, tags } = liveConfig[p.live.slug].ac;
       if (!fields || !tags) continue;
     }
     try {
