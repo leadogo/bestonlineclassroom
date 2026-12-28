@@ -15,10 +15,13 @@ type Session = { starts_at: string; ends_at: string; session_date: string };
 // The event ID comes from live_link, which only resolves unblocked ailg-l seats.
 // An older seat can download future dates without claiming a new Zoom seat.
 export function calendarSessions(db: SupabaseClient, seat: { event_id: string; session_date: string }, now = new Date()) {
-  return pageAll<Session>((from, to) => db.from("live_sessions")
-    .select("session_date, starts_at, ends_at").eq("event_id", seat.event_id)
-    .gte("session_date", seat.session_date).gt("starts_at", now.toISOString())
-    .order("starts_at").order("session_date").range(from, to));
+  return pageAll<Session>((from, to) => {
+    const query = db.from("live_sessions")
+      .select("session_date, starts_at, ends_at").eq("event_id", seat.event_id)
+      .gte("session_date", seat.session_date).gt("starts_at", now.toISOString());
+    if (process.env.live_directory_enabled === "1") query.neq("status", "Vacation");
+    return query.order("starts_at").order("session_date").range(from, to);
+  });
 }
 
 export function nextCalendarUrl(session: Session, title: string, code: string, provider: "google" | "outlook") {

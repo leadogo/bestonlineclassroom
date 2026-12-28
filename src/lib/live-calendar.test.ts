@@ -93,3 +93,16 @@ test("recorded invites still request an RSVP-free 75 minute entry at the room li
   assert.match(file, /DTEND:20270709T001500Z/);
   assert.ok(file.includes("LOCATION:https://watch.bookmoreshowings.com/j/" + code));
 });
+
+test("a Vacation night is excluded before paging the all-dates file", async () => {
+  process.env.live_directory_enabled = "1";
+  try {
+    const db = createClient("https://fixture.invalid", "fixture", { global: { fetch: async url => {
+      const q = new URL(String(url)).searchParams;
+      assert.equal(q.get("status"), "neq.Vacation");
+      return Response.json(q.get("offset") === "0" ? [session] : []);
+    } } });
+    const dates = await calendarSessions(db, { event_id: "live", session_date: "2027-01-05" }, new Date("2027-01-01"));
+    assert.equal(calendarFile(dates, session.short_name, code).match(/BEGIN:VEVENT/g)?.length, 1);
+  } finally { delete process.env.live_directory_enabled; }
+});

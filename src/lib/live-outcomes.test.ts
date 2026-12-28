@@ -28,7 +28,7 @@ function fixture() {
   const contacts = seats.map(() => new Set([registered]));
   const state = {
     event, seats, contacts, liveReads: 0, reports: 0, acWrites: 0,
-    empty: false, failSecond: false, rejoin: false, room: false, failRemoval: false, forbidden: false,
+    vacation: false, empty: false, failSecond: false, rejoin: false, room: false, failRemoval: false, forbidden: false,
     middleSlash: false, badTimes: false, failSession: false, failedReads: 0,
     occurrence: "5678", later: [] as typeof seats,
   };
@@ -49,6 +49,7 @@ function fixture() {
       }
       if (path === "/rest/v1/live_sessions") {
         state.liveReads++;
+        if (q.get("status") === "neq.Vacation" && state.vacation) return json([]);
         assert.equal(q.get("event.join_mode"), "eq.zoom");
         const end = Date.parse(session.ends_at);
         const filters = q.getAll("ends_at");
@@ -231,4 +232,15 @@ test("a UUID with // in the middle is double encoded for both report pages", asy
   f.middleSlash = true;
   assert.equal((await planCronOutcomes(now)).plan.length, 3);
   assert.equal(f.reports, 2);
+});
+
+test("directory Vacation suppresses the Zoom report and leaves the AILG-R plan intact", async () => {
+  const f = fixture();
+  f.vacation = f.room = true;
+  process.env.live_directory_enabled = "1";
+  try {
+    assert.deepEqual((await planCronOutcomes(now)).plan, await planOutcomeTags(now));
+    assert.equal(f.liveReads, 1);
+    assert.equal(f.reports, 0);
+  } finally { delete process.env.live_directory_enabled; }
 });
