@@ -31,6 +31,10 @@ export async function challengeBookings(db: SupabaseClient, bookings: IncomingBo
     // first session (including the host's test) belongs to that first pair.
     const date = easternCalendarDate(new Date(at));
     const session = candidates.find(s => s.session_date <= date) ?? candidates.at(-1);
+    if (!session && term === "d2") {
+      console.warn("[challenge-bookings] No Day 2 session, skipping booking", { external_id: booking.external_id });
+      continue;
+    }
     if (!session) throw Error("Challenge session missing");
     const { session_date } = session;
     const day = challengeDay(session_date, session.session);

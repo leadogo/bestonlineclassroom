@@ -1,4 +1,3 @@
-import { easternCalendarDate } from "./daily-schedule.ts";
 import { withQuery } from "./params.ts";
 import { TOKEN_RE, UUID_RE } from "./registrants.ts";
 
@@ -12,11 +11,12 @@ export function challengeDay(date: string, session?: unknown): "d1" | "d2" {
   return new Date(date + "T00:00:00Z").getUTCDay() === 2 ? "d2" : "d1";
 }
 
-export function bookingUrl({ utm_content, utm_term, rid, token }: Params, now = new Date()) {
+export function bookingUrl({ utm_content, utm_term, rid, token }: Params) {
   const registration = rid ?? token;
   return withQuery(event, {
     utm_campaign: "challenge",
-    utm_term: challengeDay(easternCalendarDate(now), utm_term),
+    // Undated links are matched to a session by booked_at during import.
+    utm_term: utm_term === "d1" || utm_term === "d2" ? utm_term : undefined,
     utm_content: typeof utm_content === "string" && ["text", "chat", "qr", "email"].includes(utm_content) ? utm_content : undefined,
     rid: typeof registration === "string" && (TOKEN_RE.test(registration) || UUID_RE.test(registration)) ? registration : undefined,
   });
