@@ -3,8 +3,8 @@ import { zoomAuth } from "./zoom-registration.ts";
 export type Participant = {
   registrant_id?: string;
   user_email?: string;
-  join_time: string;
-  leave_time: string;
+  join_time?: string;
+  leave_time?: string;
   status?: string;
 };
 

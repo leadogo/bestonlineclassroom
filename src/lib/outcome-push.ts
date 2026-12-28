@@ -106,15 +106,15 @@ export async function planCronOutcomes(now = Date.now(), budgetMs = PUSH_BUDGET_
   const recorded = await planOutcomeTags(now);
   const live = await planLiveOutcomes(now, budgetMs).catch(() => {
     console.error("[live-outcomes] Session read failed");
-    return { planned: [], waiting: 0, emptyReports: 0 };
+    return { planned: [], waiting: 0, emptyReports: 0, invalidRows: 0 };
   });
-  return { plan: [...live.planned, ...recorded], waiting: live.waiting, emptyReports: live.emptyReports };
+  return { plan: [...recorded, ...live.planned], waiting: live.waiting, emptyReports: live.emptyReports, invalidRows: live.invalidRows };
 }
 
 /** Pushes in plan order until the budget is spent. A tag that lands is recorded in `outcome_tags` so it is never sent twice; a contact ActiveCampaign does not have is created first (the Zap may not have run); a call that fails or times out costs that tag only, and it stays owed. */
-export async function pushOutcomeTags(opts: { budgetMs?: number } = {}): Promise<{ sent: number; failed: number; owed: number; emptyReports: number }> {
+export async function pushOutcomeTags(opts: { budgetMs?: number } = {}): Promise<{ sent: number; failed: number; owed: number; emptyReports: number; invalidRows: number }> {
   const t0 = Date.now();
-  const { plan, waiting, emptyReports } = await planCronOutcomes(t0, opts.budgetMs);
+  const { plan, waiting, emptyReports, invalidRows } = await planCronOutcomes(t0, opts.budgetMs);
   const liveIds = new Map<string, string>();
   const cids = new Map<string, string | null>();
   const reruns = { left: MISSED_RERUNS_PER_RUN };
@@ -151,7 +151,7 @@ export async function pushOutcomeTags(opts: { budgetMs?: number } = {}): Promise
       failed += 1;
     }
   }
-  return { sent, failed, owed: plan.length + waiting - sent, emptyReports };
+  return { sent, failed, owed: plan.length + waiting - sent, emptyReports, invalidRows };
 }
 
 /** The repeat-miss rule against ActiveCampaign and the run log; "failed" leaves the tag owed for the next run. */

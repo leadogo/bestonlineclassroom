@@ -38,24 +38,32 @@ function validNames(tags: TagNames) {
 function attendance(seats: Seat[], participants: Participant[]) {
   const byId = new Map(seats.filter(s => s.zoom_registrant_id).map(s => [s.zoom_registrant_id, s]));
   const byEmail = new Map(seats.map(s => [s.email.trim().toLowerCase(), s]));
+  const matched = new Set<string>();
+  let invalidRows = 0;
   const visits = new Map<string, { join: number; leave: number }>();
   for (const row of participants) {
     if (row.status === "in_waiting_room") continue;
     const seat = byId.get(row.registrant_id ?? null) ?? byEmail.get(row.user_email?.trim().toLowerCase() ?? "");
     if (!seat) continue;
-    const join = Date.parse(row.join_time);
-    const leave = Date.parse(row.leave_time);
-    if (!(join <= leave)) throw Error("Incomplete participant times");
+    // A bad interval is still a match. Don't turn that person into a
+    // no-show, or let one bad row hide a valid rejoin.
+    matched.add(seat.id);
+    const join = Date.parse(row.join_time ?? "");
+    const leave = Date.parse(row.leave_time ?? "");
+    if (!(join <= leave)) {
+      invalidRows++;
+      continue;
+    }
     const prior = visits.get(seat.id);
     visits.set(seat.id, { join: Math.min(join, prior?.join ?? join), leave: Math.max(leave, prior?.leave ?? leave) });
   }
-  return visits;
+  return { visits, matched, invalidRows };
 }
 
 export async function planLiveOutcomes(now: number, budgetMs: number) {
   const planned: LivePlan[] = [];
-  let waiting = 0, emptyReports = 0;
-  if (process.env.live_outcomes_enabled !== "1" || budgetMs <= 0) return { planned, waiting, emptyReports };
+  let waiting = 0, emptyReports = 0, invalidRows = 0;
+  if (process.env.live_outcomes_enabled !== "1" || budgetMs <= 0) return { planned, waiting, emptyReports, invalidRows };
   // Bound live reads separately so a Zoom outage cannot consume the room push.
   const signal = AbortSignal.timeout(Math.min(30_000, budgetMs));
   // Catch up in time order so two outstanding nights leave the latest result.
@@ -68,38 +76,39 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
     if (signal.aborted) break;
     const { event, session_date } = session;
     const context = { event: event.slug, session_date };
-    const seats = await pageAll<Seat>((from, to) => db().from("registrants")
-      .select("id, email, first_name, zoom_registrant_id, outcome_tags(tag)")
-      .eq("event_id", session.event_id).eq("session_date", session_date).neq("source", "test").not("email", "is", null)
-      .order("id").range(from, to).abortSignal(signal));
-    const outcomes = new Set([event.tags?.attended, event.tags?.left_early, event.tags?.missed]);
-    const done = (s: Pick<Seat, "outcome_tags">) => s.outcome_tags.some(t => outcomes.has(t.tag));
-    const owed = seats.filter(s => !done(s));
-    if (!owed.length) continue;
-    if (!validNames(event.tags)) {
-      waiting += owed.length;
-      console.error("[live-outcomes] missing or unsafe tags", context);
-      continue;
-    }
-    // Registration moves to the next session at start. A later seat owns
-    // the shared registered tag, and a later result supersedes an old retry.
-    const later = await pageAll<Pick<Seat, "email" | "outcome_tags">>((from, to) => db().from("registrants")
-      .select("email, outcome_tags(tag)").eq("event_id", session.event_id).gt("session_date", session_date)
-      .neq("source", "test").not("email", "is", null).order("id").range(from, to).abortSignal(signal));
-    const registered = new Set(later.map(s => s.email.toLowerCase()));
-    const superseded = new Set(later.filter(done).map(s => s.email.toLowerCase()));
-    const pending = owed.filter(s => !superseded.has(s.email.toLowerCase()));
-    if (!pending.length) continue;
-    waiting += pending.length;
     try {
+      const seats = await pageAll<Seat>((from, to) => db().from("registrants")
+        .select("id, email, first_name, zoom_registrant_id, outcome_tags(tag)")
+        .eq("event_id", session.event_id).eq("session_date", session_date).neq("source", "test").not("email", "is", null)
+        .order("id").range(from, to).abortSignal(signal));
+      const outcomes = new Set([event.tags?.attended, event.tags?.left_early, event.tags?.missed]);
+      const done = (s: Pick<Seat, "outcome_tags">) => s.outcome_tags.some(t => outcomes.has(t.tag));
+      const owed = seats.filter(s => !done(s));
+      if (!owed.length) continue;
+      waiting += owed.length;
+      if (!validNames(event.tags)) {
+        console.error("[live-outcomes] missing or unsafe tags", context);
+        continue;
+      }
+      // Registration moves to the next session at start. A later seat owns
+      // the shared registered tag, and a later result supersedes an old retry.
+      const later = await pageAll<Pick<Seat, "email" | "outcome_tags">>((from, to) => db().from("registrants")
+        .select("email, outcome_tags(tag)").eq("event_id", session.event_id).gt("session_date", session_date)
+        .neq("source", "test").not("email", "is", null).order("id").range(from, to).abortSignal(signal));
+      const registered = new Set(later.map(s => s.email.toLowerCase()));
+      const superseded = new Set(later.filter(done).map(s => s.email.toLowerCase()));
+      const pending = owed.filter(s => !superseded.has(s.email.toLowerCase()));
+      waiting -= owed.length - pending.length;
+      if (!pending.length) continue;
       const rows = await zoomReport(event.zoom_webinar_id, session.zoom_occurrence_id, signal);
       if (!rows.length) {
         emptyReports++;
         console.error("[live-outcomes] empty-report", context);
         continue;
       }
-      const visits = attendance(seats, rows);
-      if (!visits.size) {
+      const { visits, matched, invalidRows: skipped } = attendance(seats, rows);
+      invalidRows += skipped;
+      if (!matched.size) {
         console.error("[live-outcomes] no matched participants", context);
         continue;
       }
@@ -107,6 +116,7 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
       if (pitch === null) console.info("[live-outcomes] No pitch set, counting all joiners as attended", event.slug, session_date);
       for (const seat of pending) {
         const visit = visits.get(seat.id);
+        if (!visit && matched.has(seat.id)) continue; // only invalid intervals, retry this seat
         const left_early = !!visit && pitch !== null && visit.leave < pitch;
         const [tag] = tagsFor({
           attended: !!visit && !left_early, left_early, missed: !visit,
@@ -118,10 +128,11 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
         waiting--;
       }
     } catch {
-      console.warn("[live-outcomes] report unavailable", context);
+      console.warn("[live-outcomes] session unavailable", context);
+      if (signal.aborted) break;
     }
   }
-  return { planned, waiting, emptyReports };
+  return { planned, waiting, emptyReports, invalidRows };
 }
 
 // Main provisions the four tags. Never create a tag on a search miss or use
