@@ -29,11 +29,16 @@ export function isDeviceTell(registrantIds: string[]): boolean {
 /** Google's crawler and Gmail link-checker ranges: never one person's device. */
 const GOOGLE = /^(?:172\.217|172\.253|173\.194|74\.125|66\.249|64\.233|209\.85|108\.177|142\.25[01]|216\.58)\./;
 
-export async function walledDevice(ip: string | null, ua: string | null): Promise<boolean> {
+export async function walledDevice(ip: string | null, ua: string | null, phone: string | null, client = db()): Promise<boolean> {
   if (!ip || !ua || GOOGLE.test(ip)) return false;
-  const { data, error } = await db().from("link_clicks").select("registrant_id").eq("outcome", "walled").eq("ip", ip).eq("user_agent", ua).eq("bot", false).gte("at", new Date(Date.now() - 30 * 86_400_000).toISOString()).limit(50);
+  const { data, error } = await client.from("link_clicks").select("registrant_id").eq("outcome", "walled").eq("ip", ip).eq("user_agent", ua).eq("bot", false).gte("at", new Date(Date.now() - 30 * 86_400_000).toISOString()).limit(50);
   if (error) return false;
-  return isDeviceTell((data ?? []).map((r) => String(r.registrant_id)));
+  if (!isDeviceTell((data ?? []).map((r) => String(r.registrant_id)))) return false;
+  // Only an explicit match exempts this seat. Keep the wall on older schemas
+  // and lookup errors. The phone stays in the server-side RPC body.
+  if (!phone) return true;
+  const result = await client.rpc("is_live_test_phone", { raw_phone: phone });
+  return Boolean(result.error) || result.data !== true;
 }
 
 /** A snapshot smaller than this is a bug upstream, not a directory; refusing it keeps a bad push from releasing everyone. */

@@ -130,3 +130,32 @@ end $$;
 SQL
   fi
 done
+
+# Check the installed re-seat implementation as well as the original wall.
+wall_definitions() {
+  sql -Atc "select pg_get_functiondef(oid) from pg_proc where proname in
+    ('client_wall_hit','registrants_client_wall','client_wall_apply','reseat_live_link') order by proname"
+}
+before_wall=$(wall_definitions)
+apply_migration 070_live_client_wall.sql
+sql -f supabase/tests/070_live_client_wall.sql
+sql -c "insert into live_test_phones values ('+12025550100')"
+if sql -f supabase/migrations/070_live_client_wall.rollback.sql 2>"$dir/guard"; then
+  echo "Unsafe test phone rollback succeeded" >&2
+  exit 1
+fi
+grep -q 'Archive and clear LIVE_TEST_PHONES' "$dir/guard"
+sql -c "delete from live_test_phones; insert into client_wall(client_id,phones) values ('guard',array['2025550101']);
+  insert into registrants(event_id,session_date,token,first_name,phone)
+  select id,'2027-01-05','guard-wall','Fixture','2025550101' from events where slug='ailg-l'"
+if sql -f supabase/migrations/070_live_client_wall.rollback.sql 2>"$dir/guard"; then
+  echo "Unsafe live client rollback succeeded" >&2
+  exit 1
+fi
+grep -q 'Reconcile unblocked Zoom clients' "$dir/guard"
+sql -c "delete from registrants where token='guard-wall'; delete from client_wall where client_id='guard'"
+sql -f supabase/migrations/070_live_client_wall.rollback.sql
+[[ $(wall_definitions) == "$before_wall" ]]
+[[ $(sql -Atc "select to_regclass('live_test_phones') is null and not exists(select from _migrations where name like '070_%')") == t ]]
+apply_migration 070_live_client_wall.sql
+sql -f supabase/tests/070_live_client_wall.sql

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { freeLocal, isDeviceTell, normalizeClients, phoneKey } from "./client-wall.ts";
+import { createClient } from "@supabase/supabase-js";
+import { freeLocal, isDeviceTell, normalizeClients, phoneKey, walledDevice } from "./client-wall.ts";
 import { emailHash, nameFromEmail } from "./registrants.ts";
 
 test("phoneKey keeps the last ten digits and drops anything shorter", () => {
@@ -50,4 +51,22 @@ test("isDeviceTell: an address and browser that hit the 404 for one client only 
   assert.equal(isDeviceTell(["233fbfb3", "233fbfb3", "233fbfb3"]), true, "the same client reloading");
   assert.equal(isDeviceTell(["233fbfb3", "86d4466f"]), false, "Gmail's link scanner checks many clients' emails");
   assert.equal(isDeviceTell([]), false);
+});
+
+test("recorded device wall exempts only a confirmed test number on the seat", async () => {
+  const seen: string[] = [];
+  const client = createClient("https://fixture.invalid", "fixture", { global: { fetch: async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/link_clicks")) return Response.json([{ registrant_id: "one" }]);
+    const phone = JSON.parse(String(init?.body)).raw_phone;
+    seen.push(url.pathname + url.search);
+    if (phone === "unavailable") return Response.json({}, { status: 404 });
+    return Response.json(phone === "+12025550100");
+  } } });
+  const check = (phone: string | null) => walledDevice("192.0.2.1", "fixture", phone, client);
+  assert.equal(await check(null), true);
+  assert.equal(await check("+12025550100"), false);
+  assert.equal(await check("+12025550101"), true);
+  assert.equal(await check("unavailable"), true);
+  assert.deepEqual(seen, Array(3).fill("/rest/v1/rpc/is_live_test_phone"));
 });
