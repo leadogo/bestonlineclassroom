@@ -102,7 +102,10 @@ test("a Vacation night is excluded before paging the all-dates file", async () =
       assert.equal(q.get("status"), "neq.Vacation");
       return Response.json(q.get("offset") === "0" ? [session] : []);
     } } });
-    const dates = await calendarSessions(db, { event_id: "live", session_date: "2027-01-05" }, new Date("2027-01-01"));
+    const read = () => calendarSessions(db, { event_id: "live", session_date: "2027-01-05" }, new Date("2027-01-01"));
+    const dates = await read();
+    process.env.live_directory_enabled = "0";
+    assert.deepEqual(await read(), dates);
     assert.equal(calendarFile(dates, session.short_name, code).match(/BEGIN:VEVENT/g)?.length, 1);
   } finally { delete process.env.live_directory_enabled; }
 });

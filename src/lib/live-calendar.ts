@@ -19,8 +19,7 @@ export function calendarSessions(db: SupabaseClient, seat: { event_id: string; s
     const query = db.from("live_sessions")
       .select("session_date, starts_at, ends_at").eq("event_id", seat.event_id)
       .gte("session_date", seat.session_date).gt("starts_at", now.toISOString());
-    if (process.env.live_directory_enabled === "1") query.neq("status", "Vacation");
-    return query.order("starts_at").order("session_date").range(from, to);
+    return query.neq("status", "Vacation").order("starts_at").order("session_date").range(from, to);
   });
 }
 

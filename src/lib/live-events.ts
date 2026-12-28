@@ -28,11 +28,10 @@ type Occurrence = {
 export async function liveSession(db: SupabaseClient, {
   date, by = "end", now = new Date(),
 }: { date?: string; by?: "start" | "end"; now?: Date } = {}) {
-  const directory = process.env.live_directory_enabled === "1";
+  // Turning off the writer freezes the cache. Match register_live even after switch-off.
   const query = db.from("live_sessions")
-    .select(`event_id, session_date, starts_at, ends_at, ${directory ? "directory," : ""} event:events!inner(slug, full_title, short_name)`)
-    .eq("event.slug", AILG_LIVE).eq("event.join_mode", "zoom");
-  if (directory) query.neq("status", "Vacation");
+    .select("event_id, session_date, starts_at, ends_at, directory, event:events!inner(slug, full_title, short_name)")
+    .eq("event.slug", AILG_LIVE).eq("event.join_mode", "zoom").neq("status", "Vacation");
   const cutoff = by === "start" ? "starts_at" : "ends_at";
   const result = await (date ? query.eq("session_date", date) : query.gt(cutoff, now.toISOString()))
     .order("starts_at").limit(1).maybeSingle<Occurrence>();

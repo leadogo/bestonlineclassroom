@@ -240,7 +240,9 @@ test("directory Vacation suppresses the Zoom report and leaves the AILG-R plan i
   process.env.live_directory_enabled = "1";
   try {
     assert.deepEqual((await planCronOutcomes(now)).plan, await planOutcomeTags(now));
-    assert.equal(f.liveReads, 1);
+    process.env.live_directory_enabled = "0";
+    assert.deepEqual((await planCronOutcomes(now)).plan, await planOutcomeTags(now));
+    assert.equal(f.liveReads, 2);
     assert.equal(f.reports, 0);
   } finally { delete process.env.live_directory_enabled; }
 });

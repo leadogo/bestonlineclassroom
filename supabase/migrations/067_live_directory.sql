@@ -40,17 +40,28 @@ begin
   end loop;
   for r in select * from jsonb_array_elements(p_sessions) loop
     new_date := (r->>'date')::date;
+    new_start := (new_date + (r->>'start_et')::time) at time zone 'America/New_York';
+    if new_start <= now() then continue; end if;
     select s.* into strict old_row from live_sessions s join events e on e.id=s.event_id
       where e.join_mode='zoom' and e.slug in ('ailg-l','kai-live','challenge') and e.slug=r->>'slug'
         and e.zoom_webinar_id=r->>'zoom_webinar_id' and
           (s.zoom_occurrence_id=r->>'zoom_occurrence_id' or s.session_date=new_date)
       order by (s.zoom_occurrence_id=r->>'zoom_occurrence_id') desc limit 1 for update of s;
     if old_row.starts_at <= now() then continue; end if;
-    new_start := (new_date + (r->>'start_et')::time) at time zone 'America/New_York';
-    if new_start <= now() or extract(year from new_date) <> extract(year from old_row.session_date)
-       or (r->>'zoom_ends_at')::timestamptz <= (r->>'zoom_starts_at')::timestamptz
+    -- Allow the next calendar day across New Year, including a repeat sync.
+    if extract(year from new_date) <> extract(year from old_row.session_date)
+       and new_date <> old_row.session_date + 1 then continue; end if;
+    if (r->>'zoom_ends_at')::timestamptz <= (r->>'zoom_starts_at')::timestamptz
        or r->>'zoom_starts_at' is null or r->>'zoom_ends_at' is null then
       raise exception 'Invalid session window';
+    end if;
+    -- register_live and reseat_live_link take a share lock on this same session.
+    -- Report the exact blocked occurrence so the writer can omit just that row.
+    if r->>'status' = 'Vacation' and exists (
+      select from registrants where event_id=old_row.event_id and session_date=old_row.session_date
+    ) then
+      raise exception using errcode='P5401', message='Cannot mark an occupied session Vacation',
+        detail=concat(r->>'zoom_webinar_id','/',r->>'zoom_occurrence_id');
     end if;
     -- Main may rebuild Zoom on the advertised date. A different occurrence
     -- must never silently inherit personal URLs, pending seats or a recording.

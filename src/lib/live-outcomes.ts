@@ -72,8 +72,7 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
       .select("event_id, session_date, starts_at, zoom_occurrence_id, event:events!inner(slug, join_mode, zoom_webinar_id, pitch_at_seconds, tags)")
       .eq("event.join_mode", "zoom").lte("ends_at", new Date(now - 30 * 60_000).toISOString())
       .gte("ends_at", new Date(now - 8 * 86_400_000).toISOString());
-    if (process.env.live_directory_enabled === "1") query.neq("status", "Vacation");
-    return query.order("ends_at").order("event_id").order("session_date").range(from, to).abortSignal(signal).returns<Session[]>();
+    return query.neq("status", "Vacation").order("ends_at").order("event_id").order("session_date").range(from, to).abortSignal(signal).returns<Session[]>();
   });
   for (const session of sessions) {
     if (signal.aborted) break;

@@ -83,7 +83,7 @@ const env = {
   ZOOM_ACCOUNT_ID: "fixture", ZOOM_CLIENT_ID: "fixture", ZOOM_CLIENT_SECRET: "fixture",
 };
 
-function fixture() {
+function fixture(now = Date.parse("2026-12-28")) {
   const sheet = structuredClone(sessions);
   for (const row of sheet.slice(1)) row[18] = "OK";
   const config = structuredClone(funnels);
@@ -106,7 +106,11 @@ function fixture() {
       if (path.endsWith("/events")) return Response.json(webinars);
       if (path.endsWith("/sync_live_directory")) {
         if (f.failure === "rpc") return Response.json({ message: "collision" }, { status: 409 });
-        writes.push(JSON.parse(String(init?.body)));
+        const payload = JSON.parse(String(init?.body));
+        if (f.failure === "occupied" && payload.p_sessions.some((r: Record<string, string>) => r.status === "Vacation" && r.zoom_occurrence_id === "1799193600000")) {
+          return Response.json({ code: "P5401", details: "86531146094/1799193600000", message: "Occupied" }, { status: 400 });
+        }
+        writes.push(payload);
         return Response.json(writes.at(-1)!.p_sessions.length);
       }
       assert.ok(path.endsWith("/live_directory_alerts"));
@@ -133,7 +137,7 @@ function fixture() {
     return Response.json({ id, occurrences: windows.filter(w => w.id === id) });
   };
   const db = createClient("https://db.invalid", "fixture", { global: { fetch: send } });
-  return { f, send, run: (config = env) => syncDirectory(db, config, send, Date.parse("2026-12-28")) };
+  return { f, send, run: (config = env) => syncDirectory(db, config, send, now) };
 }
 
 // node:test isolates this file. Slack's existing bridge reads these at call time.
@@ -209,4 +213,48 @@ test("duplicate occurrence, invalid date or pitch and missing headers abort befo
   f.sheet[0].pop();
   assert.equal((await run()).ok, false);
   assert.equal(f.writes.length, 0);
+});
+
+test("occupied Vacation preserves the seat, applies other rows and alerts once until resolved", async t => {
+  const { f, run, send } = fixture();
+  t.mock.method(globalThis, "fetch", send);
+  f.sheet[1][5] = f.sheet[2][5] = "Vacation";
+  f.failure = "occupied";
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await run(), { ok: true, updated: 113, skipped: [], drift: [], occupied: ["ailg-l 2027-01-05"] });
+    assert.ok(!f.writes[i].p_sessions.some(r => r.zoom_occurrence_id === "1799193600000"));
+    assert.equal(f.writes[i].p_sessions[0].status, "Vacation");
+  }
+  assert.equal(f.alerts, 1);
+  assert.ok(f.claims.has("vacation"));
+  f.sheet[1][5] = "On";
+  assert.deepEqual(await run(), { ok: true, updated: 114, skipped: [], drift: [] });
+  assert.ok(!f.claims.has("vacation"));
+});
+
+test("past and other-year rows cannot block a future session with the same ID", async t => {
+  const { f, run, send } = fixture(Date.parse("2027-01-05T19:00:00-05:00"));
+  t.mock.method(globalThis, "fetch", send);
+  for (const date of ["2026-12-31", "2027-01-04", "2028-01-01", "2028-03-04"]) {
+    const ignored = [...f.sheet[2]];
+    ignored[0] = date;
+    ignored[4] = "";
+    f.sheet.push(ignored);
+  }
+  assert.deepEqual(await run(), { ok: true, updated: 113, skipped: [], drift: [] });
+  assert.ok(f.writes[0].p_sessions.every(r => r.date > "2027-01-05" && r.date.startsWith("2027-")));
+  assert.equal(f.alerts, 0);
+});
+
+test("a Dec 31 occurrence moved to Jan 1 keeps the original Zoom ID and window", async t => {
+  const { f, run, send } = fixture();
+  t.mock.method(globalThis, "fetch", send);
+  f.windows[0].start_time = "2028-01-01T00:00:00.000Z";
+  f.sheet[1][0] = "2028-01-01";
+  f.sheet[1][5] = "Moved";
+  assert.deepEqual(await run(), { ok: true, updated: 114, skipped: [], drift: [2] });
+  const first = f.writes[0].p_sessions[0];
+  assert.equal(first.date, "2028-01-01");
+  assert.equal(first.zoom_occurrence_id, f.windows[0].occurrence_id);
+  assert.equal(first.zoom_starts_at, f.windows[0].start_time);
 });

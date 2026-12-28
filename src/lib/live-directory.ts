@@ -79,16 +79,23 @@ function prepare(rows: Row[], settings: Row[], windows: Map<string, Window>, now
   if (funnels.length !== 3 || new Set(funnels.map(f => f.slug)).size !== 3) throw Error("Incomplete funnels");
   const skipped: number[] = [], drift: number[] = [];
   const keys = new Set<string>(), dates = new Set<string>();
-  const sessions = [];
+  const sessions: Row[] = [];
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(now);
   for (const [i, row] of rows.entries()) {
+    if (!row.date) { skipped.push(i + 2); continue; }
+    if (!/^\d{4}-\d\d-\d\d$/.test(row.date)) throw Error("Invalid date");
+    // Ignore historical rows before checking their other cells or claiming duplicate keys.
+    const rollover = row.date === "2028-01-01" && row.status === "Moved";
+    if (row.date < today || (!row.date.startsWith("2027-") && !rollover)) continue;
     const slug = slugs.get(row.funnel);
-    if (!slug || !row.date) { skipped.push(i + 2); continue; }
-    if (!/^2027-\d\d-\d\d$/.test(row.date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(row.start_et) ||
-        !["On", "Moved", "Vacation"].includes(row.status) ||
-        !(slug === "challenge" ? ["d1", "d2"].includes(row.session) : !row.session)) throw Error("Invalid session");
-    const [, month, day] = row.date.split("-").map(Number);
+    if (!slug) { skipped.push(i + 2); continue; }
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(row.start_et)) throw Error("Invalid time");
+    const [year, month, day] = row.date.split("-").map(Number);
     const [hour, minute] = row.start_et.split(":").map(Number);
-    const advertised = zoned(2027, month, day, hour, minute, zone);
+    const advertised = zoned(year, month, day, hour, minute, zone);
+    if (+advertised <= now) continue;
+    if (!["On", "Moved", "Vacation"].includes(row.status) ||
+        !(slug === "challenge" ? ["d1", "d2"].includes(row.session) : !row.session)) throw Error("Invalid session");
     const local = partsInTz(advertised, zone);
     if (local.month !== month || local.day !== day || local.hour !== hour || local.minute !== minute) throw Error("Invalid ET date");
     const key = [slug, row.zoom_webinar_id, row.zoom_occurrence_id].join("/");
@@ -96,7 +103,6 @@ function prepare(rows: Row[], settings: Row[], windows: Map<string, Window>, now
     if (keys.has(key) || dates.has(date)) throw Error("Duplicate date or occurrence");
     keys.add(key);
     dates.add(date);
-    if (+advertised <= now) continue;
     const zoom = windows.get(key);
     if (!zoom) throw Error("Missing Zoom occurrence");
     const match = zoom.start === +advertised;
@@ -130,15 +136,24 @@ export async function syncDirectory(db: SupabaseClient, env: Env = process.env, 
     const { sessions, funnels, skipped, drift } = prepare(sheet.sessions, sheet.funnels, windows, now);
     stage = "database";
     let updated = 0;
-    if (sessions.length) {
+    const occupied: string[] = [];
+    while (sessions.length) {
       const result = await db.rpc("sync_live_directory", { p_sessions: sessions, p_funnels: funnels }).abortSignal(signal);
-      if (result.error) throw Error("Directory transaction failed");
-      updated = result.data;
+      if (!result.error) { updated = result.data; break; }
+      // A rejected call rolls back in full. Retry only after removing the exact
+      // occupied Vacation row. Any other error leaves the last good cache intact.
+      const { code, details } = result.error;
+      const index = sessions.findIndex(s => s.status === "Vacation" && s.zoom_webinar_id + "/" + s.zoom_occurrence_id === details);
+      if (code !== "P5401" || index < 0) throw Error("Directory transaction failed");
+      const [blocked] = sessions.splice(index, 1);
+      occupied.push(blocked.slug + " " + blocked.date);
     }
     await alert(db, "sync", null);
+    await alert(db, "vacation", occupied.length
+      ? "Vacation rejected for sessions with registrants. Resolve seats first. " + occupied.join(", ") : null);
     await alert(db, "rows", skipped.length || drift.length
       ? `Skipped rows ${skipped.join(", ") || "none"}. Zoom mismatch rows ${drift.join(", ") || "none"}. Check the dates and IDs.` : null);
-    return { ok: true, updated, skipped, drift };
+    return { ok: true, updated, skipped, drift, ...(occupied.length ? { occupied } : {}) };
   } catch {
     await alert(db, "sync", `Sync failed at ${stage}. The classroom retains the last good schedule.`);
     return { ok: false, stage };
