@@ -52,6 +52,12 @@ for pass in apply reapply; do
   apply_migration 060_live_sessions.sql
   sql -f supabase/tests/060_live_sessions.sql
   if [[ $pass == reapply ]]; then apply_links_and_consent; fi
+  apply_migration 066_live_reseat.sql
+  sql -f supabase/tests/066_live_reseat.sql
+  if [[ $pass == apply ]]; then
+    sql -f supabase/migrations/066_live_reseat.rollback.sql
+    [[ $(sql -Atc "select to_regprocedure('reseat_live_link(text,text)') is null and not exists(select from _migrations where name like '066_%')") == t ]]
+  fi
   sql -f supabase/tests/061_live_links.sql
   sql -f supabase/tests/062_live_consent.sql
   sql -f supabase/tests/063_live_receipt_calendar.sql

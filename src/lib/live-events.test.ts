@@ -175,6 +175,32 @@ test("missing configuration, a failed Zoom call and a hung client leave the sign
   assert.equal(await tryZoom(db, async () => new Promise(() => {}), claim.id, 10), "pending");
 });
 
+test("Zoom sends a supplied surname and logs only HTTP status and numeric error code", async t => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  const env = { ZOOM_ACCOUNT_ID: "fixture", ZOOM_CLIENT_ID: "fixture", ZOOM_CLIENT_SECRET: "fixture" };
+  const posts: unknown[] = [];
+  const client = zoomClient(env, async (url, init) => {
+    if (String(url).endsWith("/oauth/token")) return Response.json({ access_token: "fixture" });
+    posts.push(JSON.parse(String(init?.body)));
+    return Response.json({
+      code: posts.length === 3 ? claim.email : 300,
+      message: "The parameter is required: last_name. " + claim.email,
+    }, { status: 400 });
+  })!;
+  const signal = new AbortController().signal;
+  for (const row of [claim, { ...claim, first_name: "Jordan  de la Cruz" }, { ...claim, first_name: "Mary Ann", last_name: " Jones " }]) {
+    assert.equal(await client(row, signal, async () => true, async () => true), null);
+  }
+  assert.deepEqual(posts, [
+    { email: claim.email, first_name: "Jordan" },
+    { email: claim.email, first_name: "Jordan", last_name: "de la Cruz" },
+    { email: claim.email, first_name: "Mary Ann", last_name: "Jones" },
+  ]);
+  assert.deepEqual(warnings.mock.calls.map(call => call.arguments), [
+    ["[zoom] 400 code=300"], ["[zoom] 400 code=300"], ["[zoom] 400"],
+  ]);
+});
+
 test("Zoom targets one occurrence, respects quota and recovers a lost response without a second POST", async () => {
   const env = { ZOOM_ACCOUNT_ID: "fixture", ZOOM_CLIENT_ID: "fixture", ZOOM_CLIENT_SECRET: "fixture" };
   let posts = 0;
