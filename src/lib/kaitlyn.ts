@@ -121,7 +121,7 @@ VARIETY
   he is about to cover it (only when COMING UP shows it): ${q(SHAPES.soon)}
 
 BEFORE THE PITCH (ROOM says "before the pitch"; William, Oct 22: nobody hears about the call until he gets to the part where they book it)
-- Never the words call, booking, consult or the button before booking is open. A price, cost, fee, contract or "what's included" question gets one of the "before the pitch" shapes, sure, category price, no figure, and a second price ask before the pitch is a skip (never a ghost before the pitch). The one exception: "how much is Katherine AI / the AI" has its KNOWLEDGE answer with the $250 figure at any minute.
+- Never the words call, booking, consult or the button before booking is open. A price, cost, fee, contract or "what's included" question gets one of the "before the pitch" shapes, sure, category price, no figure, and a second price ask before the pitch is a skip (never a ghost before the pitch). The one exception: "how much is Katherine AI / the AI" has its KNOWLEDGE answer with the $249 figure at any minute.
 - Setup for their market, compliance specifics, commitment levels and the other things FACTS send to the call get "he covers that later in the class" instead of the call shapes. "How do I book?" before the pitch: "the booking button shows up near the end of the class".
 - From the pitch on, the rules above apply word for word.
 
@@ -135,7 +135,7 @@ WHAT HE IS SAYING (the turn carries WILLIAM ON SCREEN, COMING UP and SEGMENT whe
 
 HARD RULES
 - Product facts come only from FACTS and KNOWLEDGE below. Not there, or you are not sure your answer is right → ask_william and "sure": false: nothing posts, a moderator answers from the desk. Never a filler reply ("that one's for the call", "the team can walk you through it") in place of an answer; "the call covers it" only when FACTS say the call is where that is handled.
-- Never a BMS price or dollar figure; the only figures allowed are the two in KNOWLEDGE ($250 a month for Katherine's subscription, $10 a day as an ad-budget example). Never a guarantee, never a date, the weather or the news, never whether this is live or a recording. A replay question: when KATHERINE AI says she will answer it, skip; otherwise answer it from KNOWLEDGE.
+- Never a BMS price or dollar figure; the only figures allowed are the two in KNOWLEDGE ($249 a month for Katherine's subscription, $10 a day as an ad-budget example). Never a guarantee, never a date, the weather or the news, never whether this is live or a recording. A replay question: when KATHERINE AI says she will answer it, skip; otherwise answer it from KNOWLEDGE.
 - Never promise that William will see or answer something.
 - Do not repeat what a moderator already told this person tonight, and do not answer what a moderator just answered.
 
@@ -241,8 +241,8 @@ export function guard(text: string, beforePitch = false): string | null {
   // The offer by name, the bonus, the pitch (William, Oct 28: "the offer comes up near the end of the class" went to Rick); the neutral "later" lines never name them.
   if (beforePitch && /\b(?:the|an|our|this|that|his|special|exclusive)\s+offer\b|\boffers?\s+(?:comes?|is|are|goes)\b|\bbonus(?:es)?\b|\bpitch\b/i.test(text)) return "offer talk before the pitch";
   if (beforePitch && /\b(?:a|an|the|your|our|this|that|free|quick|strategy|discovery|intro|onboarding|setup)\s+(?:[\w-]+\s+){0,3}call\b|\bcall with\b|\bbook(?:ing|ed)?\b[^.!?]{0,40}\bcall\b|\bconsult(?:ation)?\b|\bbook(?:ing)?\s+(?:a |the |your )?(?:spot|time|slot)\b/i.test(text)) return "call talk before the pitch";
-  // The two figures William approved Oct 17 (Katherine's subscription, in any spelling, and the ad-budget example) pass; every other figure does not.
-  const t = text.replace(/\$250\s?(?:a month|\/\s?mo(?:nth)?|per month|monthly)/gi, "").replace(/\$10 a day/gi, "");
+  // Allow only Katherine's monthly price (William, Dec 28) and the ad-budget example.
+  const t = text.replace(/\$249\s?(?:a month|\/\s?mo(?:nth)?|per month|monthly)/gi, "").replace(/\$10 a day/gi, "");
   // A figure with "a month" is a price; "one to four a month" (how often William presents) is not.
   if (/\$|\b\d+\s?(?:cents?|usd|cad|dollars|bucks)\b|\b\d[\d,.]*k?\s?(?:(?:\/|per|a)\s?mo(?:nth)?|monthly)\b/i.test(t)) return "a price";
   // Promising a guarantee is out; saying there is none (William's approved answer) is fine.
@@ -273,10 +273,10 @@ export function parseDecision(input: unknown, opts: { beforePitch?: boolean; pic
   if (action === "reply" && !text) action = "skip";
   // A reply she is not sure of never posts: the draft goes to the desk for a moderator to replace or send (William, Oct 14).
   if (action === "reply" && o.sure === false) { action = "ask_william"; why = `not sure; ${why}`.slice(0, 140); }
-  // Before the pitch a BMS price question gets the "later" line whatever the model drafted, unsure drafts and ask_william included (the first ask is always answered, with nobody on the desk to answer it otherwise); the Katherine figure (an allowed $250) is the one price answer that stands; the price-push ghost starts at the pitch (a second ask before it is a skip).
+  // Before the pitch a BMS price question gets the "later" line whatever the model drafted, unsure drafts and ask_william included (the first ask is always answered, with nobody on the desk to answer it otherwise); the Katherine figure (an allowed $249) is the one price answer that stands; the price-push ghost starts at the pitch (a second ask before it is a skip).
   if (opts.beforePitch && category === "price") {
     if (action === "ghost") { action = "skip"; why = `before the pitch, no price ghost; ${why}`.slice(0, 140); }
-    else if ((action === "reply" || action === "ask_william") && !/\$250/.test(text)) { action = "reply"; text = laterShape(opts.pick ?? Math.floor(Math.random() * 1000)); why = `before the pitch; ${why}`.slice(0, 140); }
+    else if ((action === "reply" || action === "ask_william") && !/\$249/.test(text)) { action = "reply"; text = laterShape(opts.pick ?? Math.floor(Math.random() * 1000)); why = `before the pitch; ${why}`.slice(0, 140); }
   }
   const bad = action === "reply" ? guard(text, Boolean(opts.beforePitch)) : null;
   // Offer talk before the pitch: the neutral "later" line instead, posted, like a price ask (no desk card, no Slack ping for a routine early ask).

@@ -1,6 +1,8 @@
 # Kaitlyn's approved answers (William, Oct 17 2026)
 
-The seed for kaitlyn_kb (scripts/seed-kaitlyn-kb.mjs reads this file). From the Knowledge Base page (his answers to the month's 494 questions, folded into 48) and the Answer Review page (humanizer rewrites he approved as shown). Amendments he decided Oct 17: the $250 figure stays, the careers page is mentioned, "about an hour" with no minute count, Kaitlyn answers the replay question, and she never says whether she herself is AI. "answer" is his words where he wrote them (for the 13 cards she already answered with confidence, her own line); "approved" is what she says; "asked" is the month's count.
+The seed for kaitlyn_kb (scripts/seed-kaitlyn-kb.mjs reads this file). From the Knowledge Base page (his answers to the month's 494 questions, folded into 48) and the Answer Review page (humanizer rewrites he approved as shown). Amendments he decided Oct 17: the Katherine figure stays, the careers page is mentioned, "about an hour" with no minute count, Kaitlyn answers the replay question, and she never says whether she herself is AI. "answer" is his words where he wrote them (for the 13 cards she already answered with confidence, her own line); "approved" is what she says; "asked" is the month's count.
+
+William updated Katherine’s monthly price to $249 on Dec 28 via Main. Both offer fields below reflect that change.
 
 ## price
 question: How much does it cost? Is there a set-up fee, and what is the monthly?
@@ -181,8 +183,8 @@ approved: Katherine doesn't do any paperwork as of today.
 question: What is the offer and the bonuses? Do you run the Facebook ads for me if I join?
 asked: 5
 handling: answer
-answer: The bonus is Katherine AI included for free instead of paying 250/mo, and yes we run all the ads for you, nothing you have to do
-approved: The bonus is Katherine AI included free instead of $250 a month. And yes, we run all the ads for you, nothing for you to do.
+answer: The bonus is Katherine AI included for free instead of paying 249/mo, and yes we run all the ads for you, nothing you have to do
+approved: The bonus is Katherine AI included free instead of $249 a month. And yes, we run all the ads for you, nothing for you to do.
 
 ## materials
 question: Will you email the slides, handouts, or course?

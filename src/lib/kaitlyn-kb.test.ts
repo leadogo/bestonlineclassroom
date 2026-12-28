@@ -118,11 +118,11 @@ test("digestNotice and postedFrom: the agreement numbers on the number line, the
 });
 
 test("factsLost: a rewrite that drops a figure, a link or a name is caught; a faithful one passes", () => {
-  const his = "The bonus is Katherine AI included for free instead of paying 250/mo, see getkatherine.ai, same as Zillow";
-  assert.deepEqual(factsLost(his, "The bonus is Katherine AI included free instead of $250 a month, see getkatherine.ai, same as Zillow"), []);
-  assert.deepEqual(factsLost(his, "The bonus is Katherine AI included free, see getkatherine.ai, same as Zillow"), ["250"]);
-  assert.deepEqual(factsLost(his, "The bonus is Katherine AI included free instead of 250/mo, same as Zillow"), ["getkatherine.ai"]);
-  assert.deepEqual(factsLost(his, "The bonus is Katherine AI included free instead of 250/mo, see getkatherine.ai"), ["Zillow"]);
+  const his = "The bonus is Katherine AI included for free instead of paying 249/mo, see getkatherine.ai, same as Zillow";
+  assert.deepEqual(factsLost(his, "The bonus is Katherine AI included free instead of $249 a month, see getkatherine.ai, same as Zillow"), []);
+  assert.deepEqual(factsLost(his, "The bonus is Katherine AI included free, see getkatherine.ai, same as Zillow"), ["249"]);
+  assert.deepEqual(factsLost(his, "The bonus is Katherine AI included free instead of 249/mo, same as Zillow"), ["getkatherine.ai"]);
+  assert.deepEqual(factsLost(his, "The bonus is Katherine AI included free instead of 249/mo, see getkatherine.ai"), ["Zillow"]);
   assert.deepEqual(factsLost("Conversion runs 1% to 5%. Yes, leads close.", "Conversion runs 1% to 5%, and yes, leads have closed."), []);
   assert.deepEqual(factsLost("We're based in Edmonton and so is William.", "We're based in Edmonton, and so is William."), []);
 });

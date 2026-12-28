@@ -122,7 +122,7 @@ test("only an approved key can supply words, the classifier cannot invent or quo
 });
 
 test("price and discounts always use the exact number-free line, including recorded-room exceptions", async () => {
-  for (const text of ["How much is Katherine?", "Does it cost $250?", "Discount?", "Is this free?", "What do you charge?", "CAD 997?"]) {
+  for (const text of ["How much is Katherine?", "Does it cost $249?", "Discount?", "Is this free?", "What do you charge?", "CAD 997?"]) {
     const { run, state } = fixture();
     await run(signed(chat(text)));
     assert.deepEqual(state.sent, ["William covers that live in a few minutes"]);
@@ -131,7 +131,7 @@ test("price and discounts always use the exact number-free line, including recor
 });
 
 test("unknown and unsafe answers go only to the Slack thread with escaped question and first name", async () => {
-  for (const row of [replay, ...["$250 a month", "half off today", "guaranteed", "great question", "https://evil.invalid", "12"].map(
+  for (const row of [replay, ...["$249 a month", "half off today", "guaranteed", "great question", "https://evil.invalid", "12"].map(
     approved => ({ ...replay, approved, question: "Will <!channel> see this?" }))]) {
     const { run, state } = fixture();
     state.rows = [row];
