@@ -1,3 +1,4 @@
+import { queueLiveConfirmation, type DeferConfirmation } from "./mailer.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { liveEventsEnabled } from "./live-events.ts";
 import { tryZoom, validZoomUrl, type ZoomClient } from "./zoom-registration.ts";
@@ -56,17 +57,19 @@ export function joinMessage(state: "next" | "ended" | "pending" | "invalid" | "s
   return new Response(null, { status: 303, headers: { ...privateHeaders, Location: joinOrigin + "/?state=" + state } });
 }
 
-export async function joinLive(db: SupabaseClient, code: string, zoom: ZoomClient | null) {
+export async function joinLive(db: SupabaseClient, code: string, zoom: ZoomClient | null, defer?: DeferConfirmation) {
   const original = await linkSeat(db, code, true);
   if (!original) return joinMessage("invalid");
 
   // Only a human join can move into a later occurrence. Calendar reads never do.
-  async function reseat() {
-    const result = await db.rpc("reseat_live_link", { p_token: code, p_new_token: newToken() }).maybeSingle<Seat>();
+  async function reseat(confirm = false) {
+    const token = newToken();
+    const result = await db.rpc("reseat_live_link", { p_token: code, p_new_token: token }).maybeSingle<Seat>();
     if (result.error) throw new Error("Session unavailable");
+    if (confirm && result.data) queueLiveConfirmation(db, result.data.seat_id, token, defer);
     return result.data;
   }
-  let seat = original.ended ? await reseat() : original;
+  let seat = original.ended ? await reseat(true) : original;
   if (!seat) return joinMessage("next");
   if (!seat.destination) {
     const result = await tryZoom(db, zoom, seat.seat_id, 5000);

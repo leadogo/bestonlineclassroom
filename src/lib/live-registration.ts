@@ -1,3 +1,4 @@
+import { queueLiveConfirmation, type DeferConfirmation } from "./mailer.ts";
 import { isIP } from "node:net";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { liveJoinUrl } from "./live-events.ts";
@@ -49,7 +50,7 @@ export function liveConsent(body: unknown) {
   };
 }
 
-export async function registerLive(db: SupabaseClient, input: RegisterInput, consent: NonNullable<ReturnType<typeof liveConsent>>, zoom: ZoomClient | null, receivedAt = new Date().toISOString()) {
+export async function registerLive(db: SupabaseClient, input: RegisterInput, consent: NonNullable<ReturnType<typeof liveConsent>>, zoom: ZoomClient | null, receivedAt = new Date().toISOString(), defer?: DeferConfirmation) {
   const { data: seat, error } = await db.rpc("register_live", { p_registration: {
     ...consent, consent_received_at: receivedAt, first_name: input.first_name,
     email: input.email, email_hash: emailHash(input.email), phone: input.phone || null,
@@ -61,6 +62,7 @@ export async function registerLive(db: SupabaseClient, input: RegisterInput, con
   if (error) return Response.json({ error: "Could not register" }, { status: 500 });
   if (!seat) return Response.json({ error: "No live session" }, { status: 404 });
   const { seat_id: registrant_id, seat_token: token } = seat;
+  if (seat.created) queueLiveConfirmation(db, registrant_id, token, defer);
   const ready = seat.ready || (seat.created && await tryZoom(db, zoom, registrant_id) === "ready");
   return Response.json({
     registrant_id, token, join_url: liveJoinUrl(token), replay_url: "",
