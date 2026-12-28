@@ -35,6 +35,9 @@ jobs:
       - run: npm test
       - run: npx tsc --noEmit
       - run: npm run build
+      - name: Verify Kaitlyn status and log on mobile and desktop
+        timeout-minutes: 2
+        run: node scripts/test-zoom-desk.mjs
       - name: Test the live and recorded APIs against local fixtures
         timeout-minutes: 2
         run: node scripts/test-live-routes.mjs

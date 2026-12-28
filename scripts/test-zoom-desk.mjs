@@ -1,0 +1,69 @@
+// A trusted synthetic admin, a loopback Supabase fixture and a production build.
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import { createHmac } from "node:crypto";
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+
+const base = "http://127.0.0.1:35487", local = "http://127.0.0.1:35488";
+const admin = { id: "11111111-2222-3333-4444-555555555555", email: "admin@example.invalid", role: "admin", display_name: "Demo admin" };
+const device = "a".repeat(32);
+const session = { access_token: "fixture", refresh_token: "fixture", expires_at: 2100000000, user: admin };
+const cookies = [
+  { name: "sb-127-auth-token", value: "base64-" + Buffer.from(JSON.stringify(session)).toString("base64url"), url: local },
+  { name: "bc_device", value: device + "." + createHmac("sha256", "fixture").update(device).digest("hex").slice(0,32), url: local },
+];
+let present, ended;
+const fixture = createServer((req, res) => {
+  const u = new URL(req.url, local), name = u.pathname.split("/").pop();
+  res.setHeader("Content-Type", "application/json");
+  const send = body => res.end(JSON.stringify(body));
+  if (name === "user") return send(admin);
+  if (name === "team_members") return send([admin]);
+  if (name === "trusted_devices") return send([{ device_id: device }]);
+  assert.equal(req.method, "GET");
+  if (Number(u.searchParams.get("offset"))) return send([]);
+  if (name === "live_sessions") return send([{ event_id: "live", session_date: "2027-01-05", status: "On",
+    starts_at: new Date(Date.now() - 10800000), ends_at: new Date(Date.now() + (ended ? -7200000 : 3600000)),
+    kaitlyn_bot_id: admin.id, kaitlyn_present: present, kaitlyn_checked_at: new Date() }]);
+  if (name === "kaitlyn_zoom_posts") return send([{ posted_at: new Date(), message: "Yes, registrants get it by email tomorrow morning." }]);
+  return send([]);
+});
+fixture.listen(35487, "127.0.0.1");
+await once(fixture, "listening");
+const browser = await chromium.launch({ channel: "chrome" });
+const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "35488"], {
+  stdio: "inherit", env: { PATH: process.env.PATH, DEVICE_SECRET: "fixture", NEXT_TELEMETRY_DISABLED: "1",
+    NEXT_PUBLIC_SUPABASE_URL: base, SUPABASE_URL: base, NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture", SUPABASE_SERVICE_ROLE_KEY: "fixture",
+    live_events_enabled: "1", live_control_enabled: "1", zoom_attendance_enabled: "1", kaitlyn_zoom_enabled: "1", RECALL_API_KEY: "fixture" },
+});
+const exit = once(server, "exit");
+try {
+  for (let i = 0; i < 100; i++) {
+    if (server.exitCode !== null) throw Error("Server failed");
+    if (await fetch(local + "/api/cron/kaitlyn-zoom").catch(() => null)) break;
+    await delay(100);
+  }
+  for (const width of [390, 1366]) {
+    const page = await browser.newPage({ viewport: { width, height: 844 }, serviceWorkers: "block" });
+    await page.route("**/*", r => r.request().url().startsWith(local + "/") ? r.continue() : r.abort());
+    await page.context().addCookies(cookies);
+    for (const [state, label, color] of [[true,"in room","emerald"], [false,"not in room","red"], [null,"status unknown","muted"], ["ended"]]) {
+      ended = state === "ended";
+      present = state;
+      await page.goto(local + "/admin/live/ailg-l?date=2027-01-05", { waitUntil: "networkidle" });
+      assert.match(await page.locator("body").innerText(), /registrants get it by email tomorrow morning/);
+      if (!ended) assert.match(await page.getByText("Kaitlyn " + label, { exact: true }).getAttribute("class"), new RegExp(color));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/" + width + "-" + state + ".png", fullPage: true });
+    }
+    await page.close();
+  }
+} finally {
+  server.kill();
+  await exit;
+  await browser.close();
+  fixture.close();
+}

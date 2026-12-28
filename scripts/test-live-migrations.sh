@@ -294,3 +294,18 @@ for pass in apply reapply; do
     [[ $(sql -Atc "select to_regprocedure('challenge_pair(date)') is null and not exists(select from _migrations where name like '075_%')") == t ]]
   fi
 done
+
+apply_migration 076_kaitlyn_zoom.sql
+sql -f supabase/migrations/076_kaitlyn_zoom.rollback.sql
+apply_migration 076_kaitlyn_zoom.sql
+zoom_claim() {
+  sql -Atc "update live_sessions set kaitlyn_claimed_at=now() where session_date='2027-01-05'
+    and event_id=(select id from events where slug='ailg-l') and kaitlyn_claimed_at is null returning 1"
+}
+zoom_claim >"$dir/a" & first=$!
+zoom_claim >"$dir/b" & second=$!
+wait "$first"
+wait "$second"
+[[ $(cat "$dir/a" "$dir/b") == 1 ]]
+if sql -f supabase/migrations/076_kaitlyn_zoom.rollback.sql 2>"$dir/guard"; then exit 1; fi
+grep -q 'Reconcile bots' "$dir/guard"

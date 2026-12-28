@@ -1,5 +1,6 @@
 // Classroom server switch catalogue. Only the exact string "1" opts in.
 export const switches = {
+  kaitlyn_zoom_enabled: { default: false, effect: "Join live Zoom webinars as Kaitlyn and operate public chat." },
   challenge_live_enabled: {
     default: false,
     effect: "Allow two-day Challenge registration, Zoom retries, branded links, calendar and survey.",

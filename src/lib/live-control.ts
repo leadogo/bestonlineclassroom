@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { pageAll } from "./db.ts";
-import { AILG_LIVE, KAI_LIVE, liveEventsEnabled, type LiveSlug } from "./live-events.ts";
+import { AILG_LIVE, CHALLENGE, KAI_LIVE, liveEventsEnabled, type LiveSlug } from "./live-events.ts";
 import { controlPitch, joinField, pitchTag } from "./live-pitch.ts";
 import { kaiControlEnabled } from "./switches.ts";
+import { recallReady } from "./recall.ts";
 import { UUID_RE } from "./registrants.ts";
 import { toE164 } from "./sms-opt-out.ts";
 
@@ -22,7 +23,7 @@ type Occurrence = {
 
 export function canPreview(role: string | undefined, event: string, date: unknown, env: Env = process.env): event is LiveSlug {
   if (role !== "admin" || !liveEventsEnabled(env) || env.live_control_enabled !== "1") return false;
-  if (event !== AILG_LIVE && !(event === KAI_LIVE && kaiControlEnabled(env))) return false;
+  if (event !== AILG_LIVE && !(event === CHALLENGE && env.challenge_live_enabled === "1") && !(event === KAI_LIVE && kaiControlEnabled(env))) return false;
   if (date === undefined) return true;
   return typeof date === "string" && /^\d{4}-\d\d-\d\d$/.test(date) && Number.isFinite(Date.parse(date))
     && new Date(date).toISOString().slice(0, 10) === date;
@@ -91,8 +92,7 @@ export function trigger(action: Send, env: Env, event: LiveSlug = AILG_LIVE) {
 }
 
 export function botReady(bot: string | null, env: Env) {
-  return !!bot && UUID_RE.test(bot) && env.kaitlyn_zoom_enabled === "1" && !!env.RECALL_API_KEY
-    && /^(us-east-1|us-west-2|eu-central-1|ap-northeast-1)$/.test(env.RECALL_REGION ?? "us-east-1");
+  return !!bot && UUID_RE.test(bot) && recallReady(env);
 }
 
 export async function loadControl(db: SupabaseClient, date: string | undefined, optOuts: () => Promise<Set<string>>,
@@ -110,6 +110,10 @@ export async function loadControl(db: SupabaseClient, date: string | undefined, 
     pending: results.filter(x => x.result === null).length,
   }));
   const bot = botReady(session.bot, env);
+  // A failed create must not disable an otherwise configured AILG audience send.
+  const failedJoin = event === AILG_LIVE && !session.bot && env.kaitlyn_zoom_enabled === "1"
+    && (await db.from("live_sessions").select("kaitlyn_present").eq("event_id", eventId)
+      .eq("session_date", day).maybeSingle()).data?.kaitlyn_present === false;
   const ac = !!env.ACTIVECAMPAIGN_API_URL && !!env.ACTIVECAMPAIGN_API_KEY;
   const pitch = controlPitch(event, env);
   const base = {
@@ -120,13 +124,14 @@ export async function loadControl(db: SupabaseClient, date: string | undefined, 
       booking: !pitch.link ? "checkout page not set"
         : pitch.chatOnly && history.some(p => p.action === "booking") ? "Chat post already requested."
         : !pitch.chatOnly && (!ac || !trigger("booking", env, event)) ? `ActiveCampaign ${pitch.noun.toLowerCase()} trigger not configured.`
-        : !bot ? `${pitch.noun} needs Kaitlyn connected to this session.` : null,
+        : !bot && !failedJoin ? `${pitch.noun} needs Kaitlyn connected to this session.` : null,
       rejoin: pitch.chatOnly ? "No-show texts are paused." : !ac || !trigger("rejoin", env, event) ? "ActiveCampaign no-show trigger not configured."
         : env.live_rejoin_enabled !== "1" ? "No-show texts off · 20-minute spacing applies." : null,
     },
   };
   const empty = { room: null, booking: null, noShows: null, lastDelivery: null, keys: null };
   const targets: Record<Operation, Recipient[]> = { booking: [], rejoin: [], retryBooking: [], retryRejoin: [] };
+  if (event === CHALLENGE) return { session, targets, view: { ...base, ...empty, sends: false, feed: inWindow(session, now) ? "zoom" as const : "outside" as const } };
   if (!inWindow(session, now)) return { session, targets, view: { ...base, ...empty, feed: "outside" as const } };
 
   const feed = env.zoom_attendance_enabled === "1" ? await attendance(db, eventId, day).catch(() => {
