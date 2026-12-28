@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createClient } from "@supabase/supabase-js";
 import { recall } from "./recall.ts";
 import { runZoomBots, zoomRooms } from "./zoom-bots.ts";
-import { loadControl } from "./live-control.ts";
+import { canPreview, loadControl } from "./live-control.ts";
 import { postLink } from "./zoom-desk.ts";
 import { kaitlyn, runPress } from "./live-dispatch.ts";
 
@@ -66,7 +66,7 @@ test("ten minutes early, one bot even with concurrent cron, reruns and removal",
     assert.equal(f.calls.filter(url => url.endsWith("/bot/")).length, 1);
     assert.equal(f.session.kaitlyn_bot_id, bot);
     assert.equal(f.session.kaitlyn_present, true);
-    await kaitlyn(bot, true, env, f.fake, "challenge", f.db);
+    await kaitlyn(bot, true, env, f.db, "challenge", f.fake);
     assert.equal(await f.run(), 0);
     assert.match(f.calls.at(-1)!, /leave_call/);
   }
@@ -109,10 +109,66 @@ test("only admin-confirmed configured links, once each, logged with the normal p
   assert.equal(f.posts.size, 0);
   assert.equal(await share("admin"), "Posted in Zoom chat.");
   await share("admin");
-  await kaitlyn(bot, false, env, f.fake, "ailg-l", f.db);
+  await kaitlyn(bot, false, env, f.db, "ailg-l", f.fake);
   assert.equal(f.calls.filter(url => url.includes("send_chat")).length, 2);
   assert.ok(f.posts.get("workbook").posted_at);
   assert.match(f.posts.get("pitch").message, /book\/ailg-live/);
   assert.equal(await runPress(f.db, { id: "a", role: "admin" }, "challenge", day, "booking", null,
     async () => assert.fail(), () => assert.fail(), env), "Access denied.");
+});
+
+test("Challenge preview requires Kaitlyn on, emergency removal with a key still works after switch-off", async () => {
+  const off = { ...env, kaitlyn_zoom_enabled: "0" };
+  assert.equal(canPreview("admin", "challenge", day, env), true);
+  assert.equal(canPreview("admin", "challenge", day, off), false);
+  assert.equal(canPreview("admin", "challenge", day, { ...env, kaitlyn_zoom_enabled: undefined }), false);
+  const f = fixture("challenge");
+  await f.run();
+  const press = (role: string) => runPress(f.db, { id: "admin", role }, "challenge", day, "remove", null,
+    async () => assert.fail(), () => assert.fail(), off, {
+      sender: async () => assert.fail(),
+      bot: (id, remove, flags, store, event) => kaitlyn(id, remove, flags, store, event, f.fake),
+    }, () => new Date(now));
+  assert.equal(await press("moderator"), "Access denied.");
+  const disabled = recall(off, f.fake);
+  await assert.rejects(disabled.status(bot));
+  await assert.rejects(disabled.post(bot, "disabled"));
+  await assert.rejects(disabled.prepareJoin("86531146094")());
+  assert.equal(await kaitlyn(bot, true, { ...off, RECALL_API_KEY: "" }, f.db, "challenge", f.fake), "failed");
+  assert.equal(await kaitlyn(bot, false, off, f.db, "ailg-l", f.fake), "off");
+  assert.equal(await press("admin"), "Kaitlyn removal requested.");
+  assert.equal(f.session.kaitlyn_stopped, true);
+  assert.match(f.calls.at(-1)!, /leave_call/);
+});
+
+test("a failed leave keeps status polling active", async () => {
+  const f = fixture();
+  await f.run();
+  await assert.rejects(kaitlyn(bot, true, env, f.db, "ailg-l", async () => new Response(null, { status: 503 })));
+  assert.equal(f.session.kaitlyn_stopped, false);
+  assert.equal(f.session.kaitlyn_present, true);
+  assert.equal(await f.run(now + 60000), 1);
+});
+
+test("configuration errors alert but leave the creation claim available", async () => {
+  for (const invalid of [{ RECALL_API_KEY: " " }, { RECALL_WEBHOOK_SECRET: "" }, { KAITLYN_ZOOM_DESK_TS: "" },
+    { RECALL_PANELIST_URLS: "{}" },
+    { RECALL_PANELIST_URLS: '{"86531146094":"https://other.invalid/w/86531146094?tk=x"}' }, { RECALL_ZOOM_EMAIL: "bad" }]) {
+    const f = fixture();
+    await f.run(now, f.fake, { ...env, ...invalid });
+    assert.equal(f.session.kaitlyn_claimed_at, null);
+    assert.deepEqual(f.alerts, ["Kaitlyn not in room"]);
+    assert.deepEqual(f.calls, []);
+    await f.run(now + 60000);
+    assert.equal(f.session.kaitlyn_bot_id, bot);
+  }
+});
+
+test("a failed join never enables a chat-only pitch", async () => {
+  const f = fixture("kai-live");
+  await f.run(now, async () => { throw Error("timeout"); });
+  const control = await loadControl(f.db, day, async () => assert.fail(), new Date(now), { ...env,
+    zoom_attendance_enabled: "1", kai_control_enabled: "1", KAI_CHECKOUT_URL: "https://example.invalid/checkout" }, "kai-live");
+  assert.match(control!.view.disabled.booking!, /needs Kaitlyn/);
+  assert.equal(f.posts.size, 0);
 });
