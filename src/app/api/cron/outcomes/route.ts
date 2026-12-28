@@ -20,7 +20,7 @@ export async function GET(request: Request) {
     const { plan, waiting, emptyReports, invalidRows } = await planCronOutcomes();
     return Response.json({ owed: plan.length + waiting, emptyReports, invalidRows, planned: plan.map((p) => ({
       email: p.email, tag: p.tag, session_date: p.session_date,
-      ...("live" in p ? { event: p.live.slug, remove: p.live.keepRegistered ? null : p.live.names.registered } : {}),
+      ...("live" in p ? { event: p.live.slug, tags: p.live.history, remove: p.live.keepRegistered ? null : p.live.names.registered } : {}),
     })) });
   }
   // IPs are kept 30 days for blocking, then dropped (SPEC-phase4 chat-moderation).

@@ -9,6 +9,8 @@ Object.assign(process.env, {
   ZOOM_ACCOUNT_ID: "a", ZOOM_CLIENT_ID: "b", ZOOM_CLIENT_SECRET: "c",
 });
 const { planCronOutcomes, planOutcomeTags, pushOutcomeTags } = await import("./outcome-push.ts");
+const { adminReview, releaseAttendance, atOffer } = await import("./attendance-release.ts");
+const { attendanceReview } = await import("./attendance-review.ts");
 const now = Date.parse("2027-01-05T20:15:00-05:00");
 // Advance past the AC pacing interval without sleeping between fake requests.
 let clock = now;
@@ -17,8 +19,9 @@ const tags = { attended: "stayed", left_early: "early", missed: "absent", regist
 
 function fixture() {
   process.env.live_outcomes_enabled = "1";
+  delete process.env.zoom_attendance_enabled;
   const event = { slug: "new-funnel", join_mode: "zoom", zoom_webinar_id: "123", pitch_at_seconds: 1800 as number | null, tags: { ...tags } };
-  const session = { event_id: "live", event, session_date, zoom_occurrence_id: "5678",
+  const session = { session: null as string | null, event_id: "live", event, session_date, zoom_occurrence_id: "5678",
     starts_at: "2027-01-06T00:00:00Z", ends_at: "2027-01-06T00:45:00Z" };
   const seats = ["1", "2", "3"].map(id => ({
     id, email: id + "@example.test", zoom_registrant_id: "zoom-" + id, first_name: "Jo",
@@ -27,7 +30,9 @@ function fixture() {
   const registered = "4";
   const contacts = seats.map(() => new Set([registered]));
   const state = {
-    event, seats, contacts, liveReads: 0, reports: 0, acWrites: 0,
+    session, event, seats, contacts,
+    snapshot: null as null | { review: ReturnType<typeof attendanceReview> & { release?: { by: string; at: string; manual: boolean; offer: string } }; notified_at: string | null },
+    presses: [] as string[], failPress: false, releases: 0, tagIds: new Map<string, string>(), liveReads: 0, reports: 0, acWrites: 0,
     vacation: false, empty: false, failSecond: false, rejoin: false, room: false, failRemoval: false, forbidden: false,
     middleSlash: false, badTimes: false, failSession: false, failedReads: 0,
     occurrence: "5678", later: [] as typeof seats,
@@ -51,12 +56,40 @@ function fixture() {
         state.liveReads++;
         if (q.get("status") === "neq.Vacation" && state.vacation) return json([]);
         assert.equal(q.get("event.join_mode"), "eq.zoom");
+        if (q.has("event.slug")) {
+          assert.equal(q.get("session_date"), "eq." + session.session_date);
+          assert.equal(q.get("event.slug"), "eq." + event.slug);
+          return json([session]);
+        }
         const end = Date.parse(session.ends_at);
-        const filters = q.getAll("ends_at");
-        const until = filters.find(v => v.startsWith("lte."))!;
-        const since = filters.find(v => v.startsWith("gte."))!;
+        const filters = q.get("or")!;
+        const since = filters.match(/ends_at\.gte\.([^,]+)/)![1];
+        const until = filters.match(/ends_at\.lte\.([^)]+)/)![1];
         const sessions = state.failSession ? [session, { ...session, event_id: "timeout" }] : [session];
-        return json(end <= Date.parse(until.slice(4)) && end >= Date.parse(since.slice(4)) ? sessions : []);
+        return json(end <= Date.parse(until) && end >= Date.parse(since) ? sessions : []);
+      }
+      if (path === "/rest/v1/live_attendance_reviews") {
+        assert.equal(q.get("event_id"), "eq.live");
+        assert.equal(q.get("session_date"), "eq." + session.session_date);
+        if (init?.method === "PATCH") {
+          assert.equal(q.get("review->release"), "is.null");
+          assert.equal(q.get("notified_at"), "eq." + state.snapshot!.notified_at);
+          if (!state.snapshot!.review.release) {
+            state.releases++;
+            state.snapshot!.review = JSON.parse(String(init.body)).review;
+          }
+          return new Response(null, { status: 204 });
+        }
+        return json(state.snapshot ? [state.snapshot] : []);
+      }
+      if (path === "/rest/v1/live_control_presses") {
+        assert.equal(q.get("event_id"), "eq.live");
+        assert.equal(q.get("session_date"), "eq." + session.session_date);
+        assert.equal(q.get("action"), "eq.booking");
+        assert.equal(q.get("order"), "pressed_at.asc");
+        assert.equal(q.get("limit"), "1");
+        if (state.failPress) return new Response(null, { status: 400 });
+        return json([...state.presses].sort().slice(0, 1).map(pressed_at => ({ pressed_at })));
       }
       if (path === "/rest/v1/registrants") {
         if (q.get("event_id") === "eq.timeout") {
@@ -65,14 +98,16 @@ function fixture() {
         }
         assert.equal(q.get("event_id"), "eq.live");
         assert.equal(q.get("source"), "neq.test");
-        if (q.get("session_date") === "gt." + session_date) return json(state.later);
-        assert.equal(q.get("session_date"), "eq." + session_date);
+        if (q.get("session_date") === "gt." + session.session_date) return json(state.later);
+        assert.equal(q.get("session_date"), "eq." + session.session_date);
+        assert.equal(q.get("blocked_at"), "is.null");
         return json(seats);
       }
       if (path === "/rest/v1/outcome_tags") {
         if (init?.method !== "POST") return json([]);
-        const row = JSON.parse(String(init.body));
-        seats[Number(row.registrant_id) - 1].outcome_tags.push({ tag: row.tag });
+        for (const row of [JSON.parse(String(init.body))].flat()) {
+          seats.find(s => s.id === row.registrant_id)!.outcome_tags.push({ tag: row.tag });
+        }
         return json({});
       }
     }
@@ -98,6 +133,11 @@ function fixture() {
     }
     if (url.host === "ac.invalid") {
       if (path === "/api/3/contacts") return json({ contacts: [{ id: q.get("email")![0] }] });
+      if (path === "/api/3/tags" && state.tagIds.size) {
+        const tag = q.get("search")!;
+        const id = state.tagIds.get(tag);
+        return json({ tags: id ? [{ tag, id }] : [] });
+      }
       if (path === "/api/3/tags") return json({ tags: Object.values(tags).map((tag, i) => ({
         tag, id: state.forbidden && tag === tags.registered ? "447" : String(i + 1),
       })) });
@@ -245,4 +285,154 @@ test("directory Vacation suppresses the Zoom report and leaves the AILG-R plan i
     assert.equal(f.liveReads, 2);
     assert.equal(f.reports, 0);
   } finally { delete process.env.live_directory_enabled; }
+});
+
+const admin = { role: "admin", id: "main" };
+const moderator = { role: "moderator", id: "mod" };
+const firstPress = "2027-01-06T00:15:00Z";
+
+function staged() {
+  const f = fixture();
+  process.env.zoom_attendance_enabled = "1";
+  f.event.slug = "ailg-l";
+  f.presses = ["2027-01-06T00:40:00Z", firstPress];
+  const review = attendanceReview(f.seats.map(s => ({ ...s, source: "site", blocked_at: null })), [
+    { registrant_id: "zoom-1", join_time: f.session.starts_at, leave_time: "2027-01-06T00:20:00Z" },
+    { registrant_id: "zoom-2", join_time: f.session.starts_at, leave_time: f.session.ends_at },
+  ], []);
+  f.snapshot = { review, notified_at: new Date(now).toISOString() };
+  f.tagIds.set("ailg-l_registered", "4");
+  for (const [i, tag] of ["ailgl_2027-01-05_leftearly", "ailgl_leftearly", "ailgl_2027-01-05_attended",
+    "ailgl_attended", "ailgl_stayed_offer", "ailgl_2027-01-05_noshow", "ailgl_noshow"].entries()) {
+    f.tagIds.set(tag, String(i + 10));
+  }
+  return f;
+}
+
+function confirm(time = "") {
+  const form = new FormData();
+  form.set("matches", "yes");
+  form.set("time", time);
+  return form;
+}
+
+test("Jan 5 never falls back to pitch, even with MAR-73 on, missing review or failed Slack", async () => {
+  const f = staged();
+  delete process.env.zoom_attendance_enabled;
+  assert.deepEqual((await planCronOutcomes(now)).plan, []);
+  assert.equal(await adminReview(admin, f.event.slug, session_date), null);
+  process.env.zoom_attendance_enabled = "1";
+  assert.equal((await planCronOutcomes(now)).waiting, 3);
+  f.snapshot!.notified_at = null;
+  assert.deepEqual((await planCronOutcomes(now)).plan, []);
+  f.snapshot = null;
+  assert.deepEqual((await planCronOutcomes(now)).plan, []);
+  assert.equal(f.acWrites + f.reports, 0);
+});
+
+test("only an admin confirming the current matching list with both switches on can release once", async () => {
+  const f = staged();
+  const event = f.event.slug;
+  assert.equal(await adminReview(moderator, event, session_date), null);
+  assert.equal(await adminReview(admin, "ailg-r", session_date), null);
+  const { version, offer } = (await adminReview(admin, event, session_date))!;
+  assert.equal(offer, firstPress);
+  assert.equal(await releaseAttendance(moderator, event, session_date, version, confirm()), false);
+  assert.equal(await releaseAttendance(admin, event, session_date, version, new FormData()), false);
+  delete process.env.live_outcomes_enabled;
+  assert.equal(await releaseAttendance(admin, event, session_date, version, confirm()), false);
+  process.env.live_outcomes_enabled = "1";
+  f.seats[0].email = "changed@example.test";
+  assert.equal(await releaseAttendance(admin, event, session_date, version, confirm()), false);
+  f.seats[0].email = "1@example.test";
+  assert.equal(f.releases, 0);
+  await Promise.all([admin, { ...admin, id: "other" }].map(m => releaseAttendance(m, event, session_date, version, confirm("19:41"))));
+  assert.equal(f.releases, 1);
+  const audit = f.snapshot!.review.release!;
+  assert.equal(audit.by, admin.id);
+  assert.ok(Number.isFinite(Date.parse(audit.at)));
+  assert.equal(audit.offer, firstPress);
+  assert.equal(audit.manual, false);
+  assert.equal(f.acWrites, 0);
+  const { plan } = await planCronOutcomes(now);
+  assert.deepEqual(plan.map(p => p.tag), ["ailgl_2027-01-05_leftearly", "ailgl_2027-01-05_attended", "ailgl_2027-01-05_noshow"]);
+  assert.equal(f.reports, 0);
+});
+
+test("no booking press requires a valid manual Eastern time, a failed read cannot count as no press", async () => {
+  const f = staged();
+  f.presses = [];
+  const event = f.event.slug;
+  const { version } = (await adminReview(admin, event, session_date))!;
+  f.failPress = true;
+  await assert.rejects(releaseAttendance(admin, event, session_date, version, confirm("19:15")));
+  f.failPress = false;
+  for (const bad of ["", "25:00", "18:59", "19:45:01"]) {
+    assert.equal(await releaseAttendance(admin, event, session_date, version, confirm(bad)), false);
+  }
+  assert.equal(f.releases, 0);
+  assert.equal(await releaseAttendance(admin, event, session_date, version, confirm("19:15:10")), true);
+  assert.equal(f.snapshot!.review.release!.offer, "2027-01-06T00:15:10.000Z");
+  assert.equal(f.snapshot!.review.release!.manual, true);
+  assert.equal((await planCronOutcomes(now)).plan.length, 3);
+});
+
+test("offer grace bridges 120 seconds only with a rejoin", () => {
+  assert.equal(atOffer([[0, 1000], [121000, 180000]], 60000), true);
+  assert.equal(atOffer([[0, 1000], [122000, 180000]], 60000), false);
+  assert.equal(atOffer([[0, 1000]], 1000), false);
+  assert.equal(atOffer([[61000, 80000]], 60000), false);
+  assert.equal(atOffer([[60000, 80000]], 60000), true);
+});
+
+test("later sessions auto-release only reviewed seats with a valid funnel and Challenge day", async () => {
+  const f = staged();
+  f.session.session_date = "2027-01-06";
+  f.snapshot!.review.rows[1].unresolved = true;
+  f.snapshot!.review.rows[2].registrant_id = "outsider";
+  f.presses = [];
+  assert.deepEqual((await planCronOutcomes(now)).plan, []);
+  f.presses = [firstPress];
+  for (const [slug, day, prefix] of [["ailg-l", "", "ailgl"], ["kai-live", "", "kai"],
+    ["challenge", "d1", "chal_d1"], ["challenge", "d2", "chal_d2"]]) {
+    f.event.slug = slug;
+    f.session.session = day || null;
+    const { plan } = await planCronOutcomes(now);
+    assert.equal(plan.length, 1);
+    const p = plan[0];
+    assert.equal(p.registrant_id, "1");
+    assert.ok("live" in p);
+    assert.deepEqual(p.live.history, [prefix + "_2027-01-06_leftearly", prefix + "_leftearly",
+      prefix + "_2027-01-06_attended", prefix + "_attended", ...(slug === "ailg-l" ? ["ailgl_stayed_offer"] : [])]);
+  }
+  f.session.session = null;
+  assert.deepEqual((await planCronOutcomes(now)).plan, []);
+  f.event.slug = "ailg-r";
+  assert.deepEqual((await planCronOutcomes(now)).plan, []);
+  assert.equal(f.acWrites + f.reports, 0);
+});
+
+test("released history survives retries, 447, earlier outcomes and future registration", async t => {
+  const f = staged();
+  t.mock.method(Date, "now", () => clock += 250);
+  const { version } = (await adminReview(admin, f.event.slug, session_date))!;
+  await releaseAttendance(admin, f.event.slug, session_date, version, confirm());
+  f.later = [{ ...f.seats[0], id: "next" }];
+  f.contacts[0].add("16"); // already has a no-show from an earlier night
+  f.tagIds.set("ailgl_stayed_offer", "447");
+  f.tagIds.delete("ailgl_noshow");
+  assert.equal((await pushOutcomeTags()).failed, 3);
+  assert.equal(f.acWrites, 0);
+  f.tagIds.set("ailgl_stayed_offer", "14");
+  f.tagIds.set("ailgl_noshow", "16");
+  f.failRemoval = true;
+  assert.equal((await pushOutcomeTags()).owed, 2);
+  const writes = f.acWrites;
+  f.failRemoval = false;
+  assert.equal((await pushOutcomeTags()).sent, 2);
+  assert.equal((await pushOutcomeTags()).owed, 0);
+  assert.equal(f.acWrites, writes + 2);
+  assert.deepEqual(f.contacts.map(c => [...c]), [["4", "16", "10", "11", "12", "13", "14"], ["12", "13", "14"], ["15", "16"]]);
+  assert.equal(f.seats[0].outcome_tags.length, 5);
+  assert.equal(f.reports, 0);
 });
