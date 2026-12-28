@@ -25,6 +25,12 @@ const fixture = createServer((req, res) => {
   if (name === "trusted_devices") return send([{ device_id: device }]);
   assert.equal(req.method, "GET");
   if (Number(u.searchParams.get("offset"))) return send([]);
+  if (name === "challenge_vip") {
+    assert.equal(u.searchParams.get("refunded_at"), "is.null");
+    assert.equal(u.searchParams.get("day2"), "eq.2027-01-12");
+    assert.equal(u.searchParams.get("select"), "buyer");
+    return send([{ buyer: "VIP Fixture" }]);
+  }
   if (name === "live_sessions") return send([{ event_id: "live", session_date: challengeDay ? "2027-01-1" + challengeDay : "2027-01-05", status: "On",
     session: challengeDay ? "d" + challengeDay : null,
     starts_at: new Date(Date.now() - 10800000), ends_at: new Date(Date.now() + (ended ? -7200000 : 3600000)),
@@ -65,6 +71,7 @@ try {
     for (challengeDay of [1, 2]) {
       await page.goto(local + "/admin/live/challenge?date=2027-01-1" + challengeDay, { waitUntil: "networkidle" });
       const button = page.getByRole("button", { name: "Send booking link · Zoom only" });
+      assert.equal(await page.getByText(/VIP Fixture/).count(), challengeDay === 2 ? 1 : 0);
       assert.equal(await page.locator("input[readonly]").inputValue(), "https://join.bookmoreshowings.com/book/challenge?utm_content=chat&utm_term=d" + challengeDay);
       const message = new Promise(resolve => page.once("dialog", async dialog => {
         resolve(dialog.message());

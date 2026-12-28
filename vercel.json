@@ -3,6 +3,10 @@
   "framework": "nextjs",
   "crons": [
     {
+      "path": "/api/cron/challenge-vip",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/cron/kaitlyn-zoom",
       "schedule": "* * * * *"
     },

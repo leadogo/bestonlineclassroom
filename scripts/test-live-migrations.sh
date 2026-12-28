@@ -372,3 +372,8 @@ grep -q 'Reconcile pending' "$dir/guard"
 [[ $(sql -Atc "select count(created_at) from kaitlyn_zoom_messages where bot_id='$bot'") == 60 ]]
 sql -c "update kaitlyn_zoom_messages set created_at=now()-interval '61 seconds' where bot_id='$bot' and message_id='first-1'"
 [[ $(sql -Atc "select claim_kaitlyn_message('$bot','next',1)") == ailg-l ]]
+
+sql -1 -f supabase/migrations/079_challenge_vip.sql
+sql -1 -f supabase/migrations/079_challenge_vip.rollback.sql
+apply_migration 079_challenge_vip.sql
+sql -f supabase/tests/079_challenge_vip.sql

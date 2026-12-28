@@ -16,7 +16,7 @@ function link(id: unknown, url: unknown): Link | null {
 }
 
 // Both registration and read-only reports use the same server-to-server grant.
-export function zoomAuth(env: Record<string, string | undefined>, send: typeof fetch) {
+export function zoomAuth(env: Record<string, string | undefined>, send: typeof fetch, required: string[] = []) {
   const { ZOOM_ACCOUNT_ID, ZOOM_CLIENT_ID, ZOOM_CLIENT_SECRET } = env;
   if (!ZOOM_ACCOUNT_ID || !ZOOM_CLIENT_ID || !ZOOM_CLIENT_SECRET) return null;
   const basic = Buffer.from(ZOOM_CLIENT_ID + ":" + ZOOM_CLIENT_SECRET).toString("base64");
@@ -27,7 +27,8 @@ export function zoomAuth(env: Record<string, string | undefined>, send: typeof f
       body: new URLSearchParams({ grant_type: "account_credentials", account_id: ZOOM_ACCOUNT_ID }),
     });
     if (!auth.ok) { await zoomFailure(auth); return null; }
-    const { access_token } = await auth.json();
+    const { access_token, scope } = await auth.json();
+    if (required.some(s => !String(scope).split(" ").includes(s))) return null;
     if (!access_token || typeof access_token !== "string") return null;
     return { ...options, headers: { authorization: "Bearer " + access_token, "content-type": "application/json" } };
   };

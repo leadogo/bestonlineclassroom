@@ -59,8 +59,11 @@ export async function recallChat(request: Request, env: Env = process.env, conne
   const message = Number.isSafeInteger(eventId) ? String(eventId) : eventId;
   if (typeof message !== "string" || !/^[\w-]{1,200}$/.test(message)) return response();
   const store = connect();
+  // Both namespaces verify the signature and require the signed bot ID to
+  // belong to a current room. A query parameter alone grants no access.
+  const vip = new URL(request.url).searchParams.get("vip") === "1";
   const args = { p_bot: id, p_message: message };
-  const claim = await store.rpc("claim_kaitlyn_message", { ...args, p_participant: person.id });
+  const claim = await store.rpc(vip ? "vip_claim_kaitlyn_message" : "claim_kaitlyn_message", { ...args, p_participant: person.id });
   if (claim.error) return response(503);
   if (!claim.data) return response();
 
@@ -69,11 +72,11 @@ export async function recallChat(request: Request, env: Env = process.env, conne
   const answer = retryDesk ? "desk" : await zoomAnswer(store, question, classify).catch(() => "desk");
   if (!answer) return response();
   if (answer !== "desk") {
-    const slot = await store.rpc("reserve_kaitlyn_reply", args);
+    const slot = await store.rpc(vip ? "vip_reserve_kaitlyn_reply" : "reserve_kaitlyn_reply", args);
     if (!slot.error && !slot.data) return response();
     if (slot.data) {
       try {
-        await postOnce(store, recall(env, send), id, "reply:" + message, answer);
+        await postOnce(store, recall(env, send), id, "reply:" + message, answer, vip);
         return response();
       } catch { /* An ambiguous Zoom post is never retried. Ask the desk to check. */ }
     }
@@ -86,7 +89,7 @@ export async function recallChat(request: Request, env: Env = process.env, conne
   }, { threadTs });
   if (!sent || !sent.ok) {
     // Keep the original timestamp in the rolling window even during a desk outage.
-    await store.from("kaitlyn_zoom_messages").update({ desk_retry: true })
+    await store.from(vip ? "vip_zoom_messages" : "kaitlyn_zoom_messages").update({ desk_retry: true })
       .eq("bot_id", id).eq("message_id", message).is("reserved_at", null);
     return response(503);
   }

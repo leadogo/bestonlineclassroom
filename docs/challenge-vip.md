@@ -1,0 +1,21 @@
+# AI Realtor Challenge VIP · MAR-92
+
+This is a money change. Main coordinates review, application of migration 079 and the live rehearsal with William. No production provisioning runs during build, migration or checkout.
+
+## Before the first sale
+
+1. Main fills `src/lib/vip-cma.ts` and `src/lib/vip-texts.ts` and William edits both before merge. Empty copy blocks checkout. Set `CHALLENGE_WORKSHOP_URL` to the approved Fast-Start workshop recording and `CHALLENGE_GUIDE_URL` to the Katherine AI Fast-Start guide. Verify those and `FAST_START_PDF_URL`, `FAST_START_AI_TRAINING_URL` and `VIP_PLANNER_URL` open for a signed-out buyer.
+2. Confirm the licensed Zoom host with William. The server-to-server app needs `meeting:read:meeting:admin`, `meeting:write:registrant:admin`, `meeting:read:list_registrants:admin`, `meeting:read:registrant:admin` and `meeting:update:registrant_status:admin`. Creating the series via API also needs `meeting:write:meeting:admin`. Reactivate the app after adding scopes.
+3. `node scripts/provision-vip.ts` prints the proposed request locally. Once authorized, Main can run it once with `--apply` and `CHALLENGE_VIP_HOST` set to the licensed host's Zoom user ID. Check Zoom before retrying any uncertain create. Store only the resulting numeric meeting ID in `CHALLENGE_VIP_MEETING_ID`. Keep the public registration URL private. Never manually approve public requests.
+4. The series spans Tuesdays from Jan 12 through Dec 7, 2027 at 9 PM New York time. The 22 Challenge pairs have irregular gaps. Remove unused Tuesdays in Zoom and verify all 22 actual dates against `challenge_pair` before opening sales. The service only accepts an exact Day 2 end, a 30-minute meeting, manual registration per occurrence, waiting room on, join before host off, both Zoom notification settings off and `allow_multiple_devices=false`. The [Zoom Meetings API](https://developers.zoom.us/docs/api/meetings/) describes `registrants_restrict_number` as a total registrant cap. Recheck the series if dates change.
+5. Apply 079 and deploy Classroom before FREA. Verify the shared registration secret, Postmark, Slack bridge, cron authentication, Recall workspace, desk thread and dedicated non-host identity. FREA reads the hidden one-time $29.97 USD plan from `WHOP_CHALLENGE_KIT_PLAN_ID`. Keep `LIVE_SEAT_SECRET` stable through outstanding checkouts. No new enable flag.
+
+## Rehearsal and delivery
+
+William uses a one-use 100% promo from his own Challenge registration. Check one TEST line in #leads-webinars, one Hyros Purchase, one Postmark delivery, nine private links, one approved Zoom registrant for the right date and a VIP button on the original browser’s confirmation page. Check an unrelated browser, the public registration waiting for approval and a second device. Do not put private links or buyer information in tickets.
+
+The host uses the Day 2 admin roster for priority questions. Admit Kaitlyn from the waiting room with the paid guests. She uses her own staff registration. If needed, the host can remove her directly in Zoom. The VIP bot claim is never automatically replayed.
+
+The minute job retries incomplete work. A second email waits for both `live_sessions.recording_url` values for that cohort and the end of Day 2. A `reserved` delivery without `sent` after lease expiry is ambiguous. Check the provider history before reconciling that slot. Repeated webhook delivery cannot release it.
+
+Main refunds the test in Whop and checks one refund line, removal from the Zoom occurrence, no VIP button on reload and a 404 for all private links. A refund blocks future link use immediately. Previously downloaded files or externally hosted assets already opened cannot be recalled. Migration rollback refuses to discard payment history.
