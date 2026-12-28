@@ -23,12 +23,13 @@ export function parseDevice(cookie: string | undefined): string | null {
   return sig.length === want.length && timingSafeEqual(Buffer.from(sig), Buffer.from(want)) ? id : null;
 }
 
-export async function deviceTrusted(userId: string): Promise<boolean> {
+export async function deviceTrusted(userId: string, options?: { readOnly: boolean }): Promise<boolean> {
   const id = parseDevice((await cookies()).get(DEVICE_COOKIE)?.value);
   if (!id) return false;
   const { data } = await db().from("trusted_devices").select("device_id").eq("user_id", userId).eq("device_id", id).maybeSingle();
   if (!data) return false;
-  await db().from("trusted_devices").update({ last_seen_at: new Date().toISOString() }).eq("user_id", userId).eq("device_id", id);
+  // Polls still verify the cookie and revocation on each request.
+  if (!options?.readOnly) await db().from("trusted_devices").update({ last_seen_at: new Date().toISOString() }).eq("user_id", userId).eq("device_id", id);
   return true;
 }
 

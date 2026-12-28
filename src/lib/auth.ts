@@ -41,10 +41,10 @@ export async function getSignedIn(): Promise<TeamMember | null> {
 }
 
 /** The team member allowed in: signed in and on a device that has passed the emailed code. */
-export async function getTeamMember(): Promise<TeamMember | null> {
+export async function getTeamMember(options?: { readOnly: boolean }): Promise<TeamMember | null> {
   const m = await getSignedIn();
   if (!m) return null;
-  return (await deviceTrusted(m.id)) ? m : null;
+  return (await deviceTrusted(m.id, options)) ? m : null;
 }
 
 /** Admins moderate everything; moderators only the webinars they are assigned to. */
