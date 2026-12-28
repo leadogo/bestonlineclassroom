@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { bearerOk } from "@/lib/purchases";
 import { db } from "@/lib/db";
 import { AILG_LIVE, liveEventsEnabled, liveOff } from "@/lib/live-events";
@@ -37,7 +38,7 @@ export async function POST(request: Request) {
     const consent = liveConsent(body);
     if (!consent) return Response.json({ error: "Invalid consent" }, { status: 422 });
     try {
-      return await registerLive(db(), input, consent, zoomClient(), receivedAt);
+      return await registerLive(db(), input, consent, zoomClient(), receivedAt, after);
     } catch {
       return Response.json({ error: "Could not register" }, { status: 500 });
     }

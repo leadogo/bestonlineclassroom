@@ -1,12 +1,15 @@
 // The three emails (SPEC-reminders.md): the confirmation with its calendar invite the moment someone registers,
 // and the reminders the cron sends. Builds the variables once from the registrant, the event and the session.
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { AILG_LIVE, liveJoinUrl, liveSession } from "./live-events.ts";
+import { liveConfirmation } from "./live-confirmation.ts";
 import { ordinal, partsInTz } from "./tz.ts";
 import { db } from "./db.ts";
 import type { EventRow } from "./events.ts";
 import { CONFIRMATION_BODY, CONFIRMATION_SUBJECT, TRANSPARENCY_FOOTER, fill } from "./email-templates.ts";
 import { calendarInvite } from "./ics.ts";
 import { sendEmail } from "./postmark.ts";
-import { joinUrl, replayUrl } from "./registrants.ts";
+import { isTestIdentity, joinUrl, replayUrl, TOKEN_RE } from "./registrants.ts";
 import { toHtml } from "./reminders.ts";
 import type { Session } from "./daily-schedule.ts";
 
@@ -55,10 +58,50 @@ export async function sendConfirmation(p: Person, e: EventRow, session: Session)
   const text = withFooter(body, e.confirmation?.footer !== false, p.token);
   // Jeremy (2026-09-20): a real invite, 1h15 on the calendar; the description points to the next live session, not the replay (MAR-31).
   const ics = calendarInvite(p, e, session, vars.join_url, REPLY_TO);
-  const res = await sendEmail({ to: p.email, subject, text, html: toHtml(text), tag: "confirmation", attachments: [{ name: "invite.ics", content: Buffer.from(ics, "utf8").toString("base64"), contentType: "text/calendar; method=REQUEST" }] });
+  const res = await sendEmail({ to: p.email, subject, text, html: toHtml(text), tag: "confirmation", attachments: [inviteAttachment(ics)] });
   if (res.ok) await db().from("registrants").update({ confirmation_sent_at: new Date().toISOString() }).eq("id", p.id);
   else console.error("[mailer] confirmation failed", { registrant: p.id, error: res.error });
   return res;
+}
+
+function inviteAttachment(ics: string) {
+  return { name: "invite.ics", content: Buffer.from(ics, "utf8").toString("base64"), contentType: "text/calendar; method=REQUEST" };
+}
+
+export type DeferConfirmation = (task: () => Promise<void>) => void;
+
+// Only the initial register_live insert schedules mail. Old-link joins never send.
+export function queueLiveConfirmation(client: SupabaseClient, id: string, token: string, defer?: DeferConfirmation) {
+  const mode = process.env.live_confirmation_enabled;
+  if (!defer || (mode !== "1" && mode !== "team") || !TOKEN_RE.test(token)) return;
+  defer(async () => {
+    try {
+      const { data: p, error } = await client.from("registrants")
+        .select("first_name,email,token,session_date,event:events!inner(slug,join_mode,host_name)")
+        .eq("id", id).eq("event.slug", AILG_LIVE).eq("event.join_mode", "zoom")
+        .is("blocked_at", null).is("confirmation_sent_at", null).eq("no_email", false)
+        .maybeSingle<Person & { session_date: string; event: { host_name: string } }>();
+      if (error) throw Error("lookup");
+      if (!p || p.token !== token || !p.email || isTestIdentity(p.email) || !/^[a-z0-9._%+'-]+@[a-z0-9.-]+[.][a-z]{2,}$/i.test(p.email)) return;
+      if (mode === "team" && !process.env.LIVE_CONFIRMATION_TEST_EMAILS?.split(",").some(e => e.trim().toLowerCase() === p.email.toLowerCase())) return;
+      const session = await liveSession(client, { date: p.session_date });
+      if (!session) return;
+      const { short_name, session_start_iso, session_end_iso } = session.details;
+      const start = new Date(session_start_iso);
+      const link = liveJoinUrl(token);
+      const copy = liveConfirmation(p.first_name || "there", p.email, start, link,
+        new URL("/calendar/" + token, link).href, APP + "/u/" + token);
+      const ics = calendarInvite(p, { title: short_name, host_name: p.event.host_name },
+        { date: p.session_date, start, end: new Date(session_end_iso) }, link, REPLY_TO);
+      const sent = await sendEmail({ to: p.email, ...copy, tag: "live-confirmation", trackLinks: false, attachments: [inviteAttachment(ics)] });
+      if (!sent.ok) throw Error("send");
+      const saved = await client.from("registrants").update({ confirmation_sent_at: new Date().toISOString() })
+        .eq("id", id).is("confirmation_sent_at", null);
+      if (saved.error) throw Error("stamp");
+    } catch {
+      console.error("[mailer] live confirmation failed", { registrant: id });
+    }
+  });
 }
 
 /** A reminder rule for one registrant. */
