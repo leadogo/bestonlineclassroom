@@ -19,6 +19,7 @@ type Occurrence = {
   session_date: string;
   starts_at: string;
   ends_at: string;
+  directory?: { title?: string; short_name?: string } | null;
   event: { slug: string; full_title: string; short_name: string };
 };
 
@@ -27,9 +28,10 @@ type Occurrence = {
 export async function liveSession(db: SupabaseClient, {
   date, by = "end", now = new Date(),
 }: { date?: string; by?: "start" | "end"; now?: Date } = {}) {
+  // Turning off the writer freezes the cache. Match register_live even after switch-off.
   const query = db.from("live_sessions")
-    .select("event_id, session_date, starts_at, ends_at, event:events!inner(slug, full_title, short_name)")
-    .eq("event.slug", AILG_LIVE).eq("event.join_mode", "zoom");
+    .select("event_id, session_date, starts_at, ends_at, directory, event:events!inner(slug, full_title, short_name)")
+    .eq("event.slug", AILG_LIVE).eq("event.join_mode", "zoom").neq("status", "Vacation");
   const cutoff = by === "start" ? "starts_at" : "ends_at";
   const result = await (date ? query.eq("session_date", date) : query.gt(cutoff, now.toISOString()))
     .order("starts_at").limit(1).maybeSingle<Occurrence>();
@@ -40,8 +42,8 @@ export async function liveSession(db: SupabaseClient, {
     eventId: row.event_id,
     details: {
       event: row.event.slug,
-      title: row.event.full_title,
-      short_name: row.event.short_name,
+      title: row.directory?.title || row.event.full_title,
+      short_name: row.directory?.short_name || row.event.short_name,
       session_date: row.session_date,
       session_start_iso: new Date(row.starts_at).toISOString(),
       session_end_iso: new Date(row.ends_at).toISOString(),

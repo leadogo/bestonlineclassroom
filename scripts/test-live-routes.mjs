@@ -212,9 +212,10 @@ async function testRoutes(on) {
       await delay(100);
     }
     requests.length = 0;
-    for (const [path, body] of [[next], ["register", signup], [answer, signup], [status + rid], [purchase, signup], [cron]]) {
+    for (const [path, body] of [[next], ["register", signup], [answer, signup], [status + rid], [purchase, signup], [cron], ["cron/live-directory"]]) {
       await call(path, body, 401, false);
     }
+    assert.equal(JSON.parse(await call("cron/live-directory")).skipped, "directory off");
     assert.deepEqual(requests, []);
     if (!on) {
       for (const [path, body] of [[next], ["register", signup], [answer, signup]]) {

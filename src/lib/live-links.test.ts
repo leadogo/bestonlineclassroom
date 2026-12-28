@@ -181,3 +181,18 @@ for (const status of [201, 429]) {
     }
   });
 }
+
+test("a moved date still uses the verified Zoom window and saved personal URL", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-03-17T23:10Z") });
+  const destination = "https://zoom.us/w/123?tk=fixture";
+  const db = createClient("https://fixture.invalid", "fixture", { global: { fetch: async (url, init) => {
+    if (String(url).endsWith("/live_link")) {
+      assert.equal(JSON.parse(String(init?.body)).p_zoom, true);
+      return Response.json([{ seat_id: "s", session_date: "2027-03-18", ends_at: "2027-03-18T01:00Z", destination }]);
+    }
+    assert.match(String(url), /link_clicks/);
+    return Response.json([]);
+  } } });
+  const response = await joinLive(db, "abcdefghjkmn", null);
+  assert.equal(response.headers.get("location"), destination);
+});

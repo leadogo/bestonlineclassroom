@@ -319,3 +319,21 @@ test("a live opt-in before a recorded one cannot take credit for its ad or booki
   const rows = scoreboard({ since: "2027-01-01", spend: null, registrants, bookings: [{ registrant_id: "recorded", status: "scheduled" }] });
   assert.deepEqual(rows.map(r => [r.ad, r.optins, r.booked]), [["room", 1, 1]]);
 });
+
+test("picker still skips Vacation and returns the cached title after switching sync OFF", async () => {
+  process.env.live_directory_enabled = "1";
+  try {
+    const db = dbWith(async url => {
+      const q = new URL(String(url)).searchParams;
+      assert.equal(q.get("status"), "neq.Vacation");
+      assert.match(q.get("select")!, /directory/);
+      return Response.json([{ ...sessions[1], directory: { title: "Moved" } }]);
+    });
+    const next = () => liveSession(db, { by: "start", now: new Date("2027-01-01") });
+    const row = await next();
+    assert.equal(row?.details.session_date, "2027-01-19");
+    assert.equal(row.details.title, "Moved");
+    delete process.env.live_directory_enabled;
+    assert.deepEqual(await next(), row);
+  } finally { delete process.env.live_directory_enabled; }
+});

@@ -67,11 +67,13 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
   // Bound live reads separately so a Zoom outage cannot consume the room push.
   const signal = AbortSignal.timeout(Math.min(30_000, budgetMs));
   // Catch up in time order so two outstanding nights leave the latest result.
-  const sessions = await pageAll<Session>((from, to) => db().from("live_sessions")
-    .select("event_id, session_date, starts_at, zoom_occurrence_id, event:events!inner(slug, join_mode, zoom_webinar_id, pitch_at_seconds, tags)")
-    .eq("event.join_mode", "zoom").lte("ends_at", new Date(now - 30 * 60_000).toISOString())
-    .gte("ends_at", new Date(now - 8 * 86_400_000).toISOString())
-    .order("ends_at").order("event_id").order("session_date").range(from, to).abortSignal(signal).returns<Session[]>());
+  const sessions = await pageAll<Session>((from, to) => {
+    const query = db().from("live_sessions")
+      .select("event_id, session_date, starts_at, zoom_occurrence_id, event:events!inner(slug, join_mode, zoom_webinar_id, pitch_at_seconds, tags)")
+      .eq("event.join_mode", "zoom").lte("ends_at", new Date(now - 30 * 60_000).toISOString())
+      .gte("ends_at", new Date(now - 8 * 86_400_000).toISOString());
+    return query.neq("status", "Vacation").order("ends_at").order("event_id").order("session_date").range(from, to).abortSignal(signal).returns<Session[]>();
+  });
   for (const session of sessions) {
     if (signal.aborted) break;
     const { event, session_date } = session;

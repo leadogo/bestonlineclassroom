@@ -54,6 +54,20 @@ for pass in apply reapply; do
   if [[ $pass == reapply ]]; then apply_links_and_consent; fi
   apply_migration 066_live_reseat.sql
   sql -f supabase/tests/066_live_reseat.sql
+  apply_migration 067_live_directory.sql
+  sql -f supabase/tests/067_live_directory.sql
+  sql -f supabase/tests/066_live_reseat.sql
+  if [[ $pass == apply ]]; then
+    sql -c "update live_sessions set directory='{}' where session_date='2027-01-05'"
+    if sql -f supabase/migrations/067_live_directory.rollback.sql 2>"$dir/guard"; then
+      echo "Unsafe directory rollback succeeded" >&2
+      exit 1
+    fi
+    grep -q 'Archive and reconcile' "$dir/guard"
+    sql -c "update live_sessions set directory=null"
+    sql -f supabase/migrations/067_live_directory.rollback.sql
+    [[ $(sql -Atc "select to_regprocedure('sync_live_directory(jsonb,jsonb)') is null and not exists(select from _migrations where name like '067_%')") == t ]]
+  fi
   if [[ $pass == apply ]]; then
     sql -f supabase/migrations/066_live_reseat.rollback.sql
     [[ $(sql -Atc "select to_regprocedure('reseat_live_link(text,text)') is null and not exists(select from _migrations where name like '066_%')") == t ]]
