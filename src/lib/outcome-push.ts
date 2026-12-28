@@ -1,4 +1,5 @@
 import { planLiveOutcomes, pushLiveOutcome } from "./live-outcomes.ts";
+import { KAI_LIVE, liveConfig } from "./live-events.ts";
 import { roomEvent } from "./events.ts";
 // The outcome tags to ActiveCampaign, planned and pushed under a time budget (SPEC-post-session.md, A). Oct 20's 770
 // registrants left about 2,700 tags; two unpaced requests per tag met the 5-a-second limit and every run died at 300 s.
@@ -121,6 +122,11 @@ export async function pushOutcomeTags(opts: { budgetMs?: number } = {}): Promise
   let sent = 0, failed = 0;
   for (let i = 0; i < plan.length && withinBudget(t0, Date.now(), opts.budgetMs); i++) {
     const p = plan[i];
+    // Keep the review preview available but hold even contact creation until MAR-76.
+    if ("live" in p && p.live.slug === KAI_LIVE) {
+      const { fields, tags } = liveConfig[KAI_LIVE].ac;
+      if (!fields || !tags) continue;
+    }
     try {
       let cid = cids.get(p.email);
       if (cid === undefined) { cid = (await contactId(p.email)) ?? (await ensureContact(p.email, p.first_name || p.email.split("@")[0], null)); cids.set(p.email, cid); }

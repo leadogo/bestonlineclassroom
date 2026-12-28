@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { liveEventsEnabled } from "./live-events.ts";
+import { AILG_LIVE, KAI_LIVE, liveEventsEnabled, type LiveSlug } from "./live-events.ts";
+import { kaiLiveEnabled } from "./switches.ts";
 import { tryZoom, validZoomUrl, type ZoomClient } from "./zoom-registration.ts";
 import { newToken, TOKEN_RE } from "./registrants.ts";
 import { isCrawlerAgent, isScannerAgent } from "./scanner.ts";
@@ -36,10 +37,16 @@ type Seat = {
 };
 
 export async function linkSeat(db: SupabaseClient, code: string, zoom = false) {
-  const result = await db.rpc("live_link", { p_token: code, p_zoom: zoom }).maybeSingle<Seat>();
+  const lookup = (name: string) => db.rpc(name, { p_token: code, p_zoom: zoom }).maybeSingle<Seat>();
+  let event: LiveSlug = AILG_LIVE;
+  let result = await lookup("live_link");
+  if (!result.error && !result.data && kaiLiveEnabled()) {
+    event = KAI_LIVE;
+    result = await lookup("kai_live_link");
+  }
   if (result.error) throw new Error("Session unavailable");
   const seat = result.data;
-  return seat && { ...seat, ended: !(Date.parse(seat.ends_at) > Date.now()) };
+  return seat && { ...seat, event, ended: !(Date.parse(seat.ends_at) > Date.now()) };
 }
 
 export function nextSessionNote(startsAt: string, now = Date.now()) {
@@ -52,31 +59,34 @@ export function nextSessionNote(startsAt: string, now = Date.now()) {
   return `Your next session is ${day.format(start)} at ${time.format(start)} ET. Open this link again from ${time.format(opens)} ET.`;
 }
 
-export function joinMessage(state: "next" | "ended" | "pending" | "invalid" | "sent" | "unavailable") {
-  return new Response(null, { status: 303, headers: { ...privateHeaders, Location: joinOrigin + "/?state=" + state } });
+export function joinMessage(state: "next" | "ended" | "pending" | "invalid" | "sent" | "unavailable", event: LiveSlug = AILG_LIVE) {
+  const suffix = event === KAI_LIVE ? "&event=" + event : "";
+  return new Response(null, { status: 303, headers: { ...privateHeaders, Location: joinOrigin + "/?state=" + state + suffix } });
 }
 
 export async function joinLive(db: SupabaseClient, code: string, zoom: ZoomClient | null) {
   const original = await linkSeat(db, code, true);
   if (!original) return joinMessage("invalid");
+  const { event } = original;
 
   // Only a human join can move into a later occurrence. Calendar reads never do.
   async function reseat() {
-    const result = await db.rpc("reseat_live_link", { p_token: code, p_new_token: newToken() }).maybeSingle<Seat>();
+    const rpc = event === KAI_LIVE ? "kai_reseat_live_link" : "reseat_live_link";
+    const result = await db.rpc(rpc, { p_token: code, p_new_token: newToken() }).maybeSingle<Seat>();
     if (result.error) throw new Error("Session unavailable");
     return result.data;
   }
   let seat = original.ended ? await reseat() : original;
-  if (!seat) return joinMessage("next");
+  if (!seat) return joinMessage("next", event);
   if (!seat.destination) {
     const result = await tryZoom(db, zoom, seat.seat_id, 5000);
-    if (result !== "ready") return joinMessage("pending");
+    if (result !== "ready") return joinMessage("pending", event);
     // Recheck access and read the committed URL, never the provider response.
     seat = original.ended ? await reseat() : await linkSeat(db, code, true);
     if (!seat) return joinMessage("invalid");
   }
-  if (Date.parse(seat.ends_at) <= Date.now()) return joinMessage("ended");
-  if (!validZoomUrl(seat.destination)) return joinMessage("pending");
+  if (Date.parse(seat.ends_at) <= Date.now()) return joinMessage("ended", event);
+  if (!validZoomUrl(seat.destination)) return joinMessage("pending", event);
 
   // A count failure must never keep someone out of the webinar.
   const tap = await db.from("link_clicks").insert({

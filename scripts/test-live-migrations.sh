@@ -238,3 +238,18 @@ sql -f supabase/migrations/069_live_control.rollback.sql
 [[ $(sql -Atc "select to_regclass('live_control_presses') is null and not exists(select from _migrations where name like '069_%')") == t ]]
 apply_migration 069_live_control.sql
 sql -f supabase/tests/069_live_control.sql
+
+# 072 adds service-only functions. Neither apply nor rollback edits the AILG originals.
+live_definitions() {
+  sql -Atc "select pg_get_functiondef(oid), proacl from pg_proc where proname in
+    ('register_live','live_link','claim_live_zoom','save_live_answer','reseat_live_link') order by proname"
+}
+before_kai=$(live_definitions)
+apply_migration 072_kai_live.sql
+sql -f supabase/tests/072_kai_live.sql
+[[ $(live_definitions) == "$before_kai" ]]
+sql -f supabase/migrations/072_kai_live.rollback.sql
+[[ $(live_definitions) == "$before_kai" ]]
+[[ $(sql -Atc "select to_regprocedure('kai_register_live(jsonb)') is null and not exists(select from _migrations where name like '072_%')") == t ]]
+apply_migration 072_kai_live.sql
+sql -f supabase/tests/072_kai_live.sql

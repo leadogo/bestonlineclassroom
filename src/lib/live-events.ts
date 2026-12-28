@@ -1,6 +1,21 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { kaiLiveEnabled } from "./switches.ts";
 
 export const AILG_LIVE = "ailg-l";
+export const KAI_LIVE = "kai-live";
+export type LiveSlug = typeof AILG_LIVE | typeof KAI_LIVE;
+
+// Webinar IDs and calendar titles live in events (060) and the directory (067).
+// FREA owns signup fields. Never substitute the AILG settings for MAR-76.
+export const liveConfig = {
+  [AILG_LIVE]: { signup: "/live-training", ac: { fields: "AILGL", tags: "ailg-l" } },
+  [KAI_LIVE]: { signup: "/katherine", ac: { fields: null, tags: null } },
+} as const;
+
+export function signupEvent(slug: string | null, env: Record<string, string | undefined> = process.env) {
+  if (slug === AILG_LIVE || (slug === KAI_LIVE && kaiLiveEnabled(env))) return slug;
+  return null;
+}
 
 export function liveEventsEnabled(env: Record<string, string | undefined> = process.env) {
   return env.live_events_enabled === "1";
@@ -26,12 +41,13 @@ type Occurrence = {
 // With a date, retrieve the registrant's actual session even after it ended.
 // Recovery and the admin desk include the running session. Sign-ups close at start.
 export async function liveSession(db: SupabaseClient, {
-  date, by = "end", now = new Date(),
-}: { date?: string; by?: "start" | "end"; now?: Date } = {}) {
+  event = AILG_LIVE, date, by = "end", now = new Date(),
+}: { event?: LiveSlug; date?: string; by?: "start" | "end"; now?: Date } = {}) {
+  if (!signupEvent(event)) return null;
   // Turning off the writer freezes the cache. Match register_live even after switch-off.
   const query = db.from("live_sessions")
     .select("event_id, session_date, starts_at, ends_at, directory, event:events!inner(slug, full_title, short_name)")
-    .eq("event.slug", AILG_LIVE).eq("event.join_mode", "zoom").neq("status", "Vacation");
+    .eq("event.slug", event).eq("event.join_mode", "zoom").neq("status", "Vacation");
   const cutoff = by === "start" ? "starts_at" : "ends_at";
   const result = await (date ? query.eq("session_date", date) : query.gt(cutoff, now.toISOString()))
     .order("starts_at").limit(1).maybeSingle<Occurrence>();
@@ -52,7 +68,9 @@ export async function liveSession(db: SupabaseClient, {
 }
 
 export async function saveAnswer(db: SupabaseClient, token: string, want: string) {
-  const result = await db.rpc("save_live_answer", { p_token: token, p_want: want });
+  const args = { p_token: token, p_want: want };
+  let result = await db.rpc("save_live_answer", args);
+  if (!result.error && result.data === false && kaiLiveEnabled()) result = await db.rpc("kai_save_live_answer", args);
   if (result.error) throw new Error("Answer update failed");
   return result.data === true;
 }

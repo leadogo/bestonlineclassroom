@@ -6,7 +6,7 @@ import { scoreboardRegistrants } from "./ad-scoreboard-data.ts";
 import { scoreboard } from "./ad-scoreboard.ts";
 import { AILG_R, nextSession } from "./daily-schedule.ts";
 import { roomEvent } from "./events.ts";
-import { liveEventsEnabled, liveSession, saveAnswer } from "./live-events.ts";
+import { liveEventsEnabled, liveSession, saveAnswer, signupEvent } from "./live-events.ts";
 import { liveConsent, registerLive } from "./live-registration.ts";
 import { joinUrl, parseRegisterBody, replayUrl } from "./registrants.ts";
 import { zoned } from "./tz.ts";
@@ -336,4 +336,44 @@ test("picker still skips Vacation and returns the cached title after switching s
     delete process.env.live_directory_enabled;
     assert.deepEqual(await next(), row);
   } finally { delete process.env.live_directory_enabled; }
+});
+
+test("only AILG and explicitly enabled Katherine can use the live signup path", () => {
+  for (const kai_live_enabled of [undefined, "0", "true", "1"]) {
+    const env = { kai_live_enabled };
+    assert.equal(signupEvent("ailg-l", env), "ailg-l");
+    assert.equal(signupEvent("kai-live", env), kai_live_enabled === "1" ? "kai-live" : null);
+    for (const slug of ["challenge", "ailg-r", "unknown", "constructor", null]) assert.equal(signupEvent(slug, env), null);
+  }
+});
+
+test("Katherine signup uses its own seat and Zoom occurrence without queuing AILG mail", async t => {
+  const parsed = parseRegisterBody({ ...claim, event: "kai-live" });
+  assert.ok(parsed.ok);
+  const calls: string[] = [];
+  const db = dbWith(async (url, init) => {
+    const name = new URL(String(url)).pathname.split("/").at(-1)!;
+    calls.push(name);
+    if (name === "kai_register_live") return Response.json([{ ...seatDetails, seat_id: "kai", seat_token: "abcdefghjkm2", created: true }]);
+    if (name === "claim_live_zoom") return Response.json([]);
+    if (name === "kai_claim_live_zoom") return Response.json([{ ...claim, id: "kai", webinar: "81730470332", occurrence: "1799280000000" }]);
+    assert.equal(init?.method, "PATCH");
+    return Response.json([{ id: "kai" }]);
+  });
+  const before = process.env;
+  process.env = { ...before };
+  t.after(() => { process.env = before; });
+  delete process.env.kai_live_enabled;
+  assert.equal((await registerLive(db, parsed.input, consent, null)).status, 404);
+  assert.deepEqual(calls, []);
+  process.env.kai_live_enabled = "1";
+  process.env.live_confirmation_enabled = "1";
+  const zoom: ZoomClient = async row => {
+    assert.equal(row.webinar, "81730470332");
+    assert.equal(row.occurrence, "1799280000000");
+    return saved;
+  };
+  const response = await registerLive(db, parsed.input, consent, zoom, undefined, () => assert.fail("queued AILG confirmation"));
+  assert.equal((await response.json()).zoom, "ready");
+  assert.deepEqual(calls, ["kai_register_live", "claim_live_zoom", "kai_claim_live_zoom", "registrants"]);
 });

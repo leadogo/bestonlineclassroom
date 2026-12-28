@@ -12,6 +12,9 @@ const destination = "https://us06web.zoom.us/w/123?tk=fixture";
 const session = { starts_at: "2099-01-06T00:00:00Z", ends_at: "2099-01-06T02:00:00Z",
   event_id: "live", session_date: "2099-01-05", short_name: "AI Appointments LIVE Training" };
 const seat = { ...session, seat_id: "s", destination };
+const kaiPath = "/abcdefghjkm3";
+const kaiSeat = { ...seat, event_id: "kai", seat_id: "k", short_name: "Katherine AI Live",
+  starts_at: "2099-01-07T00:00:00Z", ends_at: "2099-01-07T02:00:00Z", session_date: "2099-01-06" };
 let result = seat;
 const dates = [session, { ...session, session_date: "2099-03-17", starts_at: "2099-03-17T23:00:00Z", ends_at: "2099-03-18T01:00:00Z" }];
 let upcoming = dates;
@@ -27,9 +30,13 @@ const fixture = http.createServer(async (req, res) => {
     case "live_link":
       lookups++;
       const { p_token, p_zoom } = JSON.parse(body);
+      if (p_token === kaiPath.slice(1)) return send([]);
       assert.equal(p_token, path.slice(1));
       assert.equal(typeof p_zoom, "boolean");
       return send(result ? [{ ...result, destination: p_zoom ? result.destination : null }] : []);
+    case "kai_live_link":
+      assert.equal(JSON.parse(body).p_token, kaiPath.slice(1));
+      return send([{ ...kaiSeat, destination: JSON.parse(body).p_zoom ? destination : null }]);
     case "reseat_live_link":
       return send([]);
     case "link_clicks":
@@ -38,6 +45,10 @@ const fixture = http.createServer(async (req, res) => {
     case "live_sessions":
       const query = new URL(req.url, origin).searchParams;
       assert.match(query.get("starts_at") ?? query.get("ends_at"), /^gt\./);
+      if (query.get("event_id") === "eq.kai") {
+        assert.equal(query.get("session_date"), "gte." + kaiSeat.session_date);
+        return send([kaiSeat]);
+      }
       if (query.get("event_id") === "eq.live") {
         assert.equal(query.get("select"), "session_date,starts_at");
         assert.equal(query.get("session_date"), "gte." + result.session_date);
@@ -53,12 +64,12 @@ const fixture = http.createServer(async (req, res) => {
   }
 });
 
-async function run(enabled) {
+async function run(enabled, kaiOn = false) {
   const port = 3197;
   const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], {
     env: { PATH: process.env.PATH, NEXT_TELEMETRY_DISABLED: "1", POSTMARK_SERVER_TOKEN: "", REGISTER_SECRET: "fixture",
       SUPABASE_URL: "http://127.0.0.1:" + fixture.address().port, SUPABASE_SERVICE_ROLE_KEY: "fixture",
-      live_events_enabled: enabled ? "1" : "0" }, stdio: "ignore",
+      kai_live_enabled: kaiOn ? "1" : "0", live_events_enabled: enabled ? "1" : "0" }, stdio: "ignore",
   });
   const exited = once(child, "exit");
   async function call(url, headers = {}, method = "GET", body) {
@@ -91,6 +102,24 @@ async function run(enabled) {
       assert.equal((await call(path)).status, 404);
       assert.equal((await recover("fixture@example.invalid")).status, 404);
       assert.equal(lookups + limits, 0);
+      return;
+    }
+    if (kaiOn) {
+      assert.equal((await call(kaiPath)).location, destination);
+      const ics = await call("/calendar" + kaiPath);
+      assert.match(ics.html, /SUMMARY:Katherine AI Live/);
+      assert.match(ics.html, /DTSTART:20990107T000000Z/);
+      assert.ok(ics.html.includes("LOCATION:" + origin + kaiPath));
+      assert.match(ics.headers["content-disposition"], /katherine-ai-live.ics/);
+      assert.equal(taps.at(-1).event_id, "kai");
+      const pending = await call("/?state=pending&event=kai-live");
+      assert.match(pending.html, /Katherine AI Live/);
+      assert.match(pending.html, /thefuturerealestateagent.com\/katherine/);
+      result = seat;
+      assert.equal((await call(path)).location, destination);
+      const editor = new URL((await call(calendar + "/google")).location);
+      assert.equal(editor.searchParams.get("text"), seat.short_name);
+      assert.equal(editor.searchParams.get("location"), origin + path);
       return;
     }
     const home = await call("/");
@@ -184,6 +213,9 @@ async function run(enabled) {
     }
     for (let i = 0; i < 50 && limits !== 2; i++) await delay(50);
     assert.equal(limits, 2);
+    for (const url of [kaiPath, "/calendar" + kaiPath]) {
+      assert.equal((await call(url)).location, origin + "/?state=invalid");
+    }
   } finally {
     child.kill();
     await exited;
@@ -194,6 +226,7 @@ await once(fixture, "listening");
 try {
   await run(false);
   await run(true);
+  await run(true, true);
   console.log("Join host, personal redirects, private tap counts and recovery passed");
 } finally {
   fixture.close();

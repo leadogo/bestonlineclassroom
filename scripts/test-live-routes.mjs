@@ -18,11 +18,18 @@ const recordedRid = rid.replace("12345", "12347");
 const person = { email: "fixture@example.invalid", first_name: "Fixture" };
 const evidence = { consent_at: "2027-01-01T00:00:00.000Z", consent_ip: "192.0.2.1",
   consent_user_agent: "Mozilla/5.0", consent_page_url: "https://thefuturerealestateagent.com/live-training" };
-const signup = { ...person, ...evidence, event: event.slug, session_date: "2027-08-11", registration_id: rid,
+const attribution = { utm_campaign: "live", utm_content: "ad", variant: "a", fbclid: "fixture-click" };
+const signup = { attribution, ...person, ...evidence, event: event.slug, session_date: "2027-08-11", registration_id: rid,
   consent_text: "Fixture", consent_version: "v1", sms_consent: false };
 const token = "abcdefghjkmn";
 const old = { ...person, id: "old", token, event: recorded, site_registration_id: recordedRid, session_date };
 let seat = { ...person, id: "s", token: "abcdefghjkm2", event, site_registration_id: rid, session_date };
+const kaiRid = rid.replace("12345", "12348");
+const kaiAlias = rid.replace("12345", "12340");
+const kai = { slug: "kai-live", join_mode: "zoom", full_title: "Katherine AI Live", short_name: "Katherine AI Live" };
+const kaiSession = { event_id: "kai", event: kai, session_date: "2027-01-06",
+  starts_at: "2027-01-07T00:00:00.000Z", ends_at: "2027-01-07T02:00:00.000Z" };
+const kaiSeat = { ...person, id: "k", token: "abcdefghjkm3", event: kai, site_registration_id: kaiRid, session_date: kaiSession.session_date };
 let created = false;
 let expectedEvidence = evidence;
 const started = Date.now();
@@ -90,6 +97,12 @@ const fixture = http.createServer(async (request, response) => {
         assert.equal(q.get("session_date"), "eq.2020-07-09");
         return send(upload ? [upload] : []);
       }
+      if (q.get("event.slug") === "eq.kai-live") {
+        if (q.has("session_date")) assert.equal(q.get("session_date"), "eq." + kaiSession.session_date);
+        else assert.match(q.get("starts_at"), /^gt\./);
+        return send([kaiSession]);
+      }
+      assert.equal(q.get("event.slug"), "eq.ailg-l");
       if (q.has("session_date")) {
         assert.equal(q.get("session_date"), "eq." + session_date);
         assert.equal(q.has("starts_at"), false);
@@ -104,6 +117,15 @@ const fixture = http.createServer(async (request, response) => {
       if (p_token !== seat.token) return send(false);
       lastAnswer = p_want;
       return send(true);
+    }
+    case "kai_save_live_answer":
+      return send(JSON.parse(text).p_token === kaiSeat.token);
+    case "kai_register_live": {
+      const { p_registration: row } = JSON.parse(text);
+      assert.equal(row.site_registration_id, kaiRid);
+      assert.equal(row.session_date, undefined);
+      return send([{ ...kaiSession, seat_id: kaiSeat.id, seat_token: kaiSeat.token, created: true, ready: false,
+        seat_date: kaiSession.session_date, title: kai.full_title, short_name: kai.short_name }]);
     }
     case "register_live": {
       if (noDates) return send([]);
@@ -121,26 +143,31 @@ const fixture = http.createServer(async (request, response) => {
       return;
     }
     case "live_registration_aliases":
+      if (q.get("site_registration_id") === "eq." + kaiAlias) return send([{ registrant_id: "k" }]);
       if (failLookup) { response.statusCode = 400; return send({}); }
       return send(aliasCreated && q.get("site_registration_id") === "eq." + alias ? [{ registrant_id: seat.id }] : []);
     case "registrants":
+      if (q.get("site_registration_id") === "eq." + kaiRid || q.get("token") === "eq." + kaiSeat.token ||
+          (q.get("id") === "eq.k" && q.get("event.slug") === "in.(ailg-l,kai-live)")) return send([kaiSeat]);
       if (q.get("select") === "first_name,email,session_date,event_id") {
         if (q.get("id") === "eq.s") return send([{ ...person, event_id: "live", session_date: "2020-07-09" }]);
         if (q.get("id") === "eq.old") return send([{ ...person, event_id: "rec", session_date: "2020-07-09" }]);
       }
       if (q.get("event_id") === "eq.rec" || q.get("token") === "eq." + token || q.get("site_registration_id") === "eq." + recordedRid) return send([old]);
-      if (q.get("site_registration_id") === "eq." + rid || (q.get("id") === "eq.s" && q.get("event.slug") === "eq.ailg-l")) return send([seat]);
+      if (q.get("site_registration_id") === "eq." + rid || (q.get("id") === "eq.s" && ["eq.ailg-l", "in.(ailg-l,kai-live)"].includes(q.get("event.slug")))) return send([seat]);
       return send([]);
     default: throw Error("Unexpected database request");
   }
 });
 
-async function testRoutes(on) {
+async function testRoutes(on, kaiOn = false) {
+  noDates = created = aliasCreated = false;
+  payments.clear();
   const port = on ? 3196 : 3195;
   const base = "http://127.0.0.1:" + port + "/api/";
   const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], {
     env: {
-      PATH: process.env.PATH, NEXT_TELEMETRY_DISABLED: "1", REGISTER_SECRET: "fixture", CRON_SECRET: "fixture",
+      kai_live_enabled: kaiOn ? "1" : "0", PATH: process.env.PATH, NEXT_TELEMETRY_DISABLED: "1", REGISTER_SECRET: "fixture", CRON_SECRET: "fixture",
       SUPABASE_URL: "http://127.0.0.1:" + fixture.address().port, SUPABASE_SERVICE_ROLE_KEY: "fixture",
       FAST_START_SECRET: "fixture", VIP_WELCOME_ON: "0", live_events_enabled: on ? "1" : "0", ZOOM_ACCOUNT_ID: "", ZOOM_CLIENT_ID: "", ZOOM_CLIENT_SECRET: "",
     },
@@ -168,6 +195,8 @@ async function testRoutes(on) {
     const sale = { ...payment, status: "succeeded", rid: id, amount: 9.97, currency: "USD" };
     const refund = { ...payment, status: "refunded" };
     const buyer = { first_name: person.first_name, email: person.email, utm_campaign: null, utm_content: null, variant: null, fbclid: null };
+    // The Slack and Hyros payload must retain the live buyer's ad on both sale and refund.
+    if (expected === seat) Object.assign(buyer, attribution);
     const extra = expected === seat ? { event: event.slug } : {};
     if (id === alias) {
       failLookup = true;
@@ -241,6 +270,37 @@ async function testRoutes(on) {
       before059 = true;
     } else {
       await call("live/next?event=challenge", null, 404);
+      await call("live/next?event=unknown", null, 404);
+      const unknown = await call("register", { ...signup, event: "unknown" }, 404);
+      const body = { ...signup, event: kai.slug, registration_id: kaiRid };
+      const paths = [status + kaiRid, "registrants/status?token=" + kaiSeat.token, status + kaiAlias];
+      const kaiNext = "live/next?event=kai-live";
+      if (!kaiOn) {
+        assert.equal(await call("register", body, 404), unknown);
+        await call(kaiNext, null, 404);
+        for (const path of paths) await call(path, null, 404);
+        await call(answer, { token: kaiSeat.token, want: "buyers" }, 404);
+        assert.ok(!requests.some(name => name.startsWith("kai_")));
+      } else {
+        const details = JSON.parse(await call(kaiNext));
+        assert.equal(details.event, kai.slug);
+        assert.equal(details.session_date, kaiSession.session_date);
+        await call("register", { ...body, consent_text: "" }, 422);
+        const result = JSON.parse(await call("register", body));
+        assert.equal(result.session_start_iso, kaiSession.starts_at);
+        assert.equal(result.join_url, "https://join.bookmoreshowings.com/" + kaiSeat.token);
+        assert.equal(result.replay_url, "");
+        assert.equal(result.zoom, "pending");
+        for (const path of paths) {
+          const row = JSON.parse(await call(path));
+          assert.equal(row.site_registration_id, path.endsWith(kaiAlias) ? kaiAlias : kaiRid);
+          assert.equal(row.title, kai.full_title);
+          assert.equal(row.event, kai.slug);
+          assert.equal(row.join_url, result.join_url);
+          assert.equal(row.session_start_iso, kaiSession.starts_at);
+        }
+        await call(answer, { token: kaiSeat.token, want: "buyers" }, 204);
+      }
       assert.deepEqual(JSON.parse(await call(next)), { event: event.slug, title: event.full_title,
         short_name: event.short_name, session_date, session_start_iso: starts_at, session_end_iso: ends_at });
       await call("register", { ...signup, sms_consent: null }, 422);
@@ -295,7 +355,7 @@ async function testRoutes(on) {
       assert.deepEqual(result[field], [], name);
       assert.deepEqual(requests, ["events"], name);
     }
-    console.log("Registration, purchase, refund, status, answer, next and cron checks passed with live events " + (on ? "on" : "off"));
+    console.log("Registration, purchase, refund, status, answer, next and cron checks passed with live events " + (on ? "on" : "off") + ", Katherine " + (kaiOn ? "on" : "off"));
   } finally {
     child.kill();
     await exited;
@@ -307,6 +367,7 @@ await once(fixture, "listening");
 try {
   await testRoutes(false);
   await testRoutes(true);
+  await testRoutes(true, true);
 } finally {
   fixture.close();
 }
