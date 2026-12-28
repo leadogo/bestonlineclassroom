@@ -23,7 +23,7 @@ test("15–44 minutes earns both flags, 45 minutes only attended, rejoin gaps ne
     { ...visit("z5", 0, 400), status: "in_waiting_room" },
     visit("unknown", 10, 400), visit("unknown", 600, 900),
   ], [{ registrant_id: "seat-0" }, { registrant_id: "seat-0" }, { registrant_id: null }]);
-  assert.deepEqual(review.counts, { registered: 6, joined: 5, attended: 4, leftEarly: 4, noShow: 1, unmatched: 1, booked: 1 });
+  assert.deepEqual(review.counts, { registered: 6, joined: 5, attended: 4, leftEarly: 4, noShow: 1, held: 0, unmatched: 1, booked: 1 });
   assert.deepEqual(review.rows.map(r => [r.seconds, r.attended, r.left_early, r.no_show]), [
     [899, false, true, false], [900, true, true, false], [2699, true, true, false],
     [2700, true, false, false], [1200, true, true, false], [0, false, false, true],
@@ -43,10 +43,25 @@ test("normalized email fallback, conflict holds, test and blocked exclusions, in
   assert.equal(review.rows.length, 4);
   assert.equal(review.counts.noShow, 0);
   assert.equal(review.counts.unmatched, 2);
+  assert.equal(review.counts.held, 3);
+  const { registered, joined, noShow, held } = review.counts;
+  assert.equal(registered, joined + noShow + held);
   assert.ok(review.rows.slice(1).every(r => r.unresolved && !r.attended && !r.left_early));
   for (const bad of [[], [visit("stranger", 0, 100)], [visit("z1", 300, 0)], [visit("z0", 0, 1), { registrant_id: "z2" }]]) {
     assert.throws(() => attendanceReview(seats, bad, []));
   }
+});
+
+test("zero-length visits require another positive match before assigning no-shows", () => {
+  const zero = visit("z0", 60, 60);
+  assert.throws(() => attendanceReview(seats, [zero, visit("z1", 5, 5), visit("stranger", 0, 600)], []), /No matched visits/);
+  const review = attendanceReview(seats, [zero, visit("z1", 0, 3000)], []);
+  assert.equal(review.counts.joined, 1);
+  assert.equal(review.counts.noShow, seats.length - 1);
+  assert.equal(review.rows[0].no_show, true);
+  assert.equal(review.counts.leftEarly, 0);
+  assert.deepEqual(review.rows[0].intervals, []);
+  assert.equal(attendanceReview(seats, [zero, visit("z0", 100, 110)], []).rows[0].intervals.length, 1);
 });
 
 const call = (secret = "fixture") => GET(new Request("https://classroom.invalid/api/cron/zoom-attendance", {
@@ -57,7 +72,7 @@ function fixture() {
   process.env.zoom_attendance_enabled = "1";
   const job = { event_id: "live", slug: "ailg-l", session_date: "2027-01-05", webinar: "123", occurrence: "occ",
     attempt: 1 as number | null, lease: time(9000), review: null as unknown, feed_seen: false, notified_at: null };
-  const state = { job, notices: [] as Notice[], requests: [] as string[], partial: false, slackDown: false, dbDown: false };
+  const state = { job, notices: [] as Notice[], requests: [] as string[], partial: false, zeroOnly: false, slackDown: false, dbDown: false };
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input));
     const path = url.pathname;
@@ -85,7 +100,8 @@ function fixture() {
     if (url.hostname === "zoom.us") return Response.json({ access_token: "fixture" });
     if (path === "/v2/past_webinars/123/instances") return Response.json({ webinars: [{ occurrence_id: "occ", uuid: "right" }] });
     if (path === "/v2/report/webinars/right/participants") {
-      return Response.json({ participants: [visit("z0", 0, 1200)], total_records: state.partial ? 2 : 1 });
+      const participants = [visit("z0", 0, state.zeroOnly ? 0 : 1200), visit("z1", 60, 60), { ...visit("z2", 1, 60), user_email: seats[3].email }];
+      return Response.json({ participants, total_records: participants.length + Number(state.partial) });
     }
     if (url.hostname === "bridge.invalid") {
       assert.ok(job.review || job.attempt === 7 || job.attempt === null);
@@ -105,22 +121,34 @@ test("OFF or unauthorized performs no I/O", async () => {
   assert.deepEqual(state.requests, []);
 });
 
-test("missing webhook feed still stages Jan 5 and posts all seven counts once, no AC calls", async () => {
+test("missing webhook feed still stages Jan 5 and posts all eight counts once, no AC calls", async () => {
   const state = fixture();
   const response = await call();
   assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).counts, { registered: 6, joined: 1, attended: 1, leftEarly: 1, noShow: 5, booked: 1, unmatched: 0 });
+  assert.deepEqual((await response.json()).counts, { registered: 6, joined: 1, attended: 1, leftEarly: 1, noShow: 3, held: 2, booked: 1, unmatched: 1 });
   assert.deepEqual(await (await call()).json(), { skipped: "nothing due" });
   assert.equal(state.notices.length, 1);
   const [notice] = state.notices;
   assert.equal(notice.kind, "alert");
   assert.deepEqual(noticeIssues(notice), []);
   const text = renderNotice(notice);
-  for (const part of ["missing live feed", "6 registered", "1 joined", "1 attended", "1 left early", "5 no-show", "0 unmatched", "1 booked"]) {
+  for (const part of ["missing live feed", "6 registered", "1 joined", "1 attended", "1 left early", "3 no-show", "2 held", "1 unmatched", "1 booked"]) {
     assert.ok(text.includes(part), part);
   }
   assert.doesNotMatch(text, /@|seat-|z0/);
   assert.ok(!state.requests.some(p => /outcome|contact|tags/.test(p)));
+});
+
+test("all zero-length matches retry and alert without staging a no-show list", async () => {
+  const state = fixture();
+  state.zeroOnly = true;
+  assert.deepEqual(await (await call()).json(), { retry: true, attempt: 1 });
+  assert.equal(state.notices.length, 0);
+  state.job.attempt = 7;
+  assert.equal((await call()).status, 200);
+  assert.equal(state.job.review, null);
+  assert.equal(state.notices[0].kind, "alert");
+  assert.match(state.notices[0].headline, /six retries/);
 });
 
 test("partial report stays unstaged through six retries, then alerts without another Zoom read", async () => {

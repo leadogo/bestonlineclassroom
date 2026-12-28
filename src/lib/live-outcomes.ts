@@ -1,4 +1,5 @@
 import { acApi, addTag, contactTagIds, removeContactTag } from "./activecampaign.ts";
+import { attendanceTags, reviewedFunnels, sessionReview } from "./attendance-release.ts";
 import { db, pageAll } from "./db.ts";
 import { tagsFor, type TagNames } from "./outcomes.ts";
 import { zoomReport, type Participant } from "./zoom-report.ts";
@@ -7,6 +8,10 @@ type Session = {
   event_id: string;
   session_date: string;
   starts_at: string;
+  ends_at: string;
+  zoom_starts_at: string | null;
+  zoom_ends_at: string | null;
+  session: string | null;
   zoom_occurrence_id: string;
   event: { slug: string; zoom_webinar_id: string; pitch_at_seconds: number | null; tags: TagNames };
 };
@@ -24,15 +29,14 @@ export type LivePlan = {
   tag: string;
   session_date: string;
   end: true;
-  live: { slug: string; names: TagNames; keepRegistered: boolean };
+  live: { slug: string; names: TagNames; keepRegistered: boolean; history?: string[] };
 };
 
 const keys = ["attended", "left_early", "missed", "registered"] as const;
 
-function validNames(tags: TagNames) {
-  const names = keys.map(key => tags?.[key]);
+function validNames(names: string[]) {
   return names.every(n => typeof n === "string" && n.trim() && !/ailgr/i.test(n))
-    && new Set(names.map(n => n.trim().toLowerCase())).size === keys.length;
+    && new Set(names.map(n => n.trim().toLowerCase())).size === names.length;
 }
 
 function attendance(seats: Seat[], participants: Participant[]) {
@@ -66,29 +70,51 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
   if (process.env.live_outcomes_enabled !== "1" || budgetMs <= 0) return { planned, waiting, emptyReports, invalidRows };
   // Bound live reads separately so a Zoom outage cannot consume the room push.
   const signal = AbortSignal.timeout(Math.min(30_000, budgetMs));
+  const until = new Date(now - 30 * 60_000).toISOString();
+  const since = new Date(now - 8 * 86_400_000).toISOString();
   // Catch up in time order so two outstanding nights leave the latest result.
   const sessions = await pageAll<Session>((from, to) => {
     const query = db().from("live_sessions")
-      .select("event_id, session_date, starts_at, zoom_occurrence_id, event:events!inner(slug, join_mode, zoom_webinar_id, pitch_at_seconds, tags)")
-      .eq("event.join_mode", "zoom").lte("ends_at", new Date(now - 30 * 60_000).toISOString())
-      .gte("ends_at", new Date(now - 8 * 86_400_000).toISOString());
+      .select("event_id, session_date, session, starts_at, ends_at, zoom_starts_at, zoom_ends_at, zoom_occurrence_id, event:events!inner(slug, join_mode, zoom_webinar_id, pitch_at_seconds, tags)")
+      .eq("event.join_mode", "zoom")
+      .or(`and(zoom_ends_at.is.null,ends_at.gte.${since},ends_at.lte.${until}),and(zoom_ends_at.gte.${since},zoom_ends_at.lte.${until})`);
     return query.neq("status", "Vacation").order("ends_at").order("event_id").order("session_date").range(from, to).abortSignal(signal).returns<Session[]>();
   });
   for (const session of sessions) {
     if (signal.aborted) break;
     const { event, session_date } = session;
+    if (event.slug === "ailg-r") continue;
     const context = { event: event.slug, session_date };
     try {
+      // These funnels must never fall through to the legacy pitch writer,
+      // including when collection is OFF or a review is missing.
+      const reviewed = reviewedFunnels.includes(event.slug);
+      if (reviewed && process.env.zoom_attendance_enabled !== "1") continue;
       const seats = await pageAll<Seat>((from, to) => db().from("registrants")
         .select("id, email, first_name, zoom_registrant_id, outcome_tags(tag)")
-        .eq("event_id", session.event_id).eq("session_date", session_date).neq("source", "test").not("email", "is", null)
+        .eq("event_id", session.event_id).eq("session_date", session_date).is("blocked_at", null).neq("source", "test").not("email", "is", null)
         .order("id").range(from, to).abortSignal(signal));
+      const snapshot = reviewed ? await sessionReview(session, signal) : null;
+      if (reviewed && !snapshot?.ready) {
+        waiting += seats.length;
+        continue;
+      }
+      const history = new Map<string, string[]>();
+      if (snapshot) {
+        for (const row of snapshot.review.rows) {
+          history.set(row.registrant_id, attendanceTags(snapshot.funnel, session_date, row, snapshot.offer));
+        }
+      }
       const outcomes = new Set([event.tags?.attended, event.tags?.left_early, event.tags?.missed]);
       const done = (s: Pick<Seat, "outcome_tags">) => s.outcome_tags.some(t => outcomes.has(t.tag));
-      const owed = seats.filter(s => !done(s));
+      const owed = seats.filter(s => {
+        if (!snapshot) return !done(s);
+        const names = history.get(s.id);
+        return names?.length && names.some(name => !s.outcome_tags.some(t => t.tag === name));
+      });
       if (!owed.length) continue;
       waiting += owed.length;
-      if (!validNames(event.tags)) {
+      if (!validNames(snapshot ? [event.tags?.registered] : keys.map(key => event.tags?.[key]))) {
         console.error("[live-outcomes] missing or unsafe tags", context);
         continue;
       }
@@ -98,6 +124,16 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
         .select("email, outcome_tags(tag)").eq("event_id", session.event_id).gt("session_date", session_date)
         .neq("source", "test").not("email", "is", null).order("id").range(from, to).abortSignal(signal));
       const registered = new Set(later.map(s => s.email.toLowerCase()));
+      if (snapshot) {
+        for (const seat of owed) {
+          const names = history.get(seat.id)!;
+          planned.push({ registrant_id: seat.id, email: seat.email, first_name: seat.first_name ?? "", tag: names[0],
+            session_date, end: true, live: { slug: event.slug, names: { registered: event.tags.registered },
+              history: names, keepRegistered: registered.has(seat.email.toLowerCase()) } });
+          waiting--;
+        }
+        continue;
+      }
       const superseded = new Set(later.filter(done).map(s => s.email.toLowerCase()));
       const pending = owed.filter(s => !superseded.has(s.email.toLowerCase()));
       waiting -= owed.length - pending.length;
@@ -137,12 +173,13 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
   return { planned, waiting, emptyReports, invalidRows };
 }
 
-// Main provisions the four tags. Never create a tag on a search miss or use
+// Main provisions the tags. Never create a tag on a search miss or use
 // the recording's missed-tag automation. Resolve each name once per push.
 export async function pushLiveOutcome(p: LivePlan, cid: string, ids: Map<string, string>) {
   const names = p.live.names;
-  for (const key of keys) {
-    const name = names[key];
+  const history = p.live.history;
+  const required = history ? [...history, ...(p.live.keepRegistered ? [] : [names.registered])] : keys.map(k => names[k]);
+  for (const name of required) {
     if (ids.has(name)) continue;
     const result = await acApi<{ tags: { id: string; tag: string }[] }>("/tags?search=" + encodeURIComponent(name) + "&limit=100");
     const id = result?.tags.find(t => t.tag === name)?.id;
@@ -151,6 +188,19 @@ export async function pushLiveOutcome(p: LivePlan, cid: string, ids: Map<string,
   }
   const current = await contactTagIds(cid);
   if (!current) return false;
+  if (history) {
+    for (const name of history) {
+      const id = ids.get(name)!;
+      if (!current.has(id) && !await addTag(cid, id)) return false;
+    }
+    if (!p.live.keepRegistered) {
+      const registered = current.get(ids.get(names.registered)!);
+      if (registered && !await removeContactTag(registered)) return false;
+    }
+    const saved = await db().from("outcome_tags").upsert(
+      history.map(tag => ({ registrant_id: p.registrant_id, tag })), { ignoreDuplicates: true });
+    return !saved.error;
+  }
   const desired = ids.get(p.tag)!;
   if (!current.has(desired) && !await addTag(cid, desired)) return false;
   // Remove previous outcomes for this funnel and clear registered last. A

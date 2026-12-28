@@ -48,11 +48,12 @@ export function attendanceReview(seats: Seat[], participants: Participant[], boo
     const start = Date.parse(row.join_time ?? "");
     const end = Date.parse(row.leave_time ?? "");
     if (!(start <= end)) throw Error("Incomplete Zoom interval");
+    if (start === end) continue;
     const list = visits.get(seat.id) ?? [];
     list.push([start, end]);
     visits.set(seat.id, list);
   }
-  // An empty, partial or unrelated report must never turn everyone into a no-show.
+  // Wait for a positive matched interval before assigning any no-shows.
   if (!visits.size) throw Error("No matched visits");
   const rows = eligible.map(({ id }) => {
     const intervals = mergedVisits(visits.get(id) ?? []);
@@ -66,12 +67,12 @@ export function attendanceReview(seats: Seat[], participants: Participant[], boo
   const counts = {
     registered: rows.length, joined: visits.size, attended: rows.filter(r => r.attended).length,
     leftEarly: rows.filter(r => r.left_early).length, noShow: rows.filter(r => r.no_show).length,
-    unmatched: unmatched.size, booked: rows.filter(r => booked.has(r.registrant_id)).length,
+    held: rows.filter(r => r.unresolved).length, unmatched: unmatched.size, booked: rows.filter(r => booked.has(r.registrant_id)).length,
   };
   return { counts, rows };
 }
 
-type Review = ReturnType<typeof attendanceReview>;
+export type Review = ReturnType<typeof attendanceReview>;
 type Job = {
   event_id: string; session_date: string; slug: string; webinar: string; occurrence: string;
   attempt: number | null; lease: string; review: Review | null; feed_seen: boolean;
@@ -86,7 +87,7 @@ function notice(job: Job, review: Review | null): Notice {
     kind: job.feed_seen ? "read" : "alert",
     headline: label + (job.feed_seen ? " Zoom attendance" : " missing live feed, using Zoom report"),
     numbers: [c.registered + " registered", c.joined + " joined", c.booked + " booked"],
-    note: [c.attended + " attended", c.leftEarly + " left early", c.noShow + " no-show", c.unmatched + " unmatched"].join(" · ")
+    note: [c.attended + " attended", c.leftEarly + " left early", c.noShow + " no-show", c.held + " held", c.unmatched + " unmatched"].join(" · ")
       + ". Attended and left early overlap at 15–44 minutes",
   };
 }
