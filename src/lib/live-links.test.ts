@@ -3,7 +3,7 @@ import { createHmac, hkdfSync } from "node:crypto";
 import test from "node:test";
 import { createClient } from "@supabase/supabase-js";
 import { recoverLink } from "./live-recovery.ts";
-import { joinLive } from "./live-links.ts";
+import { joinLive, nextSessionNote } from "./live-links.ts";
 import { validZoomUrl, zoomClient } from "./zoom-registration.ts";
 
 test("only HTTPS Zoom hosts without credentials or unusual ports can receive a join", () => {
@@ -80,6 +80,39 @@ test("at 7:30 PM ET recovery rate limits lookups and mails only tonight's brande
   assert.equal(sent, 1);
 });
 
+test("the early join note uses the Eastern session day and 15-minute window across DST", () => {
+  const early = Date.parse("2027-01-19T23:44:59Z");
+  assert.equal(nextSessionNote("2027-01-20T00:00:00Z", early + 1000), null);
+  assert.equal(nextSessionNote("2027-01-20T00:00:00Z", early),
+    "Your next session is Tuesday, January 19 at 7:00 PM ET. Open this link again from 6:45 PM ET.");
+  assert.equal(nextSessionNote("2027-03-16T23:00:00Z", early),
+    "Your next session is Tuesday, March 16 at 7:00 PM ET. Open this link again from 6:45 PM ET.");
+});
+
+test("a current pending seat respects the daily Zoom reset and any later provider retry time", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-19T20:00:00Z") });
+  const warnings = t.mock.method(console, "warn", () => {});
+  const retries: string[] = [];
+  const db = createClient("https://fixture.invalid", "fixture", { global: { fetch: async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/live_link")) return Response.json([{ seat_id: "current", ends_at: "2027-01-20T02:00:00Z", destination: null }]);
+    if (path.endsWith("/claim_live_zoom")) return Response.json([{ id: "current", first_name: "Fixture", email: "fixture@example.invalid", lease: "lease", webinar: "123", occurrence: "1800403200000" }]);
+    if (path.endsWith("/reserve_zoom_post")) return Response.json(true);
+    assert.equal(init?.method, "PATCH");
+    retries.push(JSON.parse(String(init.body)).zoom_retry_at);
+    return Response.json([]);
+  } } });
+  for (const delay of ["60", "18000"]) {
+    const client = zoomClient({ ZOOM_CLIENT_ID: "fake", ZOOM_CLIENT_SECRET: "fake", ZOOM_ACCOUNT_ID: "fake" }, async url =>
+      String(url).endsWith("/oauth/token") ? Response.json({ access_token: "fake" }) :
+        Response.json({ code: "429", message: "Daily rate limit of (3) for fixture@example.invalid" }, { status: 429, headers: { "Retry-After": delay } }));
+    const response = await joinLive(db, "abcdefghjkmn", client);
+    assert.equal(response.headers.get("location"), "https://join.bookmoreshowings.com/?state=pending");
+  }
+  assert.deepEqual(retries, ["2027-01-20T00:00:00.000Z", "2027-01-20T01:00:00.000Z"]);
+  assert.deepEqual(warnings.mock.calls.map(call => call.arguments), [["[zoom] 429 code=429"], ["[zoom] 429 code=429"]]);
+});
+
 for (const status of [201, 429]) {
   test(`Jan 5 link at Jan 19 6:55 PM ET claims the new occurrence (Zoom ${status})`, async t => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-19T18:55:00-05:00") });
@@ -138,7 +171,7 @@ for (const status of [201, 429]) {
       assert.equal(response.headers.get("location"), "https://join.bookmoreshowings.com/?state=pending");
       assert.deepEqual(warnings.mock.calls.map(call => call.arguments), [["[zoom] 429"]]);
       assert.equal(saved, null);
-      assert.equal(retryAt, "2027-01-19T23:56:00.000Z");
+      assert.equal(retryAt, "2027-01-20T00:00:00.000Z");
       assert.deepEqual(clicks, []);
     } else {
       assert.equal(response.status, 302);

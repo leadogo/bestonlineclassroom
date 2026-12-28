@@ -41,6 +41,11 @@ begin
     values(e,'2027-01-05','abcdefghjkm2','Fixture','blocked@example.invalid','site');
   insert into client_wall(client_id,emails) values('fixture',array['blocked@example.invalid']);
   assert not exists(select from reseat_live_link('abcdefghjkm2','qrstuvwxyz27'));
-  assert (select blocked_at is not null and zoom_retry_at is null from registrants where token='qrstuvwxyz27');
+  assert not exists(select from registrants where token='qrstuvwxyz27');
+  insert into registrants(event_id,session_date,token,first_name,email,phone,source)
+    values(e,'2027-01-05','abcdefghjkm3','Fixture','phone@example.invalid','+1 (202) 555-0101','site');
+  insert into client_wall(client_id,phones) values('phone-only',array['2025550101']);
+  assert not exists(select from reseat_live_link('abcdefghjkm3','qrstuvwxyz28'));
+  assert not exists(select from registrants where email='phone@example.invalid' and session_date='2027-01-19');
 end $$;
 rollback;

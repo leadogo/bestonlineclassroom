@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { db } from "@/lib/db";
 import { liveEventsEnabled, liveSession } from "@/lib/live-events";
-import { onJoinHost } from "@/lib/live-links";
+import { nextSessionNote, onJoinHost } from "@/lib/live-links";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -10,7 +10,8 @@ const messages = {
   sent: ["Check your inbox", "If you have a seat, we’ll email your private link. Check your spam folder too."],
   ended: ["This session has ended", "You can register for the next training below."],
   invalid: ["Find your join link", "This link didn’t work. Enter the email you used to sign up."],
-  pending: ["You’re in", "Your link is on its way. Try your original link again in a minute."],
+  next: ["Your next session", "Next date coming soon."],
+  pending: ["You’re in", "Your link will be ready shortly. Please open your original link again later."],
   unavailable: ["We couldn’t open your link", "Try your original link again in a minute."],
   lookup: ["Find your join link", "Enter the email you used to sign up. We’ll send your private link to that inbox."],
 };
@@ -25,11 +26,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
   }
   const value = (await searchParams).state;
   const state = typeof value === "string" && Object.hasOwn(messages, value) ? value as keyof typeof messages : "lookup";
-  const [title, note] = messages[state];
-  const next = state === "ended" ? await liveSession(db(), { by: "start" }).catch(() => null) : null;
-  const date = next && new Intl.DateTimeFormat("en-US", {
+  const next = state === "next" || state === "ended"
+    ? await liveSession(db(), { by: state === "next" ? "end" : "start" }).catch(() => null) : null;
+  const start = next?.details.session_start_iso;
+  const early = state === "next" && start ? nextSessionNote(start) : null;
+  const [title, note] = messages[state === "next" && start && !early ? "unavailable" : state];
+  const date = state === "ended" && start && new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
-  }).format(new Date(next.details.session_start_iso));
+  }).format(new Date(start));
   return (
     <main className="grid min-h-dvh place-items-center bg-[#f4f7fb] px-5 py-10 text-[#0b1f33] scheme-light">
       <section className="w-full max-w-md overflow-hidden rounded-2xl border border-[#cbd5e0] bg-white shadow-sm">
@@ -38,7 +42,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
           <h1 className="mt-2 text-3xl leading-tight font-bold text-white">{title}</h1>
         </div>
         <div className="grid gap-5 p-6 sm:p-8">
-          <p className="text-lg text-[#33475b]">{note}</p>
+          <p className="text-lg text-[#33475b]">{early ?? note}</p>
           {state === "ended" && <p className="font-bold">{date ? `Next session · ${date} ET` : "Next date coming soon"}</p>}
           {(state === "lookup" || state === "invalid") && (
             <form action="/recover" method="post" className="grid gap-4">
@@ -49,9 +53,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
               <button className="min-h-13 cursor-pointer rounded-xl border-b-4 border-green-700 bg-green-400 font-bold">Email my link</button>
             </form>
           )}
-          <a href="https://thefuturerealestateagent.com/live-training" className="inline-flex min-h-11 items-center justify-center font-bold text-[#215f94] underline underline-offset-4">
+          {!early && <a href="https://thefuturerealestateagent.com/live-training" className="inline-flex min-h-11 items-center justify-center font-bold text-[#215f94] underline underline-offset-4">
             Sign up for the training
-          </a>
+          </a>}
         </div>
       </section>
     </main>

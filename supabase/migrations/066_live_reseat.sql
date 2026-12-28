@@ -24,6 +24,10 @@ begin
     order by s.starts_at limit 1;
   if not found then return; end if;
 
+  -- The new seat does not carry the phone, so the insert trigger alone
+  -- cannot catch a phone-only block added after the original registration.
+  if client_wall_hit(original.email, original.email_hash, original.phone) then return; end if;
+
   -- The unique event/date/email index also covers a concurrent sign-up or
   -- another old link. Never reset an existing lease, blocked seat or Zoom URL.
   insert into registrants(event_id, session_date, token, first_name, email, email_hash, source, moved_in_at)

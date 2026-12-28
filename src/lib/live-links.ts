@@ -42,7 +42,17 @@ export async function linkSeat(db: SupabaseClient, code: string, zoom = false) {
   return seat && { ...seat, ended: !(Date.parse(seat.ends_at) > Date.now()) };
 }
 
-export function joinMessage(state: "ended" | "pending" | "invalid" | "sent" | "unavailable") {
+export function nextSessionNote(startsAt: string, now = Date.now()) {
+  const start = Date.parse(startsAt);
+  const opens = start - 15 * 60_000;
+  if (opens <= now) return null;
+  const timeZone = "America/New_York";
+  const day = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long", month: "long", day: "numeric" });
+  const time = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" });
+  return `Your next session is ${day.format(start)} at ${time.format(start)} ET. Open this link again from ${time.format(opens)} ET.`;
+}
+
+export function joinMessage(state: "next" | "ended" | "pending" | "invalid" | "sent" | "unavailable") {
   return new Response(null, { status: 303, headers: { ...privateHeaders, Location: joinOrigin + "/?state=" + state } });
 }
 
@@ -57,7 +67,7 @@ export async function joinLive(db: SupabaseClient, code: string, zoom: ZoomClien
     return result.data;
   }
   let seat = original.ended ? await reseat() : original;
-  if (!seat) return joinMessage("ended");
+  if (!seat) return joinMessage("next");
   if (!seat.destination) {
     const result = await tryZoom(db, zoom, seat.seat_id, 5000);
     if (result !== "ready") return joinMessage("pending");
