@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Preview, Send, Operation, Confirmation } from "@/lib/live-control";
+import type { Send, Operation, Confirmation } from "@/lib/live-control";
 import { pollRoom } from "@/lib/live-control-poll";
 import { btn, btnQuiet, btnDanger } from "../../ui";
 import { press, snapshot } from "./actions";
@@ -9,8 +9,7 @@ import { press, snapshot } from "./actions";
 const clock = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/New_York", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short",
 });
-const labels = { booking: "Send booking link", rejoin: "Re-send join link to no-shows", remove: "Remove Kaitlyn" };
-const link = "https://join.bookmoreshowings.com/book/ailg-live?utm_content=chat";
+type Preview = NonNullable<Awaited<ReturnType<typeof snapshot>>>;
 
 export function Controls({ event, initial }: { event: string; initial: Preview }) {
   const [view, setView] = useState<Preview | null>(initial);
@@ -47,6 +46,8 @@ export function Controls({ event, initial }: { event: string; initial: Preview }
   }, [event, initial, retry]);
 
   if (!view) return <p role="alert" className="py-6">Room unavailable. Reload to check your access.</p>;
+  const { label, noun, link, chatOnly } = view.pitch;
+  const labels = { booking: label, rejoin: "Re-send join link to no-shows", remove: "Remove Kaitlyn" };
   const outside = view.feed === "outside";
   const fallback = view.feed === "clicks";
   const prior = stale || fallback;
@@ -73,11 +74,13 @@ export function Controls({ event, initial }: { event: string; initial: Preview }
   function sendButton(action: Send, op: Operation) {
     const key = view?.keys?.[op];
     const disabled = !view?.sends || !key?.count || busy || stale || !!view.disabled[action];
-    if (op !== action && !key?.count) return null;
+    if (op !== action && (!key?.count || chatOnly)) return null;
     if (!disabled && confirm?.op === op && confirm.key.scope === key.scope) {
       return <div className="flex flex-wrap gap-2">
         <button type="button" onClick={() => setConfirm(null)} className={btnQuiet}>Cancel</button>
-        <button type="button" onClick={() => submit(op, confirm.key)} className={btn}>Yes, {op === action ? "send" : "re-send"} to {confirm.key.count}</button>
+        <button type="button" onClick={() => submit(op, confirm.key)} className={btn}>
+          {chatOnly && action === "booking" ? "Yes, post in Zoom chat" : <>Yes, {op === action ? "send" : "re-send"} to {confirm.key.count}</>}
+        </button>
       </div>;
     }
     return <button type="button" disabled={disabled} onClick={() => key && setConfirm({ action, op, key })}
@@ -98,7 +101,7 @@ export function Controls({ event, initial }: { event: string; initial: Preview }
           </div>
         </section>
         {stale ? <p role="alert" className="pt-4 text-cta">Refresh failed. The last count may be out of date.</p> :
-          fallback ? <p role="alert" className="pt-4 text-cta">Zoom feed unavailable. Booking uses this session’s join clicks. No-shows are unknown.</p> :
+          fallback ? <p role="alert" className="pt-4 text-cta">Zoom feed unavailable. {chatOnly ? "Chat posting is paused." : <>{noun} uses this session’s join clicks.</>} No-shows are unknown.</p> :
           view.feed === "waiting" ? <p role="status" className="pt-4 text-cta">Waiting for the first Zoom update.</p> :
           !view.keys && <p role="alert" className="pt-4 text-cta">Couldn’t verify recipients. Sending paused.</p>}
         {paused && <button type="button" onClick={refresh} className={btnQuiet + " mt-3"}>Updates paused · Retry</button>}
@@ -109,9 +112,14 @@ export function Controls({ event, initial }: { event: string; initial: Preview }
             const count = action === "booking" ? view.booking : view.noShows;
             return <div key={action} className="flex flex-wrap items-center justify-between gap-3 py-4">
               <div>
-                <p className="font-bold tabular-nums">{stale ? "—" : count ?? "—"} eligible for first send</p>
-                <p className="text-sm text-muted">{action === "booking" ? fallback ? "Join clicks only" : "Currently in Zoom" :
-                  "Never joined · First 15 minutes only"}</p>
+                {chatOnly ? <>
+                  <p className="font-bold">{action === "booking" ? "Zoom chat only" : "No-show reminders"}</p>
+                  {action === "booking" && <p className="text-sm text-muted">Texts and emails are paused.</p>}
+                </> : <>
+                  <p className="font-bold tabular-nums">{stale ? "—" : count ?? "—"} eligible for first send</p>
+                  <p className="text-sm text-muted">{action === "booking" ? fallback ? "Join clicks only" : "Currently in Zoom" :
+                    "Never joined · First 15 minutes only"}</p>
+                </>}
                 {view.disabled[action] && <p className="text-sm text-muted">{view.disabled[action]}</p>}
               </div>
               <div className="flex flex-wrap gap-2">
@@ -125,23 +133,23 @@ export function Controls({ event, initial }: { event: string; initial: Preview }
           <p className="text-sm text-muted">{view.bot ? "Kaitlyn · Zoom chat" : "Kaitlyn is off or missing a session bot. Paste the link manually."}</p>
           <button type="button" className={btnDanger} disabled={!view.bot || busy} onClick={() => submit("remove", null)}>Remove Kaitlyn</button>
         </div>
-        <label className="block text-sm text-muted">Booking link for chat
+        {link && <label className="block text-sm text-muted">{noun} link for chat
           <input className="mt-1 block w-full rounded-lg border border-line bg-panel p-3 text-ink" readOnly value={link} onFocus={e => e.target.select()} />
-        </label>
+        </label>}
       </>}
       <p role="status" className="mt-4 text-cta">{notice}</p>
       <h2 className="mt-6 font-bold">Send log</h2>
-      <p className="text-sm text-muted">Counts show requests accepted by ActiveCampaign. Delivery can take longer.</p>
+      {!chatOnly && <p className="text-sm text-muted">Counts show requests accepted by ActiveCampaign. Delivery can take longer.</p>}
       {!view.history.length && <p className="mt-3 text-sm">No actions yet.</p>}
       <ol className="divide-y divide-line">
         {view.history.map((entry, i) => <li key={i} className="py-3 text-sm">
           <p>{entry.actor_name} · {clock.format(Date.parse(entry.pressed_at))} · {labels[entry.action]}{entry.retry && " · Re-send to failures"}</p>
-          {entry.action !== "remove" && <p>Sent to {entry.accepted} of {entry.confirmed}
+          {entry.action !== "remove" && entry.confirmed > 0 && <p>Sent to {entry.accepted} of {entry.confirmed}
             {entry.errors > 0 && <span className="text-cta"> · {entry.errors} failed</span>}
             {entry.confirmed - entry.accepted - entry.errors - entry.pending > 0 &&
               <span> · {entry.confirmed - entry.accepted - entry.errors - entry.pending} skipped</span>}
           </p>}
-          {entry.chat === null && <p className="text-muted">Awaiting results. Recipients reserved.</p>}
+          {entry.chat === null && <p className="text-muted">{chatOnly && entry.action === "booking" ? "Awaiting Zoom." : "Awaiting results. Recipients reserved."}</p>}
           {entry.chat !== null && entry.pending > 0 && <p className="text-cta">Check {entry.pending} unverified results in ActiveCampaign.</p>}
           {entry.chat === "failed" && <p className="text-cta">{entry.action === "remove" ? "Remove Kaitlyn manually in Zoom." : "Kaitlyn not in room or chat failed. Paste the link manually."}</p>}
           {entry.chat === "posted" && <p>Posted in chat</p>}

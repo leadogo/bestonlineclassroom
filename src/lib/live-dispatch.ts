@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { acApiWithStatus } from "./activecampaign.ts";
 import { botReady, canPreview, controlSession, trigger, inWindow, loadControl, type Confirmation, type Operation, type Recipient, type Result, type Send } from "./live-control.ts";
-import { liveJoinUrl } from "./live-events.ts";
+import { AILG_LIVE, KAI_LIVE, liveJoinUrl, type LiveSlug } from "./live-events.ts";
+import { controlPitch, joinField } from "./live-pitch.ts";
 import { TOKEN_RE } from "./registrants.ts";
 import { toE164 } from "./sms-opt-out.ts";
 
@@ -9,25 +10,27 @@ type Env = Record<string, string | undefined>;
 type Claim = { id: string; ids: string[]; post_chat: boolean };
 type Actor = { id: string; role: string };
 type Chat = "off" | "posted" | "removed" | "failed";
-const booking = "https://join.bookmoreshowings.com/book/ailg-live";
 
-export async function kaitlyn(bot: string | null, remove: boolean, env: Env, send = fetch): Promise<Chat> {
+export async function kaitlyn(bot: string | null, remove: boolean, env: Env, send = fetch, event: LiveSlug = AILG_LIVE): Promise<Chat> {
   if (env.kaitlyn_zoom_enabled !== "1") return "off";
   const region = env.RECALL_REGION ?? "us-east-1";
   if (!botReady(bot, env)) return "failed";
+  const { link } = controlPitch(event, env);
+  if (!remove && !link) return "failed";
+  const message = event === KAI_LIVE ? "Here’s the Katherine AI checkout link: " : "Here’s the link to book your call: ";
   const path = remove ? "leave_call" : "send_chat_message";
   const response = await send(`https://${region}.recall.ai/api/v1/bot/${bot}/${path}/`, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
     headers: { Authorization: "Token " + env.RECALL_API_KEY, "Content-Type": "application/json" },
-    body: remove ? undefined : JSON.stringify({ to: "everyone", message: "Here’s the link to book your call: " + booking + "?utm_content=chat" }),
+    body: remove ? undefined : JSON.stringify({ to: "everyone", message: message + link }),
   });
   return response.ok ? (remove ? "removed" : "posted") : "failed";
 }
 
 // Only look up pre-provisioned MAR-43 triggers. Never create contacts, tags or
 // automations. A duplicate tag (422) is not proof of a new send.
-export async function tagSender(action: Send, env: Env, api = acApiWithStatus, signal?: AbortSignal) {
-  const name = trigger(action, env);
+export async function tagSender(action: Send, env: Env, api = acApiWithStatus, signal?: AbortSignal, event: LiveSlug = AILG_LIVE) {
+  const name = trigger(action, env, event);
   if (!name) throw Error("Missing live trigger");
   const { body: found } = await api<{ tags: { id: string; tag: string }[] }>("/tags?search=" + name, { signal });
   const tag = found?.tags.find(row => row.tag === name)?.id;
@@ -40,10 +43,11 @@ export async function tagSender(action: Send, env: Env, api = acApiWithStatus, s
     if (!contact || !/^\d+$/.test(contact.id) || contact.email.toLowerCase() !== seat.email.toLowerCase()
       || toE164(contact.phone) !== seat.phone) return "skipped";
     if (action === "rejoin") {
-      // Field 89 must still point to this seat, even after a later signup.
+      // The event's join field must still point to this seat after a later signup.
+      const field = joinField(event, env);
       const { body: fields } = await api<{ fieldValues: { field: string; value: string }[] }>(`/contacts/${contact.id}/fieldValues?limit=100`, { signal });
       if (!fields) return "error";
-      if (!TOKEN_RE.test(seat.token) || !fields.fieldValues.some(f => f.field === "89" && f.value === liveJoinUrl(seat.token))) return "skipped";
+      if (!TOKEN_RE.test(seat.token) || !fields.fieldValues.some(f => f.field === field && f.value === liveJoinUrl(seat.token))) return "skipped";
     }
     if (!await allowed()) return "skipped";
     const response = await api<{ contactTag: { id: string } }>("/contactTags", {
@@ -68,8 +72,10 @@ export async function runPress(db: SupabaseClient, actor: Actor | null, event: s
   if (!actor || !date || !canPreview(actor.role, event, date, env)) return "Access denied.";
   const now = clock();
   const action = op === "retryBooking" ? "booking" : op === "retryRejoin" ? "rejoin" : op;
-  const claim = async (eventId: string, feed: string, seats: Recipient[]) => {
-    const { data, error } = await db.rpc("claim_live_send", {
+  const chatOnly = action === "booking" && controlPitch(event, env).chatOnly;
+  const claim = async (eventId: string, feed: string, seats: Recipient[], bot: string | null) => {
+    const { data, error } = await db.rpc(event === KAI_LIVE ? "kai_claim_live_send" : "claim_live_send", {
+      ...(event === KAI_LIVE ? { p_chat_only: chatOnly, p_bot: bot } : {}),
       p_retry: op !== action, p_count: action === "remove" ? 0 : confirmed?.count,
       p_event: eventId, p_day: date, p_actor: actor.id, p_action: action, p_feed: feed, p_ids: seats.map(s => s.id),
     });
@@ -79,18 +85,19 @@ export async function runPress(db: SupabaseClient, actor: Actor | null, event: s
 
   // The emergency stop never waits for a working attendance or messaging provider.
   if (action === "remove") {
-    const session = await controlSession(db, date, now);
+    const session = await controlSession(db, date, now, event);
     if (!session || !inWindow(session, now) || !botReady(session.bot, env)) return "Kaitlyn is unavailable.";
-    const reservation = await claim(session.eventId, "bot", []);
+    const reservation = await claim(session.eventId, "bot", [], session.bot);
     if (!reservation) return "Check the session before removing Kaitlyn.";
-    const outcome = await provider.bot(session.bot, true, env).catch(() => "failed" as const);
+    const outcome = await provider.bot(session.bot, true, env, undefined, event).catch(() => "failed" as const);
     await finish(db, reservation.id, outcome);
     return outcome === "removed" ? "Kaitlyn removal requested." : "Removal failed. Remove Kaitlyn in Zoom.";
   }
   if ((action !== "booking" && action !== "rejoin") || env.live_sends_enabled !== "1"
     || env.zoom_attendance_enabled !== "1" || (action === "rejoin" && env.live_rejoin_enabled !== "1")) return "Sending is off.";
   if (!confirmed || !Number.isSafeInteger(confirmed.count) || confirmed.count < 1 || confirmed.count > 2147483647) return "Confirm the audience first.";
-  const fresh = await loadControl(db, date, optOuts, now, env);
+  if (chatOnly && op !== "booking") return "Individual sends are paused.";
+  const fresh = await loadControl(db, date, optOuts, now, env, event);
   if (fresh?.view.disabled[action]) return fresh.view.disabled[action];
   if (!fresh?.view.keys || op === "remove" || fresh.view.keys[op].scope !== confirmed.scope) return "Feed changed. Review and confirm again.";
   const { session, targets, view } = fresh;
@@ -98,21 +105,27 @@ export async function runPress(db: SupabaseClient, actor: Actor | null, event: s
   // and again under the session lock, without requiring identical lists.
   const candidates = targets[op].slice(0, confirmed.count);
   if (!candidates.length) return `Sent to 0 of ${confirmed.count}. No eligible recipients remain.`;
-  const reservation = await claim(session.eventId, view.feed, candidates);
+  const reservation = await claim(session.eventId, view.feed, candidates, session.bot);
   if (!reservation) return `Sent to 0 of ${confirmed.count}. No eligible recipients remain.`;
   const { id, ids, post_chat } = reservation;
+  if (chatOnly) {
+    if (!post_chat || ids.length) throw Error("Unexpected chat reservation");
+    const chat = await provider.bot(session.bot, false, env, undefined, event).catch(() => "failed" as const);
+    await finish(db, id, chat);
+    return chat === "posted" ? "Posted in Zoom chat." : "Chat failed. Paste the link manually.";
+  }
   const reserved = new Set(ids);
   const recipients = candidates.filter(s => reserved.has(s.id));
 
   after(async () => {
-    const chat = post_chat && op === "booking" ? provider.bot(session.bot, false, env).catch(() => "failed" as const) : Promise.resolve("off" as const);
+    const chat = post_chat && op === "booking" ? provider.bot(session.bot, false, env, undefined, event).catch(() => "failed" as const) : Promise.resolve("off" as const);
     const deadline = Math.min(+now + 270_000, action === "booking" ? session.end + 3_600_000 : session.start + 900_000);
     // Keep failures and the unstarted tail retryable. Save completed seats
     // as we go, so an ambiguous log write cannot turn a success into a retry.
     const errors = new Set(ids);
     try {
       const signal = AbortSignal.timeout(Math.max(0, deadline - +clock()));
-      const send = await provider.sender(action, env, undefined, signal);
+      const send = await provider.sender(action, env, undefined, signal, event);
       const queue = recipients.values();
       // Wait for all four workers before marking any remaining seats as
       // failures, even if one worker loses its database connection.
