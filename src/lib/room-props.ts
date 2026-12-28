@@ -6,7 +6,7 @@ import { fourZones, isBlackoutNow, nextSession, roomState, scheduleOf, type Sess
 import { ctaHref } from "./cta.ts";
 import type { EventRow } from "./events.ts";
 import type { Registrant } from "./attendees.ts";
-import { cleanParams, toQuery } from "./params.ts";
+import { cleanParams, toQuery, withQuery } from "./params.ts";
 
 export type RoomProps = {
   token: string;
@@ -85,9 +85,11 @@ export function buildRoom(event: EventRow, r: Registrant, sp: Record<string, str
           subtitle: event.cta_subtitle || `Pick a time with ${event.host_name.split(" ")[0]}’s team. It takes two minutes.`,
           iconUrl: event.cta_icon_url ?? null,
           stripIconUrl: event.cta_strip_icon_url ?? event.cta_icon_url ?? null,
-          // Whop gets the configured checkout URL without iClosed's personal prefill fields.
-          href: event.slug === KAI_R ? event.cta_href : ctaHref(event.cta_href,
-            { first_name: r.first_name, email: r.email, phone: r.phone, rid: r.id }, { ...params, via: "room" }),
+          // Anchor the encore offer to the room clock without forwarding personal or inbound fields.
+          href: event.slug === KAI_R
+            ? withQuery(event.cta_href, { session_start: String(startsAt) })
+            : ctaHref(event.cta_href,
+              { first_name: r.first_name, email: r.email, phone: r.phone, rid: r.id }, { ...params, via: "room" }),
         }
       : null;
   return {
