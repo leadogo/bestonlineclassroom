@@ -1,5 +1,6 @@
 // An event row as the room and the webhook read it, cached for a minute per slug so a burst of joiners at 5 PM
 // costs one query. The admin UI (phase 2) will write these rows; tonight the seed script does.
+import { recordedOff } from "./recorded-events.ts";
 import { db } from "./db.ts";
 
 // Narrow legacy selects cannot ask for a column before 059 is applied.
@@ -8,6 +9,11 @@ const liveSlugs = ["ailg-l", "kai-live", "challenge"];
 export const LIVE_SLUG_FILTER = "(" + liveSlugs.join(",") + ")";
 export function roomEvent(event: { slug: string; join_mode?: string | null }) {
   return event.join_mode !== "zoom" && !liveSlugs.includes(event.slug);
+}
+
+/** Public entry points and scheduled jobs. Admin and authorized previews still need the row. */
+export function scheduledRoomEvent(event: { slug: string; join_mode?: string | null; days?: number[] | null }) {
+  return roomEvent(event) && !recordedOff(event);
 }
 
 export type EventRow = {

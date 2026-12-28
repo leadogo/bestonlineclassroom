@@ -54,7 +54,7 @@ async function latestBy(eventId: string, column: "email_hash" | "site_registrati
 
 export type GuestSource = "skool" | "legacy" | "guest" | "sms" | "email";
 
-export async function createGuest(input: { eventId: string; sessionDate: string; firstName: string; source: GuestSource | "legacy-import"; email?: string | null; emailHash?: string; phone?: string | null; siteRegistrationId?: string | null; legacyKey?: string | null }): Promise<Registrant> {
+export async function createGuest(input: { eventId: string; sessionDate: string; firstName: string; source: GuestSource | "legacy-import" | "test"; email?: string | null; emailHash?: string; phone?: string | null; siteRegistrationId?: string | null; legacyKey?: string | null }): Promise<Registrant> {
   const { data, error } = await db()
     .from("registrants")
     .insert({

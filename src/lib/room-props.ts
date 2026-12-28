@@ -1,13 +1,12 @@
 // Everything the room page hands the browser, computed once on the server: the state and the instants (so the
 // phone's clock never decides the offset), the video, the finished CTA link, the names for the people panel.
 // A preview (`?at=<seconds>` with `key=<PREVIEW_KEY>` or a signed-in team member) forces the live state there.
+import { forcedPreview, KAI_R, recordedOff } from "./recorded-events.ts";
 import { fourZones, isBlackoutNow, nextSession, roomState, scheduleOf, type Session } from "./daily-schedule.ts";
 import { ctaHref } from "./cta.ts";
 import type { EventRow } from "./events.ts";
 import type { Registrant } from "./attendees.ts";
 import { cleanParams, toQuery } from "./params.ts";
-
-const PREVIEW_KEY = process.env.PREVIEW_KEY ?? "";
 
 export type RoomProps = {
   token: string;
@@ -50,7 +49,8 @@ export function buildRoom(event: EventRow, r: Registrant, sp: Record<string, str
   const one = (k: string) => (Array.isArray(sp[k]) ? (sp[k] as string[])[0] : (sp[k] as string | undefined)) ?? "";
   const schedule = scheduleOf(event);
   const seconds = event.video_seconds ?? 0;
-  const preview = /^\d+$/.test(one("at")) && ((Boolean(PREVIEW_KEY) && one("key") === PREVIEW_KEY) || Boolean(opts.team));
+  const preview = forcedPreview(one("at"), one("key"), Boolean(opts.team));
+  if (!preview && recordedOff(event)) return { kind: "ended", to: event.end_url };
 
   // Holiday blackout is keyed on today's Eastern date and runs before rejoin, so a visit never rewrites session_date.
   if (isBlackoutNow(now)) return { kind: "holiday", next: nextSession(schedule, now) };
@@ -77,7 +77,18 @@ export function buildRoom(event: EventRow, r: Registrant, sp: Record<string, str
   const endsAt = startsAt + seconds * 1000;
   const cta =
     event.cta_href && event.cta_at_seconds !== null
-      ? { at: event.cta_at_seconds, hide: event.cta_hide_seconds ?? seconds, label: event.cta_label ?? "Book your call", title: event.cta_title || "Ready to take the next step?", subtitle: event.cta_subtitle || `Pick a time with ${event.host_name.split(" ")[0]}’s team. It takes two minutes.`, iconUrl: event.cta_icon_url ?? null, stripIconUrl: event.cta_strip_icon_url ?? event.cta_icon_url ?? null, href: ctaHref(event.cta_href, { first_name: r.first_name, email: r.email, phone: r.phone, rid: r.id }, { ...params, via: "room" }) }
+      ? {
+          at: event.cta_at_seconds,
+          hide: event.cta_hide_seconds ?? seconds,
+          label: event.cta_label ?? "Book your call",
+          title: event.cta_title || "Ready to take the next step?",
+          subtitle: event.cta_subtitle || `Pick a time with ${event.host_name.split(" ")[0]}’s team. It takes two minutes.`,
+          iconUrl: event.cta_icon_url ?? null,
+          stripIconUrl: event.cta_strip_icon_url ?? event.cta_icon_url ?? null,
+          // Whop gets the configured checkout URL without iClosed's personal prefill fields.
+          href: event.slug === KAI_R ? event.cta_href : ctaHref(event.cta_href,
+            { first_name: r.first_name, email: r.email, phone: r.phone, rid: r.id }, { ...params, via: "room" }),
+        }
       : null;
   return {
     kind: "room",

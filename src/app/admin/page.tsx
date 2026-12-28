@@ -1,3 +1,4 @@
+import { recordedOff } from "@/lib/recorded-events";
 import { AILG_LIVE, liveEventsEnabled } from "@/lib/live-events";
 import Link from "next/link";
 import { setAutopilot, setKaitlynAssist } from "./actions";
@@ -28,7 +29,7 @@ export default async function AdminHome() {
     events.map(async (e) => {
       const schedule = scheduleOf(e);
       const session = currentOrNextSession(schedule, now);
-      const live = session.start.getTime() <= now.getTime() && now.getTime() < session.end.getTime();
+      const live = !recordedOff(e) && session.start.getTime() <= now.getTime() && now.getTime() < session.end.getTime();
       const [regs, inRoom, last] = await Promise.all([
         db().from("registrants").select("id", { count: "exact", head: true }).eq("event_id", e.id).eq("session_date", session.date).neq("source", "test"),
         live ? db().from("attendance").select("registrant_id, registrant:registrants!inner(event_id)", { count: "exact", head: true }).eq("session_date", session.date).eq("kind", "live").eq("registrant.event_id", e.id).gte("last_seen_at", new Date(now.getTime() - 120_000).toISOString()) : Promise.resolve({ count: 0 }),
@@ -48,7 +49,7 @@ export default async function AdminHome() {
       <ul className="flex flex-col gap-5">
         {cards.map(({ e, session, live, registrants, inRoom, last, mods }) => (
           <li key={e.id} className={`overflow-hidden rounded-xl border bg-panel ${live ? "border-live" : "border-line"}`}>
-            <LiveStrip startsAt={session.start.getTime()} endsAt={session.end.getTime()} serverNow={now.getTime()} inRoom={inRoom} nextText={when(session.start, e.timezone)} scheduleText={`${e.days.length === 7 ? "Daily" : e.days.map((d) => DAY[d]).join(", ")} at ${e.start_time.slice(0, 5)} ${e.timezone.split("/")[1]?.replace("_", " ") ?? ""}`} />
+            {recordedOff(e) ? <p className="px-5 pt-4 font-bold">Off · Team preview only</p> : <LiveStrip startsAt={session.start.getTime()} endsAt={session.end.getTime()} serverNow={now.getTime()} inRoom={inRoom} nextText={when(session.start, e.timezone)} scheduleText={`${e.days.length === 7 ? "Daily" : e.days.map((d) => DAY[d]).join(", ")} at ${e.start_time.slice(0, 5)} ${e.timezone.split("/")[1]?.replace("_", " ") ?? ""}`} />}
             <div className="flex flex-col gap-5 px-5 py-5">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 {me.role === "admin" ? (

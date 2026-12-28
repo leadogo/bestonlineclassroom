@@ -19,17 +19,19 @@ if (!KEY) throw new Error("ANTHROPIC_API_KEY is required");
 type Pair = { minute: number; question: string; answer: string; key: string };
 type Row = { key: string; question: string; answer: string | null; handling: string };
 
-const ev = (await db().from("events").select("id, slug, captions_url, chapters").eq("slug", values.event!).maybeSingle()).data;
+const ev = (await db().from("events").select("id, slug, title, captions_url, chapters").eq("slug", values.event!).maybeSingle()).data;
 if (!ev?.captions_url) throw new Error(`${values.event}: no captions_url`);
 const chapters = (ev.chapters ?? []) as Array<{ at: number; label: string }>;
 const from = values.from ? Number(values.from) : chapters.find((c) => /q&a|q & a|questions/i.test(c.label))?.at ?? 5040;
-const cues = parseVtt(await (await fetch(ev.captions_url as string)).text()).filter((c) => c.start >= from);
+const response = await fetch(ev.captions_url);
+if (!response.ok) throw new Error(`Captions request failed: ${response.status}`);
+const cues = parseVtt(await response.text()).filter((c) => c.start >= from);
 if (!cues.length) throw new Error(`no cues from second ${from}`);
 const rows = ((await db().from("kaitlyn_kb").select("key, question, answer, handling").eq("event_id", ev.id).order("key")).data ?? []) as Row[];
 const keysList = rows.map((r) => `${r.key}: ${r.question}`).join("\n");
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
-const SYSTEM = `You read the live Q&A part of a recorded real estate webinar ("AI For Agents Masterclass"). William, the host, reads questions from the chat aloud and answers them. Pull out every question he answers about the product, the offer, the process, pricing, leads, the AI caller (Katherine AI), the CRM, markets in general, teams, new agents, compliance, support, the replay, and so on. Skip stories, skip answers that are only a count for one city or state, skip chit-chat.
+const SYSTEM = `You read the live Q&A part of a recorded real estate webinar ("${ev.title}"). William, the host, reads questions from the chat aloud and answers them. Pull out every question he answers about the product, the offer, the process, pricing, leads, the AI caller (Katherine AI), the CRM, markets in general, teams, new agents, compliance, support, the replay, and so on. Skip stories, skip answers that are only a count for one city or state, skip chit-chat.
 For each one return the question in plain words (as the room would type it) and William's answer in his own words: trimmed to the substance, one to three sentences, his phrasing kept, nothing added, no filler ("great question"), no names of attendees.
 KNOWN QUESTIONS (key: question). Use the key whose meaning matches; only when none does, coin a new lowercase-hyphen slug (3 to 40 chars).
 ${keysList}

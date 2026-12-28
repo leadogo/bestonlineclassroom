@@ -1,6 +1,8 @@
+import { forcedPreview, hasReplay, recordedOff } from "@/lib/recorded-events";
 import { roomEvent } from "@/lib/events";
 import { registrantByToken } from "@/lib/attendees";
-import { liveVideoAllowed } from "@/lib/daily-schedule";
+import { getTeamMember } from "@/lib/auth";
+import { liveVideoAllowed, roomState, scheduleOf } from "@/lib/daily-schedule";
 import { TOKEN_RE } from "@/lib/registrants";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +18,15 @@ export async function GET(request: Request) {
   const r = await registrantByToken(token).catch(() => null);
   if (!r || !roomEvent(r.event) || !r.event.video_url) return Response.json({ error: "Not found" }, { status: 404 });
   if (!liveVideoAllowed(new Date(), q.get("kind"))) return Response.json({ error: "Unavailable" }, { status: 403 });
+  if (!hasReplay(r.event.slug)) {
+    if (q.get("kind") === "replay") return Response.json({ error: "Expired" }, { status: 410 });
+    // Omitting kind must not turn the live endpoint into an on-demand replay.
+    const at = q.get("at") ?? "";
+    const preview = at && forcedPreview(at, request.headers.get("x-preview-key") ?? "", Boolean(await getTeamMember().catch(() => null)));
+    if (r.blocked_at || (!preview && (recordedOff(r.event) || roomState(scheduleOf(r.event), new Date(), r.session_date).state !== "live"))) {
+      return Response.json({ error: "Unavailable" }, { status: 403 });
+    }
+  }
   if (q.get("kind") === "replay" && r.replay_opened_at && r.event.replay_hours > 0) {
     const expiresAt = new Date(r.replay_opened_at).getTime() + r.event.replay_hours * 3_600_000;
     if (Date.now() >= expiresAt) return Response.json({ error: "Expired" }, { status: 410 });

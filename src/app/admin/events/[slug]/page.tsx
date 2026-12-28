@@ -1,3 +1,4 @@
+import { hasReplay, KAI_R, recordedOff } from "@/lib/recorded-events";
 import { dailyCalendarCounts, providers, type CalendarTap } from "@/lib/live-calendar";
 import { AILG_LIVE, liveEventsEnabled, liveSession } from "@/lib/live-events";
 import Link from "next/link";
@@ -78,7 +79,7 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
       <PageHeader
         crumbs={[["Webinars", "/admin"], [event.title, `/admin/events/${slug}`]]}
         title={event.title}
-        subtitle={<>Next session {next.date}. The open link is /w/{slug}; a landing page or Zap registers people with <code className="rounded bg-panel px-1.5 py-0.5 text-[13px]">event: {slug}</code>.</>}
+        subtitle={recordedOff(event) ? "Off. Only authorized previews can open the room." : <>Next session {next.date}. The open link is /w/{slug}; a landing page or Zap registers people with <code className="rounded bg-panel px-1.5 py-0.5 text-[13px]">event: {slug}</code>.</>}
         action={
           <>
             <Link href={`/admin/events/${slug}/sessions/${next.date}`} className={btnQuiet}>
@@ -97,7 +98,7 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
         }
       >
         <nav className="-mb-5 flex gap-1 overflow-x-auto pt-1 text-sm" aria-label="Sections">
-          {SECTIONS.map(([id, label]) => (
+          {SECTIONS.filter(([id]) => id !== "replay" || hasReplay(slug)).map(([id, label]) => (
             <a key={id} href={`#${id}`} className="shrink-0 rounded-full px-3 py-1.5 text-muted hover:bg-line/60 hover:text-ink">
               {label}
             </a>
@@ -121,7 +122,7 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
             <Field label="Timezone" name="timezone" value={event.timezone} hint="IANA name, e.g. America/New_York (the AI Leads masterclass runs on Eastern)" />
           </div>
           <fieldset className="flex flex-wrap gap-2 text-sm">
-            <legend className="mb-1.5 w-full font-bold">Days it runs</legend>
+            <legend className="mb-1.5 w-full font-bold">Days it runs{slug === KAI_R && " (leave all unchecked to keep it off)"}</legend>
             {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d, i) => (
               <label key={d} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line px-3 has-[:checked]:border-brand has-[:checked]:bg-brand/10">
                 <input type="checkbox" name={`day_${i}`} defaultChecked={(event.days ?? [0, 1, 2, 3, 4, 5, 6]).includes(i)} className="h-4 w-4 accent-brand" />
@@ -133,21 +134,21 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
             <Field label="Call to action button" name="cta_label" value={event.cta_label ?? ""} />
             <Field label="Banner title" name="cta_title" value={event.cta_title ?? ""} placeholder="Ready to take the next step?" hint="The line above the button when the offer appears." />
             <Field label="Banner subtitle" name="cta_subtitle" value={event.cta_subtitle ?? ""} placeholder="Book a call with William’s team while you’re here." />
-            <Field label="Call to action link" name="cta_href" value={event.cta_href ?? ""} hint="The booking page. The person's name, email and phone are added for iClosed." />
+            <Field label="Call to action link" name="cta_href" value={event.cta_href ?? ""} hint={slug === KAI_R ? "The Whop checkout link." : "The booking page. The person's name, email and phone are added for iClosed."} />
             <Field label="Appears at" name="cta_at" value={secondsText(event.cta_at_seconds)} hint="h:mm:ss into the video" />
             <Field label="Hides at" name="cta_hide" value={secondsText(event.cta_hide_seconds)} hint="h:mm:ss, blank keeps it to the end" />
             <Field label="After the session ends, send people to" name="end_url" value={event.end_url} />
-            <Field label="Replay window (hours)" name="replay_hours" type="number" value={String(event.replay_hours)} hint="Counted from the first time a person opens their replay link. 0 = no limit." />
-            <Field label="Replay opens at" name="replay_opens_at" type="time" value={(event.replay_opens_at ?? "").slice(0, 5)} hint="Local time on the session's day. Blank = the moment the session ends. 20:00 keeps the room clean and matches the replay emails." />
+            {hasReplay(slug) && <Field label="Replay window (hours)" name="replay_hours" type="number" value={String(event.replay_hours)} hint="Counted from the first time a person opens their replay link. 0 = no limit." />}
+            {hasReplay(slug) && <Field label="Replay opens at" name="replay_opens_at" type="time" value={(event.replay_opens_at ?? "").slice(0, 5)} hint="Local time on the session's day. Blank = the moment the session ends. 20:00 keeps the room clean and matches the replay emails." />}
           </div>
-          <Field label="Replay chapters" name="chapters" rows={7} value={chaptersText(event.chapters ?? [])} hint="One per line: time then label, e.g. 1:15:00 Offer and next steps" />
+          <Field label={hasReplay(slug) ? "Replay chapters" : "Chapters for Kaitlyn"} name="chapters" rows={7} value={chaptersText(event.chapters ?? [])} hint="One per line: time then label, e.g. 1:15:00 Offer and next steps" />
           <Field label="Class outline (for Kaitlyn)" name="outline" rows={8} value={event.outline ?? ""} hint="What William covers, by minute, one line each (e.g. minute 75: the offer, what is included, how to book). She says 'he gets to that around minute N' from this list. Generate the first draft from the transcript with npm run outline -- --event <slug> --write." />
             <div className="flex flex-col gap-2 rounded-xl border border-line p-4">
               <p className="text-sm font-bold">Switches (off by default; try them on Test run first)</p>
-              <label className="flex items-center gap-2 text-sm">
+              {hasReplay(slug) && <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" name="katherine" defaultChecked={event.katherine_enabled} className="h-4 w-4 accent-brand" />
                 Katherine AI answers &ldquo;is there a replay?&rdquo; once per person: &ldquo;A replay will be sent tonight after the event!&rdquo;
-              </label>
+              </label>}
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" name="people_curve" defaultChecked={event.people_curve_enabled} className="h-4 w-4 accent-brand" />
                 The crowd in the People tab thins as the session runs (85% by 15 min, 80% at the pitch, 60% at 1:45, 40% at the end)
@@ -256,7 +257,7 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
         </ActionForm>
       </Section>
 
-      <Section id="replay" title="Replay page" description={<>The words around the replay. Blank fields keep the default shown as the placeholder. Current headline: &ldquo;{copy.headline}&rdquo;</>}>
+      {hasReplay(slug) && <Section id="replay" title="Replay page" description={<>The words around the replay. Blank fields keep the default shown as the placeholder. Current headline: &ldquo;{copy.headline}&rdquo;</>}>
         <ActionForm action={bind(saveCopy)} submit="Save replay page">
           <div className="grid gap-4 sm:grid-cols-2">
             {(Object.keys(REPLAY_COPY) as Array<keyof typeof REPLAY_COPY>).map((k) => {
@@ -274,7 +275,7 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
             })}
           </div>
         </ActionForm>
-      </Section>
+      </Section>}
     </div>
   );
 }

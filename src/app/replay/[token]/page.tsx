@@ -1,3 +1,4 @@
+import { hasReplay } from "@/lib/recorded-events";
 import { roomEvent } from "@/lib/events";
 import { ReplayExpired, ReplayView } from "@/components/replay/ReplayView";
 import { isScannerAgent } from "@/lib/scanner";
@@ -34,6 +35,10 @@ export default async function ReplayPage({ params, searchParams }: { params: Pro
   const ua = (await headers()).get("user-agent");
   // A scanner or crawler sees the page; it starts no clock, earns no tag and posts nothing.
   const bot = isScannerAgent(ua);
+  if (r && !hasReplay(r.event.slug)) {
+    return <ReplayExpired logoUrl={r.event.logo_url} cta={null} onClickHref={r.event.end_url}
+      copy={replayCopy({ expiredHeadline: "This session has ended", expiredSub: "There is no replay for this masterclass." })} />;
+  }
   if (!r || !r.event.video_url) {
     after(() => logClick({ path: "replay", outcome: "invalid", token, userAgent: ua, bot }));
     return (
