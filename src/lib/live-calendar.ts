@@ -1,6 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { pageAll } from "./db.ts";
-import { buildCalendar, stamp } from "./ics.ts";
+import { buildInvite, stamp } from "./ics.ts";
 import { liveJoinUrl } from "./live-events.ts";
 
 export const providers = { google: "Google", outlook: "Outlook", apple: "Apple", ics: "ICS" } as const;
@@ -10,25 +9,34 @@ export function isProvider(value: string): value is Provider {
   return Object.hasOwn(providers, value);
 }
 
-type Session = { starts_at: string; ends_at: string; session_date: string };
+export function deviceCalendar(agent: string) {
+  return /iPhone|iPad|Macintosh|Mac OS X/i.test(agent) && !/Android/i.test(agent) ? "apple" : "google";
+}
 
-// The event ID comes from live_link, which only resolves unblocked ailg-l seats.
-// An older seat can download future dates without claiming a new Zoom seat.
-export function calendarSessions(db: SupabaseClient, seat: { event_id: string; session_date: string }, now = new Date()) {
-  return pageAll<Session>((from, to) => {
-    const query = db.from("live_sessions")
-      .select("session_date, starts_at, ends_at").eq("event_id", seat.event_id)
-      .gte("session_date", seat.session_date).gt("starts_at", now.toISOString());
-    return query.neq("status", "Vacation").order("starts_at").order("session_date").range(from, to);
-  });
+type Session = { starts_at: string; session_date: string };
+
+// Read only the next eligible date. Only a human join can reseat an old link.
+export async function nextCalendarSession(db: SupabaseClient, seat: { event_id: string; session_date: string }, now = new Date()) {
+  const { data, error } = await db.from("live_sessions")
+    .select("session_date, starts_at").eq("event_id", seat.event_id)
+    .gte("session_date", seat.session_date).gt("starts_at", now.toISOString())
+    .neq("status", "Vacation").order("starts_at").order("session_date").limit(1).maybeSingle<Session>();
+  if (error) throw new Error("Calendar unavailable");
+  return data;
+}
+
+function calendarEntry(session: Session, title: string, code: string) {
+  const url = liveJoinUrl(code);
+  const start = new Date(session.starts_at);
+  return {
+    title, url, start, end: new Date(start.getTime() + 75 * 60_000),
+    description: "Your private link to join the training: " + url,
+    uid: code + "-" + session.session_date + "@join.bookmoreshowings.com",
+  };
 }
 
 export function nextCalendarUrl(session: Session, title: string, code: string, provider: "google" | "outlook") {
-  const url = liveJoinUrl(code);
-  const allDates = new URL("/calendar/" + code + "/ics", url);
-  const description = `Your private link to join the training: ${url}\n\nAll AILG Live dates: ${allDates}`;
-  const start = new Date(session.starts_at);
-  const end = new Date(session.ends_at);
+  const { url, description, start, end } = calendarEntry(session, title, code);
   if (provider === "google") {
     return "https://calendar.google.com/calendar/render?" + new URLSearchParams({
       action: "TEMPLATE", text: title, dates: stamp(start) + "/" + stamp(end), location: url, details: description,
@@ -40,13 +48,8 @@ export function nextCalendarUrl(session: Session, title: string, code: string, p
   });
 }
 
-export function calendarFile(sessions: Session[], title: string, code: string) {
-  const url = liveJoinUrl(code);
-  return buildCalendar(sessions.map(session => ({
-    start: new Date(session.starts_at), end: new Date(session.ends_at), title, url,
-    description: "Your private link to join the training: " + url,
-    uid: code + "-" + session.session_date + "@join.bookmoreshowings.com",
-  })));
+export function calendarFile(session: Session, title: string, code: string) {
+  return buildInvite(calendarEntry(session, title, code));
 }
 
 export type CalendarTap = { at: string; src: string | null };

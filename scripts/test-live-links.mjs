@@ -39,9 +39,11 @@ const fixture = http.createServer(async (req, res) => {
       const query = new URL(req.url, origin).searchParams;
       assert.match(query.get("starts_at") ?? query.get("ends_at"), /^gt\./);
       if (query.get("event_id") === "eq.live") {
-        assert.equal(query.get("select"), "session_date,starts_at,ends_at");
+        assert.equal(query.get("select"), "session_date,starts_at");
         assert.equal(query.get("session_date"), "gte." + result.session_date);
-        return send(upcoming.slice(Number(query.get("offset"))));
+        assert.equal(query.get("limit"), "1");
+        assert.equal(query.get("status"), "neq.Vacation");
+        return send(upcoming.slice(0, 1));
       }
       return send([{ ...session, event: { slug: "ailg-l", short_name: seat.short_name } }]);
     case "allow_live_recovery":
@@ -123,22 +125,22 @@ async function run(enabled) {
     assert.match(ended.html, /January 5/);
     assert.deepEqual(taps, [{ path: "zoom", outcome: "live", event_id: "live", registrant_id: "s", session_date: seat.session_date }]);
     upcoming = [];
-    assert.equal((await call(calendar + "/ics")).location, origin + "/?state=ended");
-    // Even an expired registration can download the remaining dates.
+    assert.equal((await call(calendar)).location, origin + "/?state=next");
+    assert.equal((await call(calendar + "/ics")).location, origin + "/?state=next");
+    // An expired registration can add the next date without claiming a seat.
     upcoming = dates;
     assert.equal((await call(calendar + "/external")).status, 404);
     assert.equal((await call(calendar + "/ics", { "user-agent": "Slackbot" })).status, 204);
     assert.equal((await call(calendar + "/google", {}, "HEAD")).status, 204);
     assert.equal((await call(calendar + "/ics", { host: "watch.bookmoreshowings.com" })).status, 404);
-    const choose = await call(calendar);
-    assert.equal(choose.status, 200);
-    assert.match(choose.html, /Add to your calendar/);
-    assert.match(choose.html, /Google and Outlook add your next session/);
-    assert.ok(choose.html.includes("Apple / all dates (.ics)"));
+    assert.equal((await call(calendar, {}, "HEAD")).status, 204);
+    assert.equal((await call(calendar, { "user-agent": "Slackbot" })).status, 204);
     assert.equal(taps.length, 1);
-    for (const provider of ["apple", "ics", "google", "outlook"]) {
-      assert.ok(choose.html.includes(calendar + "/" + provider));
-      const entry = await call(calendar + "/" + provider);
+    for (const [provider, agent] of [
+      ["apple", "iPhone"], ["apple", "iPad"], ["apple", "Macintosh"], ["google", "Android"], ["google", "Windows NT"],
+      ["apple"], ["ics"], ["google"], ["outlook"],
+    ]) {
+      const entry = agent ? await call(calendar, { "user-agent": "Mozilla/5.0 (" + agent + ")" }) : await call(calendar + "/" + provider);
       assert.equal(entry.headers["referrer-policy"], "no-referrer");
       assert.match(entry.headers["cache-control"], /no-store/);
       if (provider === "google" || provider === "outlook") {
@@ -148,24 +150,32 @@ async function run(enabled) {
         assert.equal(url.hostname, google ? "calendar.google.com" : "outlook.office.com");
         assert.equal(url.searchParams.get("location"), origin + path);
         const details = url.searchParams.get(google ? "details" : "body");
-        assert.ok(details.includes("All AILG Live dates: " + origin + calendar + "/ics"));
+        assert.equal(details, "Your private link to join the training: " + origin + path);
         assert.doesNotMatch(details, /zoom\.us/);
-        if (google) assert.equal(url.searchParams.get("dates"), "20990106T000000Z/20990106T020000Z");
-        else assert.equal(url.searchParams.get("startdt"), "2099-01-06T00:00:00.000Z");
+        if (google) assert.equal(url.searchParams.get("dates"), "20990106T000000Z/20990106T011500Z");
+        else {
+          assert.equal(url.searchParams.get("startdt"), "2099-01-06T00:00:00.000Z");
+          assert.equal(url.searchParams.get("enddt"), "2099-01-06T01:15:00.000Z");
+        }
       } else {
         assert.equal(entry.status, 200);
         assert.match(entry.headers["content-type"], /text\/calendar/);
         assert.match(entry.headers["content-disposition"], provider === "apple" ? /^inline/ : /^attachment/);
-        assert.equal(entry.html.match(/BEGIN:VEVENT/g)?.length, 2);
+        assert.equal(entry.html.match(/BEGIN:VEVENT/g)?.length, 1);
         assert.match(entry.html, /DTSTART:20990106T000000Z/);
-        assert.match(entry.html, /DTSTART:20990317T230000Z/);
+        assert.match(entry.html, /DTEND:20990106T011500Z/);
         assert.match(entry.html, /TRIGGER:-PT15M/);
         assert.ok(entry.html.includes("LOCATION:" + origin + path));
       }
       assert.deepEqual(taps.at(-1), { path: "calendar", src: provider, outcome: "add",
         event_id: "live", session_date: session.session_date, registrant_id: "s" });
     }
-    assert.equal(taps.length, 5);
+    assert.equal(taps.length, 10);
+    upcoming = dates.slice(1);
+    const later = await call(calendar);
+    assert.match(later.html, /DTSTART:20990317T230000Z/);
+    assert.match(later.html, /DTEND:20990318T001500Z/);
+    assert.ok(later.html.includes("LOCATION:" + origin + path));
     assert.equal((await recover("fixture@example.invalid", "https://other.invalid")).status, 404);
     for (const address of ["fixture@example.invalid", "nobody@example.invalid"]) {
       const res = await recover(address);
