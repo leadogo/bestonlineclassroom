@@ -34,8 +34,8 @@ not sure of never posts on its own.
   matches one, use its substance and its length; reword it to fit the line, never recite it." Matching an
   approved answer counts as `"sure": true`.
 - **William's five decisions, Oct 17:**
-  1. The offer line keeps the figure ("Katherine AI included free instead of $250 a month"). The sheet's rule
-     becomes: never a BMS price; the two approved figures ($250 a month for Katherine's subscription, $10 a day
+  1. The offer line keeps the figure, updated Dec 28 ("Katherine AI included free instead of $249 a month"). The sheet's rule
+     becomes: never a BMS price; the two approved figures ($249 a month for Katherine's subscription, $10 a day
      as the ad-budget example) are allowed. `guard()` lets exactly those two phrases through and still blocks
      every other `$`, "a month", "per month".
   2. Hiring, with the careers page: "Not hiring right now, and no affiliate program yet, but there's a careers
@@ -139,7 +139,7 @@ event), `src/app/api/mod/route.ts` (GET: autopilot state and status text; POST: 
 `docs/kaitlyn-eval.md`, `src/lib/kaitlyn.test.ts`. About twelve files; nothing under `src/components/room/`.
 
 ## Testing
-- `kaitlyn.test.ts`: `guard` passes "$250 a month", "$10 a day", "replayable recording"; still blocks "$400 a
+- `kaitlyn.test.ts`: `guard` passes "$249 a month", "$10 a day", "replayable recording"; still blocks "$400 a
   month", "per month", "this is live", "pre-recorded". `engaged` table: on → true; off → false; auto with
   nobody tonight at minute 4 → false, minute 5 → true; auto with a moderator seen 60 s ago → false, 181 s ago →
   true. `systemPrompt` carries the WRITING block, the APPROVED ANSWERS heading when the sheet has it, the

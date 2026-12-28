@@ -102,7 +102,7 @@ builder, digest text and time rule, the rewrite's fact check), `src/lib/humanize
 - `kaitlyn-kb.test.ts`: slug check accepts `price`, `redfin-agents`, rejects `Price!`, 2 chars, 41 chars;
   KNOWLEDGE block from rows (answer / me / ignore each worded right, empty table → no block); `digestDue(now,
   lastOn)` true only at 9 AM Edmonton once a day across the DST change on Nov 1; digest text with 0, 1 and 4
-  questions; the rewrite fact check catches a dropped "$250" and a dropped "getkatherine.ai".
+  questions; the rewrite fact check catches a dropped "$249" and a dropped "getkatherine.ai".
 - `kaitlyn.test.ts`: `parseDecision` keeps a good `kb`, drops a bad one, never fails on it; `systemPrompt`
   carries the KNOWLEDGE block when rows are given.
 - `node --no-warnings --test src/lib/*.test.ts`, `npx tsc --noEmit`, `npx eslint` on touched files.

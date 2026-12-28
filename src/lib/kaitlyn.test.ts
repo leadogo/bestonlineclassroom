@@ -143,8 +143,8 @@ test("systemPrompt and userTurn: the fact sheet, Kevin's answers and the ghosted
 });
 
 test("guard: the two approved figures and the replay wording pass; other prices, this-is-live and pre-recorded still do not", () => {
-  for (const s of ["Katherine AI included free instead of $250 a month", "plenty of people start at $10 a day", "it's a replayable recording, it goes out by email tonight", "yes, it goes out by email after the class"]) assert.equal(guard(s), null, s);
-  for (const s of ["$400 a month", "it's 500 per month", "$250 a month plus $50 setup", "this is live", "it's recorded", "the pre-recorded video", "we're live right now", "we guarantee results", "results are guaranteed", "it's 250/mo on her own", "about 500 monthly", "yes he's live", "we're live right now", "live right now"]) assert.notEqual(guard(s), null, s);
+  for (const s of ["Katherine AI included free instead of $249 a month", "plenty of people start at $10 a day", "it's a replayable recording, it goes out by email tonight", "yes, it goes out by email after the class"]) assert.equal(guard(s), null, s);
+  for (const s of ["$400 a month", "it's 500 per month", "$249 a month plus $50 setup", "this is live", "it's recorded", "the pre-recorded video", "we're live right now", "we guarantee results", "results are guaranteed", "it's 249/mo on her own", "about 500 monthly", "yes he's live", "we're live right now", "live right now"]) assert.notEqual(guard(s), null, s);
   for (const s of ["No guarantee, and be wary of any company that offers one, because they can't actually uphold it.", "we don't guarantee deals, nobody can", "William does more presentations in our private community, one to four a month."]) assert.equal(guard(s), null, s);
 });
 
@@ -239,19 +239,34 @@ test("the prompt never suggests a shape the bot-tell check refuses, and the shap
   assert.match(systemPrompt(null), /3 in Boston, 7 across the state/);
 });
 
+test("Katherine's monthly price is $249 in the prompt, guard and pre-pitch replies", () => {
+  const prompt = systemPrompt(null);
+  assert.match(prompt, /\$249 a month/);
+  assert.doesNotMatch(prompt, /\$250/);
+  for (const suffix of [" a month", "/mo", "/month", " per month", " monthly"]) {
+    assert.equal(guard("$249" + suffix), null, suffix);
+    assert.equal(guard("$250" + suffix), "a price", suffix);
+  }
+  const draft = { action: "reply", category: "price", sure: true, text: "Katherine on her own is $249 a month" };
+  const early = { beforePitch: true, pick: 1 };
+  const allowed = parseDecision(draft, early);
+  assert.equal(allowed.action, "reply");
+  assert.equal(allowed.text, draft.text);
+  const stale = { ...draft, text: "Katherine on her own is $250 a month" };
+  assert.equal(parseDecision(stale, early).text, laterShape(1));
+  assert.equal(parseDecision(stale).action, "ask_william");
+  assert.equal(parseDecision({ ...stale, action: "ghost" }).text, "");
+});
+
 test("before the pitch nobody is sent to the call (SPEC-friday-unattended.md, C): guard, the price override, the aside rule", () => {
   for (const s of ["you need to book a call", "that's what the free call is for", "the call covers setup", "book your spot", "a quick consult sorts that out", "a quick call sorts it", "the free 15-minute call covers it", "our call goes through that", "jump on a call with the team", "once you've booked the call", "this call is free"]) assert.equal(guard(s, true), "call talk before the pitch", s);
   for (const s of ["he gets to that near the end of the class", "3 in Boston so you're good", "the team confirms by text and email", "yes, she calls the leads and texts them too", "you can call them yourself, the AI is optional", "she's calling warm leads only"]) assert.equal(guard(s, true), null, s);
   assert.equal(guard("that's what the free call is for"), null, "after the pitch the call line stands");
-  // The Katherine figure in any spelling passes; a figure without the dollar sign is still a price.
-  for (const s of ["$250 a month", "it's $250/mo for Katherine", "$250 per month", "$250 monthly"]) assert.equal(guard(s), null, s);
-  assert.equal(guard("it's 250/mo on her own"), "a price");
-  // A BMS price reply before the pitch becomes a "later" shape, and a different pick gives a different shape; the Katherine figure stands.
+  // A BMS price reply before the pitch becomes a "later" shape, and a different pick gives a different shape.
   const price = parseDecision({ action: "reply", category: "price", text: "you need to book a call, it depends on your market", sure: true, why: "price" }, { beforePitch: true, pick: 1 });
   assert.equal(price.action, "reply");
   assert.ok(SHAPES.later.includes(price.text), price.text);
   assert.notEqual(parseDecision({ action: "reply", category: "price", text: "x", sure: true }, { beforePitch: true, pick: 2 }).text, price.text);
-  assert.equal(parseDecision({ action: "reply", category: "price", text: "Katherine on her own is $250 a month", sure: true }, { beforePitch: true, pick: 1 }).text, "Katherine on her own is $250 a month");
   // An unsure price draft or an ask_william filed under price still gets the later line (the first ask is always answered); a price ghost before the pitch is a skip; after the pitch an unsure one waits for the desk as always.
   for (const input of [{ action: "reply", category: "price", text: "book a call", sure: false }, { action: "ask_william", category: "price", text: "depends", sure: true }, { action: "ask_william", category: "price", text: "", sure: false }]) {
     const d = parseDecision(input, { beforePitch: true, pick: 0 });

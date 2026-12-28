@@ -121,9 +121,9 @@ Friday, nothing between 3:30 and 7:45 PM; the switch to On is a click Friday mor
     `referral-fee-per-closing` (#47: no percentages), `nrg-brokerage` (#50: New Realty Group is William's residential
     team), `booking-not-going-through` (#33: "do you want us to reach out and help?"), `who-is-william` (#19, new:
     a realtor since 2020 who built the community around his method in 2023): his line becomes the approved answer.
-  - `katherine-ai-price` (#15, new, not `price`): "how much does the AI cost" gets "$250 a month, with incentives where
+  - `katherine-ai-price` (#15, new, not `price`): "how much does the AI cost" gets "$249 a month, with incentives where
     some don't pay"; the BMS price rule is unchanged. `guard()` accepts the approved figure in any spelling
-    ("$250/mo", "$250 per month"), today only "$250 a month" passes.
+    ("$249/mo", "$249 per month", "$249 a month").
   - #10 ("@iPhone $$?", his word: ignore) is not a knowledge row: a line addressed to another attendee is a skip
     (C, below).
   - One grade to check with him: #17 ("how much is this going to cost William", minute 68, "… that's what the free call
