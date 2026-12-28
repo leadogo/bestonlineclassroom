@@ -6,7 +6,7 @@ import { scoreboardRegistrants } from "./ad-scoreboard-data.ts";
 import { scoreboard } from "./ad-scoreboard.ts";
 import { AILG_R, nextSession } from "./daily-schedule.ts";
 import { roomEvent } from "./events.ts";
-import { liveEventsEnabled, liveSession, saveAnswer, signupEvent } from "./live-events.ts";
+import { liveSession, saveAnswer, signupEvent } from "./live-events.ts";
 import { liveConsent, registerLive } from "./live-registration.ts";
 import { joinUrl, parseRegisterBody, replayUrl } from "./registrants.ts";
 import { zoned } from "./tz.ts";
@@ -67,10 +67,7 @@ test("public next session switches at 7:00 PM ET and skips gaps in the schedule"
   assert.equal(await liveSession(db, { by: "start", now: new Date(sessions.at(-1)!.starts_at) }), null);
 });
 
-test("the live gate is explicit and the recorded room retains its own schedule and URLs", () => {
-  assert.equal(liveEventsEnabled({}), false);
-  assert.equal(liveEventsEnabled({ live_events_enabled: "0" }), false);
-  assert.equal(liveEventsEnabled({ live_events_enabled: "1" }), true);
+test("the recorded room retains its own schedule and URLs", () => {
   for (const slug of ["ailg-l", "kai-live", "challenge"]) assert.equal(roomEvent({ slug }), false);
   assert.equal(roomEvent({ slug: "other", join_mode: "zoom" }), false);
   assert.equal(roomEvent({ slug: "ailg-r", join_mode: null }), true);
@@ -155,7 +152,7 @@ test("live registration ignores requested date, stores exact consent and reuses 
 test("the one-tap answer updates only the live seat and the last answer wins", async () => {
   let answer = "";
   const db = dbWith(async (url, init) => {
-    assert.equal(new URL(String(url)).pathname, "/rest/v1/rpc/save_live_answer");
+    assert.match(new URL(String(url)).pathname, /^\/rest\/v1\/rpc\/(?:kai_|challenge_)?save_live_answer$/);
     assert.equal(new URL(String(url)).search, "");
     const { p_token, p_want } = JSON.parse(String(init?.body));
     if (p_token !== "abcdefghjkmn") return Response.json(false);
@@ -338,14 +335,9 @@ test("picker still skips Vacation and returns the cached title after switching s
   } finally { delete process.env.live_directory_enabled; }
 });
 
-test("live signup switches are independent", () => {
-  for (const kai_live_enabled of [undefined, "0", "true", "1"]) {
-    const env = { kai_live_enabled };
-    assert.equal(signupEvent("challenge", { challenge_live_enabled: kai_live_enabled }), kai_live_enabled === "1" ? "challenge" : null);
-    assert.equal(signupEvent("ailg-l", env), "ailg-l");
-    assert.equal(signupEvent("kai-live", env), kai_live_enabled === "1" ? "kai-live" : null);
-    for (const slug of ["challenge", "ailg-r", "unknown", "constructor", null]) assert.equal(signupEvent(slug, env), null);
-  }
+test("only the three supported live slugs are accepted without configuration", () => {
+  for (const slug of ["ailg-l", "kai-live", "challenge"]) assert.equal(signupEvent(slug), slug);
+  for (const slug of ["ailg-r", "kai-r", "unknown", "constructor", null]) assert.equal(signupEvent(slug), null);
 });
 
 test("Katherine signup uses its own seat and Zoom occurrence without queuing AILG mail", async t => {
@@ -365,9 +357,6 @@ test("Katherine signup uses its own seat and Zoom occurrence without queuing AIL
   process.env = { ...before };
   t.after(() => { process.env = before; });
   delete process.env.kai_live_enabled;
-  assert.equal((await registerLive(db, parsed.input, consent, null)).status, 404);
-  assert.deepEqual(calls, []);
-  process.env.kai_live_enabled = "1";
   process.env.live_confirmation_enabled = "1";
   const zoom: ZoomClient = async row => {
     assert.equal(row.webinar, "81730470332");
@@ -383,13 +372,14 @@ test("Challenge prepares both Zoom occurrences and queues no confirmation", asyn
   const parsed = parseRegisterBody({ ...claim, event: "challenge" });
   assert.ok(parsed.ok);
   const before = process.env;
-  process.env = { ...before, kai_live_enabled: "0", challenge_live_enabled: "1", live_confirmation_enabled: "1" };
+  process.env = { ...before, live_confirmation_enabled: "1" };
   t.after(() => { process.env = before; });
   const db = dbWith(async (url, init) => {
     const name = new URL(String(url)).pathname.split("/").at(-1)!;
     if (name === "challenge_register_live") return Response.json([{ ...seatDetails, seat_id: "one", seat_token: "abcdefghjkm2",
       created: true, day2_id: "two", day2_created: true, day2_start: "2027-01-13T00:00Z", day2_end: "2027-01-13T02:00Z" }]);
     if (name === "claim_live_zoom") return Response.json([]);
+    if (name === "kai_claim_live_zoom") return Response.json([]);
     if (name === "challenge_claim_live_zoom") {
       const id = JSON.parse(String(init?.body)).p_id;
       return Response.json([{ ...claim, id, webinar: "85742914769", occurrence: id === "one" ? "1799712000000" : "1799798400000" }]);

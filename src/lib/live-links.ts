@@ -1,6 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { AILG_LIVE, CHALLENGE, KAI_LIVE, liveEventsEnabled, type LiveSlug } from "./live-events.ts";
-import { challengeLiveEnabled, kaiLiveEnabled } from "./switches.ts";
+import { AILG_LIVE, CHALLENGE, KAI_LIVE, type LiveSlug } from "./live-events.ts";
 import { tryZoom, validZoomUrl, type ZoomClient } from "./zoom-registration.ts";
 import { newToken, TOKEN_RE } from "./registrants.ts";
 import { isCrawlerAgent, isScannerAgent } from "./scanner.ts";
@@ -17,7 +16,7 @@ export function onJoinHost(headers: Pick<Headers, "get">) {
 }
 
 export function linkUnavailable(request: Request, code: string) {
-  if (!onJoinHost(request.headers) || !liveEventsEnabled() || !TOKEN_RE.test(code)) {
+  if (!onJoinHost(request.headers) || !TOKEN_RE.test(code)) {
     return new Response("Not Found", { status: 404, headers: privateHeaders });
   }
   const h = request.headers;
@@ -40,11 +39,11 @@ export async function linkSeat(db: SupabaseClient, code: string, zoom = false) {
   const lookup = (name: string) => db.rpc(name, { p_token: code, p_zoom: zoom }).maybeSingle<Seat>();
   let event: LiveSlug = AILG_LIVE;
   let result = await lookup("live_link");
-  if (!result.error && !result.data && kaiLiveEnabled()) {
+  if (!result.error && !result.data) {
     event = KAI_LIVE;
     result = await lookup("kai_live_link");
   }
-  if (!result.error && !result.data && challengeLiveEnabled()) {
+  if (!result.error && !result.data) {
     event = CHALLENGE;
     result = await lookup("challenge_live_link");
   }

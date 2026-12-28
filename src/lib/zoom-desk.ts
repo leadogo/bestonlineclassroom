@@ -26,21 +26,19 @@ function links(event: LiveSlug, env: Env) {
 
 export async function zoomDesk(db: SupabaseClient, event: LiveSlug, session: NonNullable<Awaited<ReturnType<typeof controlSession>>>, now: Date, env: Env) {
   const { bot, start, end, eventId, day } = session;
-  const enabled = env.kaitlyn_zoom_enabled === "1";
-  if (!enabled && !bot) return { present: null, links: [], posts: [] };
   const { data } = await db.from("live_sessions").select("kaitlyn_present,kaitlyn_checked_at,kaitlyn_stopped")
     .eq("event_id", eventId).eq("session_date", day).maybeSingle<State>();
   const posts = bot ? await pageAll<Post>((from, to) => db.from("kaitlyn_zoom_posts").select("message,posted_at")
     .eq("bot_id", bot).not("posted_at", "is", null).order("posted_at").order("key").range(from, to)).catch(() => null) : [];
   const recent = data?.kaitlyn_checked_at && +now - Date.parse(data.kaitlyn_checked_at) < 125_000;
-  const present = !enabled || +now < start - 600_000 || +now >= end ? null
+  const present = +now < start - 600_000 || +now >= end ? null
     : data?.kaitlyn_stopped ? false : recent ? data.kaitlyn_present : +now >= start ? false : null;
   return { present, posts, links: present && botReady(bot, env) ? links(event, env) : [] };
 }
 
 export async function postLink(db: SupabaseClient, role: string | undefined, event: string, date: string, key: string,
   message: string, env: Env = process.env, now = new Date(), send = fetch) {
-  if (!date || !canPreview(role, event, date, env)) return "Access denied.";
+  if (!date || !canPreview(role, event, date)) return "Access denied.";
   const session = await controlSession(db, date, now, event);
   if (!session?.bot || !inWindow(session, now)) return "Kaitlyn is unavailable.";
   const desk = await zoomDesk(db, event, session, now, env);

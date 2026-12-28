@@ -1,4 +1,4 @@
-import { AILG_LIVE, CHALLENGE, KAI_LIVE, liveEventsEnabled, liveJoinUrl, liveOff, liveSession, signupEvent } from "@/lib/live-events";
+import { AILG_LIVE, CHALLENGE, KAI_LIVE, liveJoinUrl, liveSession, signupEvent } from "@/lib/live-events";
 import { roomEvent } from "@/lib/events";
 import { bearerOk } from "@/lib/purchases";
 import { db } from "@/lib/db";
@@ -25,12 +25,11 @@ export async function GET(request: Request) {
     ? await base().eq("token", token).maybeSingle()
     : await base().eq("site_registration_id", rid.toLowerCase()).order("created_at", { ascending: false }).limit(1).maybeSingle();
   // A repeat opt-in can have a new site ID but still owns the original live seat.
-  if (!reg.error && !reg.data && !TOKEN_RE.test(token) && liveEventsEnabled()) {
+  if (!reg.error && !reg.data && !TOKEN_RE.test(token)) {
     const alias = await db().from("live_registration_aliases").select("registrant_id").eq("site_registration_id", rid.toLowerCase()).maybeSingle();
     if (alias.data) {
       const seat = base().eq("id", alias.data.registrant_id);
-      const allowed = [AILG_LIVE, KAI_LIVE, CHALLENGE].filter(slug => signupEvent(slug));
-      reg = await (allowed.length > 1 ? seat.in("event.slug", allowed) : seat.eq("event.slug", AILG_LIVE)).maybeSingle();
+      reg = await seat.in("event.slug", [AILG_LIVE, KAI_LIVE, CHALLENGE]).maybeSingle();
       if (reg.data) reg.data.site_registration_id = rid.toLowerCase();
     }
   }
@@ -40,7 +39,6 @@ export async function GET(request: Request) {
   const slug = signupEvent(event.slug);
   if (!slug && !roomEvent(event)) return Response.json({ error: "Not found" }, { status: 404 });
   if (slug) {
-    if (!liveEventsEnabled()) return liveOff();
     const session = await liveSession(db(), { event: slug, date: reg.data.session_date }).catch(() => null);
     if (!session) return Response.json({ error: "Not found" }, { status: 404 });
     const { title, short_name, session_start_iso } = session.details;

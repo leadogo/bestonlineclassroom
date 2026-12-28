@@ -41,9 +41,11 @@ const fixture = http.createServer(async (req, res) => {
       assert.equal(JSON.parse(body).p_date, seat.session_date);
       return send([pair]);
     case "challenge_live_link":
+      if (JSON.parse(body).p_token === path.slice(1)) return send([]);
       assert.equal(JSON.parse(body).p_token, challengePath.slice(1));
       return send([{ ...pair, destination: JSON.parse(body).p_zoom ? destination : null }]);
     case "kai_live_link":
+      if (JSON.parse(body).p_token === path.slice(1)) return send([]);
       if (JSON.parse(body).p_token === challengePath.slice(1)) return send([]);
       assert.equal(JSON.parse(body).p_token, kaiPath.slice(1));
       return send([{ ...kaiSeat, destination: JSON.parse(body).p_zoom ? destination : null }]);
@@ -74,12 +76,12 @@ const fixture = http.createServer(async (req, res) => {
   }
 });
 
-async function run(enabled, kaiOn = false) {
-  const port = 3197;
+async function run(checkPair = false) {
+  const port = Number(process.env.LINKS_TEST_PORT || 3197);
   const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], {
     env: { PATH: process.env.PATH, NEXT_TELEMETRY_DISABLED: "1", POSTMARK_SERVER_TOKEN: "", REGISTER_SECRET: "fixture",
       SUPABASE_URL: "http://127.0.0.1:" + fixture.address().port, SUPABASE_SERVICE_ROLE_KEY: "fixture",
-      challenge_live_enabled: kaiOn ? "1" : "0", kai_live_enabled: kaiOn ? "1" : "0", live_events_enabled: enabled ? "1" : "0" }, stdio: "ignore",
+      }, stdio: "ignore",
   });
   const exited = once(child, "exit");
   async function call(url, headers = {}, method = "GET", body) {
@@ -106,15 +108,7 @@ async function run(enabled, kaiOn = false) {
     assert.equal((await call(path, { host: "bestonlineclassroom.com" })).status, 404);
     assert.equal((await call("/admin")).status, 404);
     const calendar = "/calendar" + path;
-    if (!enabled) {
-      assert.equal((await call(calendar)).status, 404);
-      assert.equal((await call(calendar + "/apple")).status, 404);
-      assert.equal((await call(path)).status, 404);
-      assert.equal((await recover("fixture@example.invalid")).status, 404);
-      assert.equal(lookups + limits, 0);
-      return;
-    }
-    if (kaiOn) {
+    if (checkPair) {
       assert.equal((await call(challengePath)).location, destination);
       const file = await call("/calendar" + challengePath + "/ics");
       assert.match(file.headers["content-disposition"], /challenge.ics/);
@@ -143,7 +137,7 @@ async function run(enabled, kaiOn = false) {
       return;
     }
     const home = await call("/");
-    assert.match(home.html, /Email my link/);
+    assert.doesNotMatch(home.html, /Email my link|action="\/recover"/);
     assert.match(home.html, /name="robots" content="noindex, nofollow"/);
     for (const res of [await call(path, {}, "HEAD"), await call(path, { "user-agent": "Slackbot" }),
       await call(path, { "sec-purpose": "prefetch" })]) {
@@ -228,14 +222,9 @@ async function run(enabled, kaiOn = false) {
     assert.equal((await recover("fixture@example.invalid", "https://other.invalid")).status, 404);
     for (const address of ["fixture@example.invalid", "nobody@example.invalid"]) {
       const res = await recover(address);
-      assert.equal(res.status, 303);
-      assert.equal(res.location, origin + "/?state=sent");
+      assert.equal(res.status, 404);
     }
-    for (let i = 0; i < 50 && limits !== 2; i++) await delay(50);
-    assert.equal(limits, 2);
-    for (const url of [kaiPath, "/calendar" + kaiPath, challengePath, "/calendar" + challengePath]) {
-      assert.equal((await call(url)).location, origin + "/?state=invalid");
-    }
+    assert.equal(limits, 0);
   } finally {
     child.kill();
     await exited;
@@ -244,9 +233,8 @@ async function run(enabled, kaiOn = false) {
 fixture.listen(0, "127.0.0.1");
 await once(fixture, "listening");
 try {
-  await run(false);
+  await run();
   await run(true);
-  await run(true, true);
   console.log("Join host, personal redirects, private tap counts and recovery passed");
 } finally {
   fixture.close();

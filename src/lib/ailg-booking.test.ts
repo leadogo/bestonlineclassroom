@@ -1,17 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bookingUrl, livePagesEnabled } from "./ailg-booking.ts";
+import { bookingUrl } from "./ailg-booking.ts";
 import { confirmation, confirmationUrl } from "./ailg-confirmation.ts";
 import { ctaHref } from "./cta.ts";
 import { joinUrl } from "./registrants.ts";
-
-test("only an explicit server opt-in enables iClosed", () => {
-  for (const value of [undefined, "", "0", "off", "true", " 1", "1 "]) {
-    assert.equal(livePagesEnabled({ AILGL_PAGES_ENABLED: value }), false);
-  }
-  assert.equal(livePagesEnabled({ get AILGL_PAGES_ENABLED(): string { throw Error("unavailable"); } }), false);
-  assert.equal(livePagesEnabled({ AILGL_PAGES_ENABLED: "1" }), true);
-});
 
 test("the live event is fixed and only booking attribution passes through", () => {
   const event = "https://app.iclosed.io/e/leadogo/book-more-showings-ai-private-community-access";

@@ -10,8 +10,8 @@ const at = (seconds: number) => new Date(Date.parse("2027-01-07T00:00Z") + secon
 const bot = "11111111-2222-3333-4444-555555555555";
 const checkout = "https://checkout.example.invalid/katherine?src=live";
 const paused = {
-  live_events_enabled: "1", live_control_enabled: "1", kai_control_enabled: "1",
-  live_sends_enabled: "1", zoom_attendance_enabled: "1", kaitlyn_zoom_enabled: "1",
+
+  live_sends_enabled: "1",
   KAI_CHECKOUT_URL: checkout, RECALL_API_KEY: "fixture", AILG_L_PITCH_TAG: "ailg-l_pitch",
   AILG_L_REJOIN_TAG: "ailg-l_resend_join", live_rejoin_enabled: "1",
 };
@@ -84,10 +84,9 @@ function fixture() {
 }
 
 test("Katherine admin gate, selected room, exact time window and eligible audience", async () => {
-  assert.ok(canPreview("admin", "kai-live", undefined, paused));
-  assert.ok(!canPreview("moderator", "kai-live", day, paused));
-  assert.ok(!canPreview("admin", "challenge", day, paused));
-  assert.ok(!canPreview("admin", "kai-live", day, { ...paused, kai_control_enabled: undefined }));
+  assert.ok(canPreview("admin", "kai-live", undefined));
+  assert.ok(!canPreview("moderator", "kai-live", day));
+  assert.ok(canPreview("admin", "challenge", day));
   const f = fixture();
   for (const second of [-1801, 10801]) assert.equal((await f.read(paused, second))?.view.feed, "outside");
   for (const second of [-1800, 10800]) assert.equal((await f.read(paused, second))?.view.feed, "zoom");
@@ -102,8 +101,7 @@ test("Katherine admin gate, selected room, exact time window and eligible audien
 test("missing checkout, disabled switches, changed checkout, expired window or no confirmation never claim", async () => {
   const f = fixture();
   const key = (await f.read())!.view.keys!.booking;
-  for (const name of ["live_control_enabled", "live_events_enabled", "kai_control_enabled", "live_sends_enabled",
-    "zoom_attendance_enabled", "kaitlyn_zoom_enabled", "RECALL_API_KEY"]) {
+  for (const name of ["live_sends_enabled", "RECALL_API_KEY"]) {
     await f.press(key, { ...paused, [name]: "" });
   }
   for (const value of [undefined, "http://example.invalid", "https://join.bookmoreshowings.com/book/ailg-live"]) {

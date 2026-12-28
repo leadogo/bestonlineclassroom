@@ -5,9 +5,9 @@ import { loadControl, canPreview, type Confirmation, type Operation, type Result
 import { runPress, kaitlyn, tagSender } from "./live-dispatch.ts";
 import { pollDelay, pollRoom } from "./live-control-poll.ts";
 
-const env = { live_events_enabled: "1", live_control_enabled: "1", zoom_attendance_enabled: "1" };
+const env = {};
 const configured = {
-  ...env, live_sends_enabled: "1", live_rejoin_enabled: "1", kaitlyn_zoom_enabled: "1",
+  ...env, live_sends_enabled: "1", live_rejoin_enabled: "1",
   ACTIVECAMPAIGN_API_KEY: "fixture", ACTIVECAMPAIGN_API_URL: "https://fixture.invalid",
   AILG_L_PITCH_TAG: "ailg-l_pitch", AILG_L_REJOIN_TAG: "ailg-l_resend_join", RECALL_API_KEY: "fixture",
 };
@@ -85,15 +85,12 @@ function fixture(events: ReturnType<typeof visit>[] | null, sessions: unknown[] 
   return { read, db, requests, clock, history, jobs, sent, bot, provider, press };
 }
 
-test("room preview requires both switches, trusted admin, AILG Live and one valid date", () => {
-  for (const role of [undefined, "moderator"]) assert.equal(canPreview(role, "ailg-l", date, env), false);
-  for (const flags of [{}, { ...env, live_control_enabled: "0" }, { ...env, live_events_enabled: "0" }]) {
-    assert.equal(canPreview("admin", "ailg-l", date, flags), false);
-  }
-  for (const day of [null, "", [date], "2027-02-30", "not a date"]) assert.equal(canPreview("admin", "ailg-l", day, env), false);
-  assert.equal(canPreview("admin", "ailg-r", date, env), false);
-  assert.equal(canPreview("admin", "ailg-l", date, env), true);
-  assert.equal(canPreview("admin", "ailg-l", undefined, env), true);
+test("room preview requires a trusted admin, live event and one valid date", () => {
+  for (const role of [undefined, "moderator"]) assert.equal(canPreview(role, "ailg-l", date), false);
+  for (const day of [null, "", [date], "2027-02-30", "not a date"]) assert.equal(canPreview("admin", "ailg-l", day), false);
+  assert.equal(canPreview("admin", "ailg-r", date), false);
+  assert.equal(canPreview("admin", "ailg-l", date), true);
+  assert.equal(canPreview("admin", "ailg-l", undefined), true);
 });
 
 test("060 works with the directory writer off, 067 skips Vacation and uses Zoom times with a scheduled fallback", async () => {
@@ -166,7 +163,7 @@ test("no deliveries is unconfirmed, observed empty is zero, neither uses clicks"
   assert.ok([...waiting.requests, ...empty.requests].every(r => r.table !== "link_clicks"));
 });
 
-test("feed failure or OFF uses unique human Zoom clicks for booking only, respecting STOP, consent and blocks", async () => {
+test("feed failure with either legacy value uses unique human Zoom clicks for booking only, respecting STOP, consent and blocks", async () => {
   for (const flag of ["0", "1"]) {
     const { read, requests } = fixture(null);
     const view = await read(300, { ...env, zoom_attendance_enabled: flag });
@@ -174,7 +171,7 @@ test("feed failure or OFF uses unique human Zoom clicks for booking only, respec
     assert.equal(view?.booking, 2);
     assert.equal(view?.room, null);
     assert.equal(view?.noShows, null);
-    assert.equal(requests.some(r => r.table === "live_attendance_events"), flag === "1");
+    assert.equal(requests.some(r => r.table === "live_attendance_events"), true);
     const q = requests.find(r => r.table === "link_clicks")!.q;
     assert.deepEqual(["event_id", "session_date", "path", "outcome", "bot"].map(k => q.get(k)),
       ["eq.live", "eq." + date, "eq.zoom", "eq.live", "eq.false"]);
@@ -232,7 +229,7 @@ test("cancel, OFF, moderator and wrong window never reserve", async () => {
   const f = fixture(room);
   const key = (await f.read())!.keys!.booking;
   await f.press("booking", null);
-  for (const flag of Object.keys(env).concat("live_sends_enabled")) await f.press("booking", key, 300, { [flag]: "0" });
+  await f.press("booking", key, 300, { live_sends_enabled: "0" });
   await f.press("booking", key, 300, {}, "moderator");
   for (const time of [-1801, 10801]) await f.press("booking", key, time);
   assert.equal(f.history.length, 0);
@@ -277,7 +274,7 @@ test("Remove Kaitlyn runs immediately and independently of attendance, STOP and 
   const f = fixture(null);
   await f.press("remove", null, 300, { RECALL_API_KEY: "" });
   assert.deepEqual(f.bot, []);
-  await f.press("remove", null, 300, { kaitlyn_zoom_enabled: "0", live_sends_enabled: "0", zoom_attendance_enabled: "0", ACTIVECAMPAIGN_API_KEY: "" });
+  await f.press("remove", null, 300, { live_sends_enabled: "0", ACTIVECAMPAIGN_API_KEY: "" });
   assert.deepEqual(f.bot, [true]);
   assert.equal(f.history[0].chat, "removed");
   assert.equal(f.jobs.length, 0);
@@ -287,7 +284,7 @@ test("Remove Kaitlyn runs immediately and independently of attendance, STOP and 
 test("only the assigned bot gets the chat link or leave request", async () => {
   const id = "11111111-2222-3333-4444-555555555555";
   const { db } = fixture(null);
-  const fake = { kaitlyn_zoom_enabled: "1", RECALL_API_KEY: "fixture" };
+  const fake = { RECALL_API_KEY: "fixture" };
   const calls: string[] = [];
   const send: typeof fetch = async (input, init) => {
     calls.push(String(input));
@@ -295,7 +292,7 @@ test("only the assigned bot gets the chat link or leave request", async () => {
     if (init?.body) assert.match(JSON.parse(String(init.body)).message, /book\/ailg-live\?utm_content=chat/);
     return new Response(null);
   };
-  assert.equal(await kaitlyn(id, false, {}, db, "ailg-l", send), "off");
+  assert.equal(await kaitlyn(id, false, {}, db, "ailg-l", send), "failed");
   assert.equal(await kaitlyn(null, false, fake, db, "ailg-l", send), "failed");
   assert.equal(await kaitlyn(id, false, fake, db, "ailg-l", send), "posted");
   assert.equal(await kaitlyn(id, true, fake, db, "ailg-l", send), "removed");

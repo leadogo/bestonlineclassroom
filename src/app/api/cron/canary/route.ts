@@ -1,4 +1,4 @@
-import { scheduledRoomEvent } from "@/lib/events";
+import { roomEvent } from "@/lib/events";
 import { db } from "@/lib/db";
 import type { EventRow } from "@/lib/events";
 import { fourZones, localDate, scheduleOf, sessionFor } from "@/lib/daily-schedule";
@@ -87,7 +87,7 @@ export async function GET(request: Request) {
   const { data: events } = await db().from("events").select("*");
   const report: Array<{ event: string; runs: boolean; checks: CanaryCheck[] }> = [];
   for (const e of ((events ?? []) as EventRow[]).filter((x) => !x.slug.startsWith("test"))) {
-    if (!scheduledRoomEvent(e)) continue;
+    if (!roomEvent(e)) continue;
     const schedule = scheduleOf(e);
     const session = sessionFor(schedule, localDate(schedule, now));
     if (!session || session.end.getTime() < now.getTime()) {

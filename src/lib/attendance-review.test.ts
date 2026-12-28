@@ -113,11 +113,9 @@ function fixture() {
   return state;
 }
 
-test("OFF or unauthorized performs no I/O", async () => {
+test("unauthorized performs no I/O", async () => {
   const state = fixture();
   assert.equal((await call("wrong")).status, 401);
-  delete process.env.zoom_attendance_enabled;
-  assert.deepEqual(await (await call()).json(), { skipped: "attendance off" });
   assert.deepEqual(state.requests, []);
 });
 

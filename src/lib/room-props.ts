@@ -1,7 +1,7 @@
 // Everything the room page hands the browser, computed once on the server: the state and the instants (so the
 // phone's clock never decides the offset), the video, the finished CTA link, the names for the people panel.
 // A preview (`?at=<seconds>` with `key=<PREVIEW_KEY>` or a signed-in team member) forces the live state there.
-import { forcedPreview, KAI_R, recordedOff } from "./recorded-events.ts";
+import { forcedPreview, KAI_R } from "./recorded-events.ts";
 import { fourZones, isBlackoutNow, nextSession, roomState, scheduleOf, type Session } from "./daily-schedule.ts";
 import { ctaHref } from "./cta.ts";
 import type { EventRow } from "./events.ts";
@@ -50,7 +50,6 @@ export function buildRoom(event: EventRow, r: Registrant, sp: Record<string, str
   const schedule = scheduleOf(event);
   const seconds = event.video_seconds ?? 0;
   const preview = forcedPreview(one("at"), one("key"), Boolean(opts.team));
-  if (!preview && recordedOff(event)) return { kind: "ended", to: event.end_url };
 
   // Holiday blackout is keyed on today's Eastern date and runs before rejoin, so a visit never rewrites session_date.
   if (isBlackoutNow(now)) return { kind: "holiday", next: nextSession(schedule, now) };

@@ -1,23 +1,22 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { db } from "@/lib/db";
-import { AILG_LIVE, CHALLENGE, KAI_LIVE, liveConfig, liveEventsEnabled, liveSession, signupEvent } from "@/lib/live-events";
+import { AILG_LIVE, CHALLENGE, KAI_LIVE, liveConfig, liveSession, signupEvent } from "@/lib/live-events";
 import { nextSessionNote, onJoinHost } from "@/lib/live-links";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 const messages = {
-  sent: ["Check your inbox", "If you have a seat, we’ll email your private link. Check your spam folder too."],
   ended: ["This session has ended", "You can register for the next training below."],
-  invalid: ["Find your join link", "This link didn’t work. Enter the email you used to sign up."],
+  invalid: ["Find your join link", "This link didn’t work. Try your original link or open your calendar invite."],
   next: ["Your next session", "Next date coming soon."],
   pending: ["You’re in", "Your link will be ready shortly. Please open your original link again later."],
   unavailable: ["We couldn’t open your link", "Try your original link again in a minute."],
-  lookup: ["Find your join link", "Enter the email you used to sign up. We’ll send your private link to that inbox."],
+  lookup: ["Find your join link", "Use the private link you saved when you signed up or open your calendar invite."],
 };
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ state?: string; event?: string }> }) {
-  if (!onJoinHost(await headers()) || !liveEventsEnabled()) {
+  if (!onJoinHost(await headers())) {
     return (
       <main className="flex min-h-screen items-center justify-center p-6">
         <p className="text-sm text-slate-400">Your session link is in your email and calendar invite.</p>
@@ -45,15 +44,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
         <div className="grid gap-5 p-6 sm:p-8">
           <p className="text-lg text-[#33475b]">{early ?? note}</p>
           {state === "ended" && <p className="font-bold">{date ? `Next session · ${date} ET` : "Next date coming soon"}</p>}
-          {(state === "lookup" || state === "invalid") && (
-            <form action="/recover" method="post" className="grid gap-4">
-              <label className="font-bold">Email address
-                <input type="email" required maxLength={254} name="email" autoComplete="email"
-                  className="mt-1 min-h-12 w-full rounded-lg border border-slate-400 px-3 font-normal focus:outline-2 focus:outline-[#357ebb]" />
-              </label>
-              <button className="min-h-13 cursor-pointer rounded-xl border-b-4 border-green-700 bg-green-400 font-bold">Email my link</button>
-            </form>
-          )}
           {!early && <a href={"https://thefuturerealestateagent.com" + liveConfig[event].signup} className="inline-flex min-h-11 items-center justify-center font-bold text-[#215f94] underline underline-offset-4">
             Sign up for the training
           </a>}

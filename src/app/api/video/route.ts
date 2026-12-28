@@ -1,4 +1,4 @@
-import { forcedPreview, hasReplay, recordedOff } from "@/lib/recorded-events";
+import { forcedPreview, hasReplay } from "@/lib/recorded-events";
 import { roomEvent } from "@/lib/events";
 import { registrantByToken } from "@/lib/attendees";
 import { getTeamMember } from "@/lib/auth";
@@ -23,7 +23,7 @@ export async function GET(request: Request) {
     // Omitting kind must not turn the live endpoint into an on-demand replay.
     const at = q.get("at") ?? "";
     const preview = at && forcedPreview(at, request.headers.get("x-preview-key") ?? "", Boolean(await getTeamMember().catch(() => null)));
-    if (r.blocked_at || (!preview && (recordedOff(r.event) || roomState(scheduleOf(r.event), new Date(), r.session_date).state !== "live"))) {
+    if (r.blocked_at || (!preview && roomState(scheduleOf(r.event), new Date(), r.session_date).state !== "live")) {
       return Response.json({ error: "Unavailable" }, { status: 403 });
     }
   }

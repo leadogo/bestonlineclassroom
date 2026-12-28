@@ -4,14 +4,6 @@ import { TOKEN_RE, UUID_RE } from "./registrants.ts";
 // Single approved event. Neither the origin nor the path comes from request data.
 const event = "https://app.iclosed.io/e/leadogo/book-more-showings-ai-private-community-access";
 
-export function livePagesEnabled(env: Record<string, string | undefined> = process.env) {
-  try {
-    return env.AILGL_PAGES_ENABLED === "1";
-  } catch {
-    return false;
-  }
-}
-
 type Params = Record<string, string | string[] | undefined>;
 
 export function bookingUrl({ utm_campaign, utm_content, rid, token }: Params) {

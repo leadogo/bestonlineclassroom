@@ -78,7 +78,7 @@ test("reject incomplete or duplicate snapshots", () => {
 });
 
 const env = {
-  live_directory_enabled: "1", DIRECTORY_SHEET_ID: "fixture", DIRECTORY_CLIENT_ID: "fixture",
+  DIRECTORY_SHEET_ID: "fixture", DIRECTORY_CLIENT_ID: "fixture",
   DIRECTORY_REFRESH_TOKEN: "fixture", DIRECTORY_CLIENT_SECRET: "fixture",
   ZOOM_ACCOUNT_ID: "fixture", ZOOM_CLIENT_ID: "fixture", ZOOM_CLIENT_SECRET: "fixture",
 };
@@ -144,11 +144,9 @@ function fixture(now = Date.parse("2026-12-28")) {
 process.env.BMS_OPS_URL = "https://bridge.invalid";
 process.env.LARRY_BRIDGE_SECRET = "fixture";
 
-test("disabled by default, then read-only Sheets and Zoom → 114 verified cache rows", async t => {
+test("read-only Sheets and Zoom → 114 verified cache rows", async t => {
   const { f, send, run } = fixture();
   t.mock.method(globalThis, "fetch", send);
-  await run({ ...env, live_directory_enabled: "" });
-  assert.equal(f.calls, 0);
   f.config[1][9] = "";
   f.config[2][9] = "42";
   assert.deepEqual(await run(), { ok: true, updated: 114, skipped: [], drift: [] });

@@ -7,7 +7,6 @@ export async function GET(request: Request) {
   if (!bearerOk(request.headers.get("authorization"), process.env.CRON_SECRET ?? "")) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (process.env.zoom_attendance_enabled !== "1") return Response.json({ skipped: "attendance off" });
   try {
     return Response.json(await runAttendanceReview());
   } catch {

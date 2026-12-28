@@ -1,5 +1,5 @@
 import { db, pageAll } from "./db.ts";
-import { AILG_LIVE, CHALLENGE, KAI_LIVE, liveEventsEnabled } from "./live-events.ts";
+import { AILG_LIVE, CHALLENGE, KAI_LIVE } from "./live-events.ts";
 import { recall, type Env } from "./recall.ts";
 import { CHAT_CHANNEL, postNotice } from "./slack.ts";
 
@@ -12,7 +12,6 @@ type Room = {
 };
 
 export async function runZoomBots(env: Env = process.env, connect = db, send = fetch, notify = postNotice, now = Date.now()) {
-  if (!liveEventsEnabled(env) || env.kaitlyn_zoom_enabled !== "1") return 0;
   const store = connect();
   const until = new Date(now + 600_000), at = new Date(now).toISOString();
   const rows = await pageAll<Room>((from, to) => store.from("live_sessions")

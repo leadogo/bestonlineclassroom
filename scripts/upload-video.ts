@@ -5,7 +5,7 @@ import { closeSync, createReadStream, fstatSync, openSync, readFileSync, readSyn
 import { parseArgs } from "node:util";
 import { put } from "@vercel/blob";
 import { db } from "../src/lib/db.ts";
-import { AILG_LIVE, liveEventsEnabled } from "../src/lib/live-events.ts";
+import { AILG_LIVE } from "../src/lib/live-events.ts";
 import { parseVtt } from "../src/lib/captions.ts";
 import { mp4Info } from "../src/lib/mp4.ts";
 
@@ -14,8 +14,8 @@ if (!values.file) throw new Error("--file <mp4> is required");
 // Live kit buyers keep their own occurrence. Require the exact date before touching storage.
 const date = values["session-date"];
 if (values.event === AILG_LIVE) {
-  if (!liveEventsEnabled() || !date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw new Error("AILG Live needs live events enabled and --session-date YYYY-MM-DD");
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new Error("AILG Live needs --session-date YYYY-MM-DD");
   }
 } else if (date !== undefined) {
   throw new Error("--session-date requires --event ailg-l");

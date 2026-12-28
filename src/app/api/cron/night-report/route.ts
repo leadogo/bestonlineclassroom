@@ -1,4 +1,4 @@
-import { scheduledRoomEvent } from "@/lib/events";
+import { roomEvent } from "@/lib/events";
 import { localDate, scheduleOf, sessionFor } from "@/lib/daily-schedule";
 import { db, pageAll } from "@/lib/db";
 import { isScannerAgent } from "@/lib/scanner";
@@ -25,7 +25,7 @@ export async function GET(request: Request) {
   const { data: events } = await db().from("events").select("*");
   const report: Array<{ event: string; due: boolean; text: string | null }> = [];
   for (const e of events ?? []) {
-    if (!scheduledRoomEvent(e)) continue;
+    if (!roomEvent(e)) continue;
     if (e.slug.startsWith("test")) continue;
     const schedule = scheduleOf(e);
     const today = localDate(schedule, now);

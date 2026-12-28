@@ -1,4 +1,4 @@
-import { LIVE_SLUG_FILTER, roomEvent, scheduledRoomEvent } from "@/lib/events";
+import { LIVE_SLUG_FILTER, roomEvent } from "@/lib/events";
 import { notFound, redirect } from "next/navigation";
 import { tellWallHit, walledDevice } from "@/lib/client-wall";
 import { after } from "next/server";
@@ -41,7 +41,7 @@ export default async function JoinPage({ params, searchParams }: { params: Promi
     // rather than a wall. Garbage in the address still gets the page below.
     if (TOKEN_RE.test(token)) {
       const { data } = await db().from("events").select("slug, timezone, start_time, video_seconds, days").not("slug", "in", LIVE_SLUG_FILTER);
-      const target = pickRunningOrNext((data ?? []).filter(scheduledRoomEvent) as Array<{ slug: string; timezone: string; start_time: string; video_seconds: number | null; days: number[] }>);
+      const target = pickRunningOrNext((data ?? []).filter(roomEvent) as Array<{ slug: string; timezone: string; start_time: string; video_seconds: number | null; days: number[] }>);
       if (target) redirect(`/w/${target.slug}?src=oldlink`);
     }
     return (

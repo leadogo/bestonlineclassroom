@@ -125,7 +125,6 @@ async function alert(db: SupabaseClient, issue: string, note: string | null) {
 }
 
 export async function syncDirectory(db: SupabaseClient, env: Env = process.env, send = fetch, now = Date.now()) {
-  if (env.live_directory_enabled !== "1") return { ok: true, skipped: "directory off" };
   const signal = AbortSignal.timeout(35_000);
   let stage = "Sheets";
   try {

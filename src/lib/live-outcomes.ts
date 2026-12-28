@@ -89,7 +89,6 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
       // These funnels must never fall through to the legacy pitch writer,
       // including when collection is OFF or a review is missing.
       const reviewed = reviewedFunnels.includes(event.slug);
-      if (reviewed && process.env.zoom_attendance_enabled !== "1") continue;
       const seats = await pageAll<Seat>((from, to) => db().from("registrants")
         .select("id, email, first_name, zoom_registrant_id, outcome_tags(tag)")
         .eq("event_id", session.event_id).eq("session_date", session_date).is("blocked_at", null).neq("source", "test").not("email", "is", null)

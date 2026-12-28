@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { pageAll } from "./db.ts";
-import { AILG_LIVE, CHALLENGE, KAI_LIVE, liveEventsEnabled, type LiveSlug } from "./live-events.ts";
+import { AILG_LIVE, CHALLENGE, KAI_LIVE, type LiveSlug } from "./live-events.ts";
 import { controlPitch, joinField, pitchTag } from "./live-pitch.ts";
-import { kaiControlEnabled } from "./switches.ts";
 import { recallReady } from "./recall.ts";
 import { UUID_RE } from "./registrants.ts";
 import { toE164 } from "./sms-opt-out.ts";
@@ -21,17 +20,15 @@ type Occurrence = {
   kaitlyn_bot_id: string | null; status?: string; zoom_starts_at?: string | null; zoom_ends_at?: string | null;
 };
 
-export function canRemove(role: string | undefined, event: string, date: unknown, env: Env = process.env): event is LiveSlug {
-  if (role !== "admin" || !liveEventsEnabled(env) || env.live_control_enabled !== "1") return false;
-  if (event !== AILG_LIVE && !(event === CHALLENGE && env.challenge_live_enabled === "1") && !(event === KAI_LIVE && kaiControlEnabled(env))) return false;
+export function canRemove(role: string | undefined, event: string, date: unknown): event is LiveSlug {
+  if (role !== "admin") return false;
+  if (event !== AILG_LIVE && event !== CHALLENGE && event !== KAI_LIVE) return false;
   if (date === undefined) return true;
   return typeof date === "string" && /^\d{4}-\d\d-\d\d$/.test(date) && Number.isFinite(Date.parse(date))
     && new Date(date).toISOString().slice(0, 10) === date;
 }
 
-export function canPreview(role: string | undefined, event: string, date: unknown, env: Env = process.env): event is LiveSlug {
-  return canRemove(role, event, date, env) && (event !== CHALLENGE || env.kaitlyn_zoom_enabled === "1");
-}
+export const canPreview = canRemove;
 
 // The desk follows Zoom even when the advertised time moves. Keep the session
 // available through end + 60 minutes, including when opening the undated URL.
@@ -95,13 +92,12 @@ export function trigger(action: Send, env: Env, event: LiveSlug = AILG_LIVE) {
   return tag && /^ailg-l_[a-z0-9_-]+$/.test(tag) && !["ailg-l_pitch", "ailg-l_registered"].includes(tag) ? tag : null;
 }
 
-export function botReady(bot: string | null, env: Env, remove = false) {
-  return !!bot && UUID_RE.test(bot) && recallReady(env, remove);
+export function botReady(bot: string | null, env: Env) {
+  return !!bot && UUID_RE.test(bot) && recallReady(env);
 }
 
 export async function loadControl(db: SupabaseClient, date: string | undefined, optOuts: () => Promise<Set<string>>,
   now = new Date(), env: Env = process.env, event: LiveSlug = AILG_LIVE) {
-  if (event === KAI_LIVE && !kaiControlEnabled(env)) return null;
   const session = await controlSession(db, date, now, event);
   if (!session) return null;
   const { eventId, day, start, end } = session;
@@ -116,14 +112,14 @@ export async function loadControl(db: SupabaseClient, date: string | undefined, 
   const pitch = controlPitch(event, env);
   const bot = botReady(session.bot, env);
   // A failed create must not disable an otherwise configured AILG audience send.
-  const failedJoin = event === AILG_LIVE && !pitch.chatOnly && !session.bot && env.kaitlyn_zoom_enabled === "1"
+  const failedJoin = event === AILG_LIVE && !pitch.chatOnly && !session.bot
     && (await db.from("live_sessions").select("kaitlyn_present").eq("event_id", eventId)
       .eq("session_date", day).maybeSingle()).data?.kaitlyn_present === false;
   const ac = !!env.ACTIVECAMPAIGN_API_URL && !!env.ACTIVECAMPAIGN_API_KEY;
   const base = {
     date: day, start, end, checked: +now, history,
-    sends: env.live_sends_enabled === "1" && env.zoom_attendance_enabled === "1",
-    bot: botReady(session.bot, env, true),
+    sends: env.live_sends_enabled === "1",
+    bot,
     disabled: {
       booking: !pitch.link ? "checkout page not set"
         : pitch.chatOnly && history.some(p => p.action === "booking") ? "Chat post already requested."
@@ -138,10 +134,10 @@ export async function loadControl(db: SupabaseClient, date: string | undefined, 
   if (event === CHALLENGE) return { session, targets, view: { ...base, ...empty, sends: false, feed: inWindow(session, now) ? "zoom" as const : "outside" as const } };
   if (!inWindow(session, now)) return { session, targets, view: { ...base, ...empty, feed: "outside" as const } };
 
-  const feed = env.zoom_attendance_enabled === "1" ? await attendance(db, eventId, day).catch(() => {
+  const feed = await attendance(db, eventId, day).catch(() => {
     console.error("[live-control] 068 attendance read failed", { eventId, day });
     return null;
-  }) : null;
+  });
   if (feed && !feed.lastDelivery) return { session, targets, view: { ...base, ...empty, feed: "waiting" as const } };
   if (pitch.chatOnly && !feed) base.disabled.booking ??= "Waiting for Zoom attendance.";
   const status = feed

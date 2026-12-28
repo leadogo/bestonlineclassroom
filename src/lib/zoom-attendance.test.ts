@@ -29,7 +29,7 @@ function read(event = "ailg-l", date = "2027-01-05", token = "read-fixture") {
 
 const writes: Record<string, unknown>[] = [];
 beforeEach(() => {
-  Object.assign(process.env, { zoom_attendance_enabled: "1", ZOOM_ACCOUNT_ID: "fixture",
+  Object.assign(process.env, { ZOOM_ACCOUNT_ID: "fixture",
     ZOOM_WEBHOOK_SECRET: secret, REGISTER_SECRET: "read-fixture" });
   writes.length = 0;
   globalThis.fetch = async (input, init) => {
@@ -39,11 +39,7 @@ beforeEach(() => {
   };
 });
 
-test("both routes default OFF and missing credentials fail closed", async () => {
-  delete process.env.zoom_attendance_enabled;
-  assert.equal((await POST(signed(joined))).status, 404);
-  assert.equal((await read()).status, 404);
-  process.env.zoom_attendance_enabled = "1";
+test("both routes fail closed without credentials", async () => {
   delete process.env.ZOOM_WEBHOOK_SECRET;
   delete process.env.REGISTER_SECRET;
   assert.equal((await POST(signed(joined))).status, 503);

@@ -8,8 +8,8 @@ import { postLink } from "./zoom-desk.ts";
 import { kaitlyn, runPress } from "./live-dispatch.ts";
 
 const now = Date.now(), day = "2027-01-05", bot = "11111111-2222-3333-4444-555555555555";
-const env = { live_events_enabled: "1", live_control_enabled: "1", live_sends_enabled: "1", challenge_live_enabled: "1",
-  kaitlyn_zoom_enabled: "1", RECALL_API_KEY: "fixture", RECALL_ZOOM_EMAIL: "bot@example.invalid",
+const env = { live_sends_enabled: "1",
+  RECALL_API_KEY: "fixture", RECALL_ZOOM_EMAIL: "bot@example.invalid",
   RECALL_WEBHOOK_SECRET: "whsec_" + Buffer.alloc(32, 3).toString("base64"), KAITLYN_ZOOM_DESK_TS: "123.345",
   RECALL_PANELIST_URLS: '{"86531146094":"https://us02web.zoom.us/w/86531146094?tk=fixture"}',
   AILG_L_WORKBOOK_URL: "https://example.invalid/book" };
@@ -72,9 +72,8 @@ test("ten minutes early, one bot even with concurrent cron, reruns and removal",
   }
 });
 
-test("off, no webinar, vacation, recorded room and production fake fail closed", async () => {
+test("no webinar, vacation, recorded room and production fake fail closed", async () => {
   const f = fixture();
-  assert.equal(await runZoomBots({}, () => assert.fail()), 0);
   assert.throws(() => recall({ ...env, NODE_ENV: "production" }, f.fake));
   assert.throws(() => recall(env));
   assert.equal(await fixture("ailg-r").run(), 0);
@@ -93,7 +92,7 @@ test("an ambiguous create never retries and alerts the desk once", async () => {
   assert.deepEqual(f.alerts, ["Kaitlyn not in room"]);
   assert.equal(f.session.kaitlyn_present, false);
   const control = await loadControl(f.db, day, async () => assert.fail(), new Date(now), { ...env,
-    zoom_attendance_enabled: "1", ACTIVECAMPAIGN_API_KEY: "fixture", ACTIVECAMPAIGN_API_URL: "https://fixture.invalid",
+    ACTIVECAMPAIGN_API_KEY: "fixture", ACTIVECAMPAIGN_API_URL: "https://fixture.invalid",
     AILG_L_PITCH_TAG: "ailg-l_pitch" });
   assert.equal(control?.view.disabled.booking, null);
   assert.equal(f.calls.length, 0);
@@ -117,11 +116,9 @@ test("only admin-confirmed configured links, once each, logged with the normal p
     async () => assert.fail(), () => assert.fail(), env), "Access denied.");
 });
 
-test("Challenge preview requires Kaitlyn on, emergency removal with a key still works after switch-off", async () => {
-  const off = { ...env, kaitlyn_zoom_enabled: "0" };
-  assert.equal(canPreview("admin", "challenge", day, env), true);
-  assert.equal(canPreview("admin", "challenge", day, off), false);
-  assert.equal(canPreview("admin", "challenge", day, { ...env, kaitlyn_zoom_enabled: undefined }), false);
+test("Challenge permits admin preview and emergency removal without rollout flags", async () => {
+  const off = { ...env, live_sends_enabled: "0" };
+  assert.equal(canPreview("admin", "challenge", day), true);
   const f = fixture("challenge");
   await f.run();
   const press = (role: string) => runPress(f.db, { id: "admin", role }, "challenge", day, "remove", null,
@@ -130,12 +127,8 @@ test("Challenge preview requires Kaitlyn on, emergency removal with a key still 
       bot: (id, remove, flags, store, event) => kaitlyn(id, remove, flags, store, event, f.fake),
     }, () => new Date(now));
   assert.equal(await press("moderator"), "Access denied.");
-  const disabled = recall(off, f.fake);
-  await assert.rejects(disabled.status(bot));
-  await assert.rejects(disabled.post(bot, "disabled"));
-  await assert.rejects(disabled.prepareJoin("86531146094")());
+  assert.throws(() => recall({ ...off, RECALL_API_KEY: "" }, f.fake));
   assert.equal(await kaitlyn(bot, true, { ...off, RECALL_API_KEY: "" }, f.db, "challenge", f.fake), "failed");
-  assert.equal(await kaitlyn(bot, false, off, f.db, "ailg-l", f.fake), "off");
   assert.equal(await press("admin"), "Kaitlyn removal requested.");
   assert.equal(f.session.kaitlyn_stopped, true);
   assert.match(f.calls.at(-1)!, /leave_call/);
@@ -168,7 +161,7 @@ test("a failed join never enables a chat-only pitch", async () => {
   const f = fixture("kai-live");
   await f.run(now, async () => { throw Error("timeout"); });
   const control = await loadControl(f.db, day, async () => assert.fail(), new Date(now), { ...env,
-    zoom_attendance_enabled: "1", kai_control_enabled: "1", KAI_CHECKOUT_URL: "https://example.invalid/checkout" }, "kai-live");
+    KAI_CHECKOUT_URL: "https://example.invalid/checkout" }, "kai-live");
   assert.match(control!.view.disabled.booking!, /needs Kaitlyn/);
   assert.equal(f.posts.size, 0);
 });

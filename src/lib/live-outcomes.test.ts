@@ -321,8 +321,6 @@ test("Jan 5 never falls back to pitch, even with MAR-73 on, missing review or fa
   const f = staged();
   delete process.env.zoom_attendance_enabled;
   assert.deepEqual((await planCronOutcomes(now)).plan, []);
-  assert.equal(await adminReview(admin, f.event.slug, session_date), null);
-  process.env.zoom_attendance_enabled = "1";
   assert.equal((await planCronOutcomes(now)).waiting, 3);
   f.snapshot!.notified_at = null;
   assert.deepEqual((await planCronOutcomes(now)).plan, []);
