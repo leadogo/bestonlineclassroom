@@ -4,9 +4,9 @@ Both switches default OFF. William approves production changes, activation, send
 
 ## Collect and compare
 
-`zoom_attendance_enabled` controls the feed, review job and admin list. Keep `live_outcomes_enabled` OFF during staging. Every five minutes the authenticated `/api/cron/zoom-attendance` job looks for non-Vacation sessions from 30 minutes to **one day** after the verified Zoom end, falling back to the scheduled end. Turning collection on more than one day after an event skips that night. Empty, incomplete or entirely unmatched reports get six hourly retries within that window. Exhaustion or missing feed deliveries raise an alert.
+`zoom_attendance_enabled` controls the feed, review job and admin list. Keep `live_outcomes_enabled` OFF during staging. Every five minutes the authenticated `/api/cron/zoom-attendance` job looks for non-Vacation sessions from 30 minutes to **one day** after the verified Zoom end, falling back to the scheduled end. Turning collection on more than one day after an event skips that night. Incomplete reports and reports with no positive-length matched visits get six hourly retries within that window. If every match is zero-length, the review stays on hold and the job alerts after the last retry. Exhaustion or missing feed deliveries raise an alert.
 
-Slack receives totals only. A failed post retries from the saved review. **Registered = joined + no-show + held.** A seat with conflicting identities and no reliable visit is held and gets no tags. Unmatched counts Zoom identities separately. Booked counts distinct eligible seats with a scheduled booking. Overlapping visits count once, gaps add no time, and a zero-length visit alone counts as a no-show.
+Slack receives totals only. A failed post retries from the saved review. **Registered = joined + no-show + held.** A seat with conflicting identities and no reliable visit is held and gets no tags. Unmatched counts Zoom identities separately. Booked counts distinct eligible seats with a scheduled booking. Overlapping visits count once, gaps add no time, and a seat with only zero-length visits counts as a no-show once another seat has a positive-length visit.
 
 ## Release Jan 5
 
@@ -16,6 +16,6 @@ Slack receives totals only. A failed post retries from the saved review. **Regis
 
 ## ActiveCampaign handoff
 
-The existing 15-minute MAR-73 outcomes cron processes released seats from the last eight days with both switches on. Its authenticated `?dry=1` preview shows one primary dated `tag` per seat and all `tags` to apply. Main pre-provisions exact AC names before release. Missing tags and ID 447 block that seat. The writer retains old outcomes and clears `<event slug>_registered` last unless a later registration exists.
+The existing 15-minute MAR-73 outcomes cron processes released seats from the last eight days with both switches on. Its authenticated `?dry=1` preview shows one primary dated `tag` per seat and all `tags` to apply. Main pre-provisions exact AC names before release. Missing tags and ID 447 block that seat. The writer retains old outcomes and clears the configured `events.tags.registered` tag last unless a later registration exists.
 
 Use prefixes `ailgl`, `kai`, `chal_d1`, `chal_d2` with permanent and dated suffixes, e.g. `ailgl_attended` and `ailgl_2027-01-05_attended`. MAR-43 must choose **one** branch for this date, checking `leftearly` before `attended`, then `noshow`. At 15–44 minutes both tags apply and only the left-early follow-up runs. Permanent tags can span several nights. `ailgl_stayed_offer` is separate. Keep unapproved automations off. This app sends no follow-up messages.

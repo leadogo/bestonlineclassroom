@@ -90,8 +90,7 @@ export async function releaseAttendance(member: Admin, event: string, date: stri
   const current = await adminReview(member, event, date);
   if (!current) return false;
   const { session, review, notified_at } = current;
-  if (review.release) return true;
-  if (current.ready || !current.complete || current.version !== version) return false;
+  if (review.release || current.ready || !current.complete || current.version !== version) return false;
   let offer = current.offer;
   const manual = !offer && current.funnel === "ailgl";
   if (manual) {
@@ -106,8 +105,8 @@ export async function releaseAttendance(member: Admin, event: string, date: stri
   // Only the first confirmation can stamp the reviewed snapshot. The action
   // never contacts AC. The existing paced outcomes cron picks up the release.
   const release = { by: member.id, at: new Date().toISOString(), offer, manual };
-  const { error } = await db().from("live_attendance_reviews").update({ review: { ...review, release } })
+  const { data, error } = await db().from("live_attendance_reviews").update({ review: { ...review, release } })
     .eq("event_id", session.event_id).eq("session_date", date).eq("notified_at", notified_at)
-    .is("review->release", null);
-  return !error;
+    .is("review->release", null).select("event_id");
+  return !error && data?.length === 1;
 }

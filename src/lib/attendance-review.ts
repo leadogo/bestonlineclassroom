@@ -29,7 +29,6 @@ export function attendanceReview(seats: Seat[], participants: Participant[], boo
   }
   const unmatched = new Set<string>();
   const conflicts = new Set<string>();
-  let matched = false;
   const visits = new Map<string, Visit[]>();
   for (const [index, row] of participants.entries()) {
     if (row.status === "in_waiting_room") continue;
@@ -49,14 +48,13 @@ export function attendanceReview(seats: Seat[], participants: Participant[], boo
     const start = Date.parse(row.join_time ?? "");
     const end = Date.parse(row.leave_time ?? "");
     if (!(start <= end)) throw Error("Incomplete Zoom interval");
-    matched = true;
     if (start === end) continue;
     const list = visits.get(seat.id) ?? [];
     list.push([start, end]);
     visits.set(seat.id, list);
   }
-  // An empty, partial or unrelated report must never turn everyone into a no-show.
-  if (!matched) throw Error("No matched visits");
+  // Wait for a positive matched interval before assigning any no-shows.
+  if (!visits.size) throw Error("No matched visits");
   const rows = eligible.map(({ id }) => {
     const intervals = mergedVisits(visits.get(id) ?? []);
     const seconds = Math.floor(intervals.reduce((sum, [start, end]) => sum + end - start, 0) / 1000);

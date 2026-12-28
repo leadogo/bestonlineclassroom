@@ -52,11 +52,13 @@ test("normalized email fallback, conflict holds, test and blocked exclusions, in
   }
 });
 
-test("matching zero-length rows count as no-shows, even alone, and cannot extend a real visit", () => {
+test("zero-length visits require another positive match before assigning no-shows", () => {
   const zero = visit("z0", 60, 60);
-  const review = attendanceReview(seats, [zero], []);
-  assert.equal(review.counts.joined, 0);
-  assert.equal(review.counts.noShow, seats.length);
+  assert.throws(() => attendanceReview(seats, [zero, visit("z1", 5, 5), visit("stranger", 0, 600)], []), /No matched visits/);
+  const review = attendanceReview(seats, [zero, visit("z1", 0, 3000)], []);
+  assert.equal(review.counts.joined, 1);
+  assert.equal(review.counts.noShow, seats.length - 1);
+  assert.equal(review.rows[0].no_show, true);
   assert.equal(review.counts.leftEarly, 0);
   assert.deepEqual(review.rows[0].intervals, []);
   assert.equal(attendanceReview(seats, [zero, visit("z0", 100, 110)], []).rows[0].intervals.length, 1);
@@ -70,7 +72,7 @@ function fixture() {
   process.env.zoom_attendance_enabled = "1";
   const job = { event_id: "live", slug: "ailg-l", session_date: "2027-01-05", webinar: "123", occurrence: "occ",
     attempt: 1 as number | null, lease: time(9000), review: null as unknown, feed_seen: false, notified_at: null };
-  const state = { job, notices: [] as Notice[], requests: [] as string[], partial: false, slackDown: false, dbDown: false };
+  const state = { job, notices: [] as Notice[], requests: [] as string[], partial: false, zeroOnly: false, slackDown: false, dbDown: false };
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input));
     const path = url.pathname;
@@ -98,7 +100,7 @@ function fixture() {
     if (url.hostname === "zoom.us") return Response.json({ access_token: "fixture" });
     if (path === "/v2/past_webinars/123/instances") return Response.json({ webinars: [{ occurrence_id: "occ", uuid: "right" }] });
     if (path === "/v2/report/webinars/right/participants") {
-      const participants = [visit("z0", 0, 1200), visit("z1", 60, 60), { ...visit("z2", 1, 60), user_email: seats[3].email }];
+      const participants = [visit("z0", 0, state.zeroOnly ? 0 : 1200), visit("z1", 60, 60), { ...visit("z2", 1, 60), user_email: seats[3].email }];
       return Response.json({ participants, total_records: participants.length + Number(state.partial) });
     }
     if (url.hostname === "bridge.invalid") {
@@ -135,6 +137,18 @@ test("missing webhook feed still stages Jan 5 and posts all eight counts once, n
   }
   assert.doesNotMatch(text, /@|seat-|z0/);
   assert.ok(!state.requests.some(p => /outcome|contact|tags/.test(p)));
+});
+
+test("all zero-length matches retry and alert without staging a no-show list", async () => {
+  const state = fixture();
+  state.zeroOnly = true;
+  assert.deepEqual(await (await call()).json(), { retry: true, attempt: 1 });
+  assert.equal(state.notices.length, 0);
+  state.job.attempt = 7;
+  assert.equal((await call()).status, 200);
+  assert.equal(state.job.review, null);
+  assert.equal(state.notices[0].kind, "alert");
+  assert.match(state.notices[0].headline, /six retries/);
 });
 
 test("partial report stays unstaged through six retries, then alerts without another Zoom read", async () => {

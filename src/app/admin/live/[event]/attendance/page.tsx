@@ -39,7 +39,7 @@ export default async function AttendancePage({ params, searchParams }: {
         <p>Compare each visit with Zoom. Held seats receive no tags. Guests who stayed 15–44 minutes get both tags and follow the left-early branch.</p>
         {offer && <p>{release?.manual ? "Manual offer" : "First booking press"} at {eastern(offer)} ET</p>}
         {!enabled && <p>Live outcome writes are off.</p>}
-        {release ? <p>Released by {release.by} at {eastern(release.at)} ET.</p>
+        {release ? <p role="status">{retry ? "Already released" : "Released"} by {release.by} at {eastern(release.at)} ET.</p>
           : ready ? <p>Eligible for automatic tagging.</p>
           : <p>Tags are on hold until an admin confirms the report.</p>}
         {!complete && <p role="alert">The registration list changed. Check the review before proceeding.</p>}

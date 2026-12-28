@@ -74,11 +74,11 @@ function fixture() {
         if (init?.method === "PATCH") {
           assert.equal(q.get("review->release"), "is.null");
           assert.equal(q.get("notified_at"), "eq." + state.snapshot!.notified_at);
-          if (!state.snapshot!.review.release) {
-            state.releases++;
-            state.snapshot!.review = JSON.parse(String(init.body)).review;
-          }
-          return new Response(null, { status: 204 });
+          assert.equal(q.get("select"), "event_id");
+          if (state.snapshot!.review.release) return json([]);
+          state.releases++;
+          state.snapshot!.review = JSON.parse(String(init.body)).review;
+          return json([{ event_id: session.event_id }]);
         }
         return json(state.snapshot ? [state.snapshot] : []);
       }
@@ -301,7 +301,7 @@ function staged() {
     { registrant_id: "zoom-2", join_time: f.session.starts_at, leave_time: f.session.ends_at },
   ], []);
   f.snapshot = { review, notified_at: new Date(now).toISOString() };
-  f.tagIds.set("ailg-l_registered", "4");
+  f.tagIds.set(f.event.tags.registered, "4");
   for (const [i, tag] of ["ailgl_2027-01-05_leftearly", "ailgl_leftearly", "ailgl_2027-01-05_attended",
     "ailgl_attended", "ailgl_stayed_offer", "ailgl_2027-01-05_noshow", "ailgl_noshow"].entries()) {
     f.tagIds.set(tag, String(i + 10));
@@ -346,7 +346,9 @@ test("only an admin confirming the current matching list with both switches on c
   assert.equal(await releaseAttendance(admin, event, session_date, version, confirm()), false);
   f.seats[0].email = "1@example.test";
   assert.equal(f.releases, 0);
-  await Promise.all([admin, { ...admin, id: "other" }].map(m => releaseAttendance(m, event, session_date, version, confirm("19:41"))));
+  const results = await Promise.all([admin, { ...admin, id: "other" }].map(m => releaseAttendance(m, event, session_date, version, confirm("19:41"))));
+  assert.deepEqual(results, [true, false]);
+  assert.equal(await releaseAttendance(admin, event, session_date, version, confirm()), false);
   assert.equal(f.releases, 1);
   const audit = f.snapshot!.review.release!;
   assert.equal(audit.by, admin.id);
@@ -410,6 +412,19 @@ test("later sessions auto-release only reviewed seats with a valid funnel and Ch
   f.event.slug = "ailg-r";
   assert.deepEqual((await planCronOutcomes(now)).plan, []);
   assert.equal(f.acWrites + f.reports, 0);
+});
+
+test("reviewed funnels use the configured registration tag and hold missing or recorded tags", async () => {
+  const f = staged();
+  f.session.session_date = "2027-01-06";
+  for (const registered of ["", "ailgr_registered"]) {
+    f.event.tags.registered = registered;
+    assert.equal((await planCronOutcomes(now)).waiting, 3);
+  }
+  f.event.tags.registered = "custom_live_registration";
+  const { plan } = await planCronOutcomes(now);
+  assert.equal(plan.length, 3);
+  assert.ok(plan.every(p => "live" in p && p.live.names.registered === "custom_live_registration"));
 });
 
 test("released history survives retries, 447, earlier outcomes and future registration", async t => {

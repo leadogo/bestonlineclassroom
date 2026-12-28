@@ -34,10 +34,9 @@ export type LivePlan = {
 
 const keys = ["attended", "left_early", "missed", "registered"] as const;
 
-function validNames(tags: TagNames) {
-  const names = keys.map(key => tags?.[key]);
+function validNames(names: string[]) {
   return names.every(n => typeof n === "string" && n.trim() && !/ailgr/i.test(n))
-    && new Set(names.map(n => n.trim().toLowerCase())).size === keys.length;
+    && new Set(names.map(n => n.trim().toLowerCase())).size === names.length;
 }
 
 function attendance(seats: Seat[], participants: Participant[]) {
@@ -115,7 +114,7 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
       });
       if (!owed.length) continue;
       waiting += owed.length;
-      if (!snapshot && !validNames(event.tags)) {
+      if (!validNames(snapshot ? [event.tags?.registered] : keys.map(key => event.tags?.[key]))) {
         console.error("[live-outcomes] missing or unsafe tags", context);
         continue;
       }
@@ -129,7 +128,7 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
         for (const seat of owed) {
           const names = history.get(seat.id)!;
           planned.push({ registrant_id: seat.id, email: seat.email, first_name: seat.first_name ?? "", tag: names[0],
-            session_date, end: true, live: { slug: event.slug, names: { registered: event.slug + "_registered" },
+            session_date, end: true, live: { slug: event.slug, names: { registered: event.tags.registered },
               history: names, keepRegistered: registered.has(seat.email.toLowerCase()) } });
           waiting--;
         }
