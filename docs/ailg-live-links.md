@@ -28,12 +28,12 @@ Use ordinary links with referrer suppression and prefetch disabled. Keep the bra
 
 | Path | Result |
 | --- | --- |
-| `/calendar/<code>` | Date and four calendar choices |
+| `/calendar/<code>` | Single .ics on iPhone, iPad or Mac, Google Calendar on other devices |
 | `/calendar/<code>/google` | Google Calendar event editor |
 | `/calendar/<code>/outlook` | Outlook work account editor (outlook.office.com) |
 | `/calendar/<code>/apple` | Inline calendar file |
 | `/calendar/<code>/ics` | Calendar file download |
 
-Each choice uses the seat’s actual session and places the branded join URL in the location and description. Apple and ICS files carry a 15-minute alarm. The web editors leave reminder settings to the user. An expired code leads to the ended-session page, never to a different occurrence.
+Each link adds one 75-minute event for the next available training with the personal join URL in the location and description. Apple and ICS files carry a 15-minute alarm. The web editors leave reminder settings to the user. The same link follows the next date after a missed session. Opening the calendar never claims a seat. If no dates remain, it shows the next-session message.
 
 The AILG Live admin page counts join taps per session and calendar button taps by Eastern day. Only the first tap for a seat and provider counts for the next 10 minutes. Repeat taps still open the calendar. A calendar tap means someone requested a file or opened an editor. Only the provider knows whether the event was saved. Recorded classroom links and reporting stay on their existing paths.
