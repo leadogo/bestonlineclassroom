@@ -45,7 +45,7 @@ export function contentReady(env: Record<string, string | undefined>, copy = { c
 
 export async function recordings(db: SupabaseClient, row: Access) {
   if (!(Date.now() >= Date.parse(row.starts_at))) return null;
-  // The 8:30 VIP start no longer proves that the public Day 2 session has ended.
+  // Normally Day 2 ends at the 8:30 VIP handoff. Honor any rescheduled end as well.
   const { data, error } = await db.from("live_sessions").select("session_date,recording_url")
     .lte("ends_at", new Date().toISOString())
     .eq("event_id", row.event_id).neq("status", "Vacation").in("session_date", [row.seat_date, row.day2]);

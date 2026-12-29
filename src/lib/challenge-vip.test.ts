@@ -36,7 +36,7 @@ function fixture() {
     }
     if (pathname.endsWith("/live_sessions")) {
       assert.equal(q.get("event_id"), "eq.challenge");
-      assert.equal(q.get("session_date"), "in.(2027-01-11,2027-01-12)");
+      assert.equal(q.get("session_date"), "in.(" + row.seat_date + "," + row.day2 + ")");
       const ended = q.get("ends_at")?.startsWith("lte.");
       return Response.json(state.day2Running && ended ? videos.slice(0,1) : videos);
     }
@@ -304,4 +304,26 @@ test("8:30 VIP access cannot release replay links or the recordings email during
   await run();
   assert.equal(mail.length, 2);
   assert.deepEqual(await vipAsset(db, token, "day2"), { url: videos[1].recording_url });
+});
+
+test("ready recordings unlock at the 8:30 Eastern handoff in both seasons", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  for (const [day1, day2, handoff] of [
+    ["2027-01-11", "2027-01-12", "2027-01-13T01:30:00.000Z"],
+    ["2027-03-22", "2027-03-23", "2027-03-24T00:30:00.000Z"],
+  ]) {
+    t.mock.timers.setTime(Date.parse(handoff) - 1);
+    const { row, db, videos, mail, run } = fixture();
+    Object.assign(row, { seat_date: day1, day2, starts_at: handoff });
+    videos[0].session_date = day1;
+    videos.push({ session_date: day2, recording_url: "https://example.invalid/2" });
+    await run();
+    assert.equal(mail.length, 1);
+    assert.equal(row.due_at, handoff);
+    assert.equal(await vipAsset(db, token, "day2"), null);
+    t.mock.timers.tick(1);
+    await run();
+    assert.equal(mail.length, 2);
+    assert.deepEqual(await vipAsset(db, token, "day2"), { url: videos[1].recording_url });
+  }
 });

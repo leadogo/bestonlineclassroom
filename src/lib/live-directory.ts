@@ -105,11 +105,13 @@ function prepare(rows: Row[], settings: Row[], windows: Map<string, Window>, now
     dates.add(date);
     const zoom = windows.get(key);
     if (!zoom) throw Error("Missing Zoom occurrence");
-    const match = zoom.start === +advertised;
+    const minutes = (zoom.end - zoom.start) / 60_000;
+    const durationOK = slug !== "challenge" || minutes === (row.session === "d2" ? 90 : 120);
+    const match = zoom.start === +advertised && durationOK;
     if (!match || row.zoom_check !== "OK") drift.push(i + 2);
     sessions.push({ ...row, slug, day: advertised.toLocaleDateString("en-US", { timeZone: zone, weekday: "long" }),
       zoom_starts_at: new Date(zoom.start).toISOString(), zoom_ends_at: new Date(zoom.end).toISOString(),
-      zoom_check: match ? "OK" : "Zoom says " + new Date(zoom.start).toLocaleString("en-US", { timeZone: zone }) + " ET" });
+      zoom_check: match ? "OK" : "Zoom says " + new Date(zoom.start).toLocaleString("en-US", { timeZone: zone }) + " ET" + (durationOK ? "" : ", " + minutes + " min") });
   }
   return { sessions, funnels, skipped, drift };
 }

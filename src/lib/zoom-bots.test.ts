@@ -215,3 +215,19 @@ test("the Zoom-only pitch shortcut stays AILG-specific during its pause and KAI 
     }
   }
 });
+
+test("Challenge public bot checks stop at 9 PM on Day 1 and 8:30 PM on Day 2 in EST and EDT", async () => {
+  for (const [start, end] of [
+    ["2027-01-12T00:00Z", "2027-01-12T02:00Z"], ["2027-01-13T00:00Z", "2027-01-13T01:30Z"],
+    ["2027-03-22T23:00Z", "2027-03-23T01:00Z"], ["2027-03-23T23:00Z", "2027-03-24T00:30Z"],
+  ]) {
+    const f = fixture("challenge");
+    f.session.starts_at = new Date(start);
+    f.session.ends_at = new Date(end);
+    assert.equal(await f.run(Date.parse(start) - 600001), 0);
+    assert.equal(await f.run(Date.parse(start) - 600000), 1);
+    assert.equal(await f.run(Date.parse(end) - 1), 1);
+    assert.equal(await f.run(Date.parse(end)), 0);
+    assert.equal(f.alerts.length, 0);
+  }
+});

@@ -376,8 +376,9 @@ test("Challenge prepares both Zoom occurrences and queues no confirmation", asyn
   t.after(() => { process.env = before; });
   const db = dbWith(async (url, init) => {
     const name = new URL(String(url)).pathname.split("/").at(-1)!;
-    if (name === "challenge_register_live") return Response.json([{ ...seatDetails, seat_id: "one", seat_token: "abcdefghjkm2",
-      created: true, day2_id: "two", day2_created: true, day2_start: "2027-01-13T00:00Z", day2_end: "2027-01-13T02:00Z" }]);
+    if (name === "challenge_register_live") return Response.json([{ ...seatDetails,
+      seat_date: "2027-01-11", starts_at: "2027-01-12T00:00Z", ends_at: "2027-01-12T02:00Z", seat_id: "one", seat_token: "abcdefghjkm2",
+      created: true, day2_id: "two", day2_created: true, day2_start: "2027-01-13T00:00Z", day2_end: "2027-01-13T01:30Z" }]);
     if (name === "claim_live_zoom") return Response.json([]);
     if (name === "kai_claim_live_zoom") return Response.json([]);
     if (name === "challenge_claim_live_zoom") {

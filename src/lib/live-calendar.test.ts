@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createClient } from "@supabase/supabase-js";
-import { calendarFile, deviceCalendar, nextCalendarSession, dailyCalendarCounts, isProvider, nextCalendarUrl } from "./live-calendar.ts";
+import { calendarFile, challengeCalendar, deviceCalendar, nextCalendarSession, dailyCalendarCounts, isProvider, nextCalendarUrl } from "./live-calendar.ts";
 import { calendarInvite } from "./ics.ts";
 
 const session = {
@@ -104,4 +104,17 @@ test("Vacation nights stay excluded when directory sync is off", async () => {
     assert.ok(next);
     assert.equal(calendarFile(next, session.short_name, code).match(/BEGIN:VEVENT/g)?.length, 1);
   } finally { delete process.env.live_directory_enabled; }
+});
+
+test("Challenge ICS ends Day 1 at 9 and Day 2 at 8:30 Eastern in EST and EDT", () => {
+  for (const [seat_date, starts_at, ends_at, day2_start, day2_end, expected] of [
+    ["2027-01-11", "2027-01-12T00:00Z", "2027-01-12T02:00Z", "2027-01-13T00:00Z", "2027-01-13T01:30Z",
+      "20270112T000000Z 20270112T020000Z 20270113T000000Z 20270113T013000Z"],
+    ["2027-03-22", "2027-03-22T23:00Z", "2027-03-23T01:00Z", "2027-03-23T23:00Z", "2027-03-24T00:30Z",
+      "20270322T230000Z 20270323T010000Z 20270323T230000Z 20270324T003000Z"],
+  ]) {
+    const file = challengeCalendar({ event_id: "challenge", title: "Challenge", short_name: "Challenge",
+      seat_date, starts_at, ends_at, day2_start, day2_end }, code);
+    assert.deepEqual([...file.matchAll(/^DT(?:START|END):([0-9TZ]+)/gm)].map(m => m[1]), expected.split(" "));
+  }
 });

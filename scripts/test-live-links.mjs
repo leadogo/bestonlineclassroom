@@ -17,7 +17,7 @@ const kaiSeat = { ...seat, event_id: "kai", seat_id: "k", short_name: "Katherine
   starts_at: "2099-01-07T00:00:00Z", ends_at: "2099-01-07T02:00:00Z", session_date: "2099-01-06" };
 const challengePath = "/abcdefghjkm4";
 const pair = { ...seat, event_id: "challenge", short_name: "2-Day Challenge", seat_date: seat.session_date,
-  day2_start: kaiSeat.starts_at, day2_end: kaiSeat.ends_at };
+  day2_start: kaiSeat.starts_at, day2_end: "2099-01-07T01:30:00Z" };
 let result = seat;
 const dates = [session, { ...session, session_date: "2099-03-17", starts_at: "2099-03-17T23:00:00Z", ends_at: "2099-03-18T01:00:00Z" }];
 let upcoming = dates;
@@ -116,7 +116,9 @@ async function run(checkPair = false) {
       assert.equal(file.html.match(/BEGIN:VEVENT/g).length, 2);
       assert.equal(new Set(file.html.match(/UID:.+/g)).size, 2);
       assert.match(file.html, /DTSTART:20990106T000000Z/);
-      assert.match(file.html, /DTEND:20990107T020000Z/);
+      assert.match(file.html, /DTEND:20990106T020000Z/);
+      assert.match(file.html, /DTSTART:20990107T000000Z/);
+      assert.match(file.html, /DTEND:20990107T013000Z/);
       assert.equal(file.html.split("LOCATION:" + origin + challengePath).length, 3);
       assert.ok(!file.html.includes("zoom.us"));
       assert.equal((await call(kaiPath)).location, destination);
