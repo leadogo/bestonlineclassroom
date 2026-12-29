@@ -74,7 +74,7 @@ export async function registerLive(db: SupabaseClient, input: RegisterInput, con
     event !== CHALLENGE || prepare(seat.day2_id, seat.day2_ready, seat.day2_created),
   ])).every(Boolean);
   return Response.json({
-    registrant_id, token, join_url: liveJoinUrl(token), replay_url: "",
+    registrant_id, created: seat.created, token, join_url: liveJoinUrl(token), replay_url: "",
     session_date: seat.seat_date, session_start_iso: new Date(seat.starts_at).toISOString(),
     session_end_iso: new Date(seat.ends_at).toISOString(), title: seat.title, short_name: seat.short_name,
     ...(event === CHALLENGE ? secondDay(seat) : {}),
