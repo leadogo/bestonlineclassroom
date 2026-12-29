@@ -8,16 +8,20 @@ type Person = { email: string; buyer: string; zoom_id: string | null };
 type Registrant = { id: string; email: string; status: string; join_url?: string };
 
 // Weekly covers the holiday gaps and the final three-week gap. Only occurrences
-// matching a real Day 2 end can ever have an approved buyer.
+// matching 8:30 PM Eastern on a real Day 2 can have an approved buyer.
 export const vipSeries = {
   topic: "AI Realtor Challenge VIP", type: 8, timezone: "America/New_York",
-  start_time: "2027-01-12T21:00:00", duration: 30,
+  start_time: "2027-01-12T20:30:00", duration: 30,
   recurrence: { type: 2, weekly_days: "3", repeat_interval: 1, end_times: 48 },
   settings: {
     approval_type: 1, registration_type: 2, waiting_room: true, join_before_host: false,
     allow_multiple_devices: false, registrants_confirmation_email: false, registrants_email_notification: false,
   },
 };
+
+const easternClock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: vipSeries.timezone, hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit",
+});
 
 export function personalZoom(url: unknown, meeting: string): url is string {
   if (!validZoomUrl(url)) return false;
@@ -45,11 +49,15 @@ export function vipZoom(env: Env = process.env, send = fetch) {
   }
 
   async function occurrence(starts: string) {
+    const instant = Date.parse(starts);
+    if (!Number.isFinite(instant) || easternClock.format(instant) !== vipSeries.start_time.slice(11)) {
+      throw new VipZoomUnavailable("Wrong VIP start time");
+    }
     const result = await request("");
-    if (String(result.id) !== meeting_id || result.type !== 8 || result.duration !== 30 ||
+    if (String(result.id) !== meeting_id || result.type !== 8 || result.duration !== vipSeries.duration ||
       Object.entries(vipSeries.settings).some(([k,v]) => result.settings?.[k] !== v)) throw new VipZoomUnavailable("Unsafe VIP meeting");
     const match = result.occurrences?.find((o: { start_time: string; duration: number; status: string }) =>
-      o.status === "available" && o.duration === 30 && Date.parse(o.start_time) === Date.parse(starts));
+      o.status === "available" && o.duration === vipSeries.duration && Date.parse(o.start_time) === instant);
     if (!/^\d+$/.test(match?.occurrence_id ?? "")) throw new VipZoomUnavailable("Missing VIP occurrence");
     return { meeting_id, occurrence_id: String(match.occurrence_id) };
   }
