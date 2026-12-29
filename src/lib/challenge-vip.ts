@@ -173,6 +173,11 @@ export async function fulfillVip(db: SupabaseClient, id: string, api = services)
   }
 }
 
+function freePromoAllowed(value: unknown) {
+  const code = typeof value === "string" ? value.trim().toUpperCase() : "";
+  return !!code && (process.env.CHALLENGE_VIP_FREE_PROMOS ?? "").split(",").some(item => item.trim().toUpperCase() === code);
+}
+
 export async function vipRequest(db: SupabaseClient, input: Record<string, unknown>, api = services) {
   const { action, rid, date, id, name, email, cents, reason } = input;
   const invalid = { ok: false };
@@ -195,6 +200,8 @@ export async function vipRequest(db: SupabaseClient, input: Record<string, unkno
     return review(reason);
   }
   if (action !== "ready" && action !== "link" && action !== "paid") return invalid;
+  // Check independently of FREA. Never store the code on a receipt or send it to Slack.
+  if (action === "paid" && cents !== 2997 && !(cents === 0 && freePromoAllowed(input.promo))) return review("invalid_amount");
   if (typeof rid !== "string" || !UUID_RE.test(rid) || typeof date !== "string" || !/^\d{4}-\d\d-\d\d$/.test(date)
     || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date) {
     return action === "paid" ? review("invalid_proof") : invalid;
@@ -223,14 +230,23 @@ export async function vipRequest(db: SupabaseClient, input: Record<string, unkno
   }
   // The RPC serializes retries by payment ID before acting on these reasons.
   // Even a late retry of a successful payment preserves its original receipt.
-  if (seat.purchased) return review("duplicate");
+  const purchaseReceipt = async (values: object) => {
+    const result = await record(values);
+    // The RPC acknowledges duplicate charges and refund tombstones as well.
+    // On a retry only the original active payment can repeat its analytics UUID.
+    const receipt = await db.from("challenge_vip").select("payment_id").eq("payment_id", id)
+      .eq("rid", rid).eq("day2_id", seat.day2_id).eq("cents", cents)
+      .is("refunded_at", null).is("needs_refund", null).maybeSingle();
+    if (receipt.error) console.error("[vip] Purchase analytics receipt lookup failed", id);
+    return result.handled && receipt.data ? { ...result, purchased: true } : result;
+  };
+  if (seat.purchased) return purchaseReceipt({ needs_refund: "duplicate" });
   if (!open) return review("late_payment");
   if (typeof email !== "string" || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)
     || typeof name !== "string" || name.length > 120 ||
     email.toLowerCase() === process.env.RECALL_ZOOM_EMAIL?.toLowerCase()) return review("invalid_buyer");
-  if (cents !== 2997 && cents !== 0) return review("invalid_amount");
   if (!configured) return review("unavailable");
-  return record({ meeting_id, day2_id: seat.day2_id, day2: seat.day2, starts_at: seat.starts_at, event_id: seat.event_id,
+  return purchaseReceipt({ meeting_id, day2_id: seat.day2_id, day2: seat.day2, starts_at: seat.starts_at, event_id: seat.event_id,
     rid, seat_date: date, email, buyer: name.trim().replace(/\s+/g, " "), cents });
 }
 

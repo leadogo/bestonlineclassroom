@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { recall, type Env } from "./recall.ts";
+import { escapeMrkdwn, postNotice } from "./slack.ts";
 import { vipZoom, type Meeting } from "./vip-zoom.ts";
 
 type Room = Meeting & {
@@ -9,7 +10,7 @@ type Room = Meeting & {
 
 // Staff join under their own approved identity. The webinar's panelist URL
 // and the buyer's registration never cross over into this meeting.
-export async function vipHosts(db: SupabaseClient, env: Env = process.env, send = fetch, now = Date.now()) {
+export async function vipHosts(db: SupabaseClient, env: Env = process.env, send = fetch, now = Date.now(), notify = postNotice) {
   const rooms = () => db.from("challenge_vip_rooms");
   const { data, error } = await rooms()
     .select("meeting_id,occurrence_id,starts_at,claimed_at,kaitlyn_bot_id,session:live_sessions!inner(kaitlyn_stopped,status)")
@@ -18,6 +19,20 @@ export async function vipHosts(db: SupabaseClient, env: Env = process.env, send 
   if (error) throw Error("VIP rooms unavailable");
   const results = await Promise.allSettled(data.map(async room => {
     const update = (values: object) => rooms().update(values).eq("occurrence_id", room.occurrence_id).eq("stopped", false);
+    // An earlier creation may have succeeded outside the database. Stop and
+    // claim the alert together, only if the bot still has no saved ID.
+    if (room.claimed_at && !room.kaitlyn_bot_id) {
+      const claim = await update({ stopped: true, alert_claimed_at: new Date(now).toISOString() })
+        .eq("claimed_at", room.claimed_at).is("kaitlyn_bot_id", null).is("alert_claimed_at", null).select("occurrence_id");
+      if (claim.error) throw Error("VIP bot alert claim failed");
+      if (!claim.data.length) return;
+      const notice = await notify("C087WRUKNBB", {
+        kind: "alert", headline: "Check Kaitlyn’s Challenge VIP bot in Recall",
+        note: "Creation unconfirmed for occurrence " + escapeMrkdwn(room.occurrence_id) + ". Automatic joins stopped",
+      }).catch(() => null);
+      if (!notice?.ok) console.error("[vip] Bot alert unconfirmed", room.occurrence_id);
+      return;
+    }
     const buyer = await db.from("challenge_vip").select("payment_id").eq("occurrence_id", room.occurrence_id)
       .is("refunded_at", null).limit(1);
     if (buyer.error) throw Error("VIP roster unavailable");
@@ -30,7 +45,6 @@ export async function vipHosts(db: SupabaseClient, env: Env = process.env, send 
       return;
     }
     if (room.kaitlyn_bot_id) return;
-    if (room.claimed_at) throw Error("Check ambiguous VIP bot creation");
     const email = env.RECALL_ZOOM_EMAIL?.trim().toLowerCase();
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw Error("Missing VIP staff identity");
     const zoom = vipZoom(env, send);

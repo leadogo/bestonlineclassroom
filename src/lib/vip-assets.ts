@@ -5,6 +5,7 @@ import { escapeMrkdwn } from "./slack.ts";
 import { personalZoom } from "./vip-zoom.ts";
 import { cma } from "./vip-cma.ts";
 import { texts } from "./vip-texts.ts";
+import { welcomeCopy } from "./vip-welcome.ts";
 import { prompts } from "./vip-prompts.ts";
 
 export type Access = {
@@ -37,8 +38,9 @@ export function guideReady(env: Record<string, string | undefined> = process.env
   return https(env.CHALLENGE_GUIDE_URL);
 }
 
-export function contentReady(env: Record<string, string | undefined>) {
-  return Object.values(bundle(env)).every(https) && Object.values(downloads).every(v => v.trim());
+export function contentReady(env: Record<string, string | undefined>, copy = { cma, texts, prompts, ...welcomeCopy }) {
+  return Object.values(bundle(env)).every(https) && Object.values(copy).every(v => v.trim())
+    && ["{{name}}", "{{start}}", "{{links}}"].every(slot => copy.body.split(slot).length === 2);
 }
 
 export async function recordings(db: SupabaseClient, row: Access) {
@@ -82,11 +84,11 @@ export function vipEmail(row: Access, kind: "welcome" | "recordings", includeGui
     timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
   });
   const links = privateLinks(row.token, items);
-  const intro = replay ? "Here are both recordings from your AI Realtor Challenge."
-    : `You're in for AI Realtor Challenge VIP.\n\nBring your question to the Day 2 Q&A. I'll take VIP questions first.\n\nJoin me on Zoom right after Day 2, ${start} ET. We'll have 30 minutes together. You can unmute or turn on your camera.`;
-  const text = `Hey ${row.buyer.match(/^[\p{L}'’-]+/u)?.[0] || "there"},\n\n${intro}\n\nKeep these links for yourself.\n\n${links}`
-    + (replay ? "" : "\n\nI'll email you both recordings after Day 2.") + "\n\n-Will";
-  return { subject: replay ? "Your two AI Realtor Challenge recordings" : "Your AI Realtor Challenge VIP links",
+  const name = row.buyer.match(/^[\p{L}'’-]+/u)?.[0] || "there";
+  const text = replay
+    ? `Hey ${name},\n\nHere are both recordings from your AI Realtor Challenge.\n\nKeep these links for yourself.\n\n${links}\n\n-Will`
+    : welcomeCopy.body.replace("{{name}}", name).replace("{{start}}", start).replace("{{links}}", links);
+  return { subject: replay ? "Your two AI Realtor Challenge recordings" : welcomeCopy.subject,
     text, html: withLogo(toHtml(text)), trackLinks: false as const, tag: replay ? "challenge-replays" : "challenge-vip" };
 }
 

@@ -102,7 +102,7 @@ grant execute on function challenge_vip_seat(uuid,date), record_challenge_vip(te
 -- must never share the webinar's identity, approval URL, or public desk posts.
 create table challenge_vip_rooms (
   occurrence_id text primary key, meeting_id text not null, event_id uuid not null, day2 date not null,
-  starts_at timestamptz not null, claimed_at timestamptz, kaitlyn_bot_id uuid unique,
+  starts_at timestamptz not null, claimed_at timestamptz, alert_claimed_at timestamptz, kaitlyn_bot_id uuid unique,
   stopped boolean not null default false,
   foreign key(event_id,day2) references live_sessions(event_id,session_date)
 );

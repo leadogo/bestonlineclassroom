@@ -240,3 +240,52 @@ test("promo label, no unsafe Slack content, DST and missing delivery assets", ()
     assert.match(vipEmail({ ...row, starts_at },"welcome").text,/9:00 PM ET/);
   }
 });
+
+test("Classroom independently reviews unapproved zero-dollar charges once before seat lookup", async t => {
+  const previous = process.env;
+  process.env = { ...previous, CHALLENGE_VIP_FREE_PROMOS: " , FIRST, Test-Only , " };
+  t.after(() => { process.env = previous; });
+  for (const promo of [undefined, "", "   ", "first-2", "TEST", "first, test-only", 123]) {
+    const { db, state, row, api, alerts, mail, slack, zoom } = fixture();
+    state.missing = true;
+    const input = { action: "paid", id, rid, date: row.seat_date, email: row.email, name: "Ana", cents: 0, promo };
+    for (let i = 0; i < 2; i++) await vipRequest(db, input, api);
+    assert.equal(row.needs_refund, "invalid_amount");
+    assert.equal(row.due_at, null);
+    assert.equal(alerts.length, 1);
+    assert.equal(mail.length + slack.length + zoom.length, 0);
+  }
+  const { db, state, row, api } = fixture();
+  state.missing = true;
+  await vipRequest(db, { action: "paid", id, rid, date: row.seat_date, cents: 0, promo: "  tEsT-oNlY " }, api);
+  assert.equal(row.needs_refund, "unknown_seat");
+});
+
+test("the welcome subject, copy and personal fields gate checkout alongside the bonuses", () => {
+  const url = "https://example.invalid/file";
+  const env = { FAST_START_PDF_URL: url, FAST_START_AI_TRAINING_URL: url, VIP_PLANNER_URL: url };
+  const copy = { prompts: "pack", cma: "prompt", texts: "texts", subject: "VIP", body: "{{name}} {{start}} {{links}}" };
+  assert.equal(contentReady(env, copy), true);
+  for (const key of Object.keys(copy)) assert.equal(contentReady(env, { ...copy, [key]: "  " }), false);
+  assert.equal(contentReady(env, { ...copy, body: "{{name}} {{start}}" }), false);
+  const { row } = fixture();
+  const welcome = vipEmail(row, "welcome", false);
+  assert.match(welcome.text, /^Hey Ana,/);
+  assert.doesNotMatch(welcome.text, /{{|}}/);
+  assert.ok(welcome.text.includes("/vip/" + token + "/zoom"));
+});
+
+test("only the original active VIP receipt can confirm purchase analytics on retry", async () => {
+  const { state, db, api, row } = fixture();
+  state.recorded = state.purchased = true;
+  row.due_at = now(60000);
+  const input = { action: "paid", id, rid, date: row.seat_date, cents: 2997, name: "Ana", email: row.email };
+  assert.deepEqual(await vipRequest(db, input, api), { ok: true, handled: true, purchased: true });
+  const ack = { ok: true, handled: true };
+  assert.deepEqual(await vipRequest(db, { ...input, rid: rid.replace("111","999") }, api), ack);
+  row.refunded_at = now();
+  assert.deepEqual(await vipRequest(db, input, api), ack);
+  row.refunded_at = null;
+  row.needs_refund = "duplicate";
+  assert.deepEqual(await vipRequest(db, input, api), ack);
+});

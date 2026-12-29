@@ -4,7 +4,7 @@ This is a money change. Main coordinates review, application of migration 079 an
 
 ## Before the first sale
 
-1. Main fills `src/lib/vip-cma.ts` and `src/lib/vip-texts.ts` and William edits both before merge. Empty copy blocks checkout. Verify `FAST_START_PDF_URL`, `FAST_START_AI_TRAINING_URL` and `VIP_PLANNER_URL` open for a signed-out buyer.
+1. Main fills `src/lib/vip-cma.ts` and `src/lib/vip-texts.ts`. William reviews both and the welcome draft in `src/lib/vip-welcome.ts` before merge. Blank copy or missing personal placeholders block checkout. Verify `FAST_START_PDF_URL`, `FAST_START_AI_TRAINING_URL` and `VIP_PLANNER_URL` open for a signed-out buyer.
 2. Confirm the licensed Zoom host with William. The server-to-server app needs `meeting:read:meeting:admin`, `meeting:write:registrant:admin`, `meeting:read:list_registrants:admin`, `meeting:read:registrant:admin` and `meeting:update:registrant_status:admin`. Creating the series via API also needs `meeting:write:meeting:admin`. Reactivate the app after adding scopes.
 3. `node scripts/provision-vip.ts` prints the proposed request locally. Once authorized, Main can run it once with `--apply` and `CHALLENGE_VIP_HOST` set to the licensed host's Zoom user ID. Check Zoom before retrying any uncertain create. Store only the resulting numeric meeting ID in `CHALLENGE_VIP_MEETING_ID`. Keep the public registration URL private. Never manually approve public requests.
 4. The series spans Tuesdays from Jan 12 through Dec 7, 2027 at 9 PM New York time. The 22 Challenge pairs have irregular gaps. Remove unused Tuesdays in Zoom and verify all 22 actual dates against `challenge_pair` before opening sales. The service only accepts an exact Day 2 end, a 30-minute meeting, manual registration per occurrence, waiting room on, join before host off, both Zoom notification settings off and `allow_multiple_devices=false`. The [Zoom Meetings API](https://developers.zoom.us/docs/api/meetings/) describes `registrants_restrict_number` as a total registrant cap. Recheck the series if dates change.
@@ -12,13 +12,17 @@ This is a money change. Main coordinates review, application of migration 079 an
 
 ## Rehearsal and delivery
 
+Set `CHALLENGE_VIP_FREE_PROMOS` in **both FREA and Classroom** to the approved one-use code for the rehearsal. Both services trim and uppercase each comma-separated entry and require an exact match. An unset or blank list rejects every $0 charge. Clear the code in both apps after the test. Whop enforces the single-use limit.
+
 William uses a one-use 100% promo from his own Challenge registration. Check one TEST line in #leads-webinars, one Hyros Purchase, one Postmark delivery, seven private links at launch, one approved Zoom registrant for the right date and a VIP button on the original browser’s confirmation page. Check an unrelated browser, the public registration waiting for approval and a second device. Do not put private links or buyer information in tickets.
 
-The host uses the Day 2 admin roster for priority questions. Admit Kaitlyn from the waiting room with the paid guests. She uses her own staff registration. If needed, the host can remove her directly in Zoom. The VIP bot claim is never automatically replayed.
+The host uses the Day 2 admin roster for priority questions. Admit Kaitlyn from the waiting room with the paid guests. She uses her own staff registration. If needed, the host can remove her directly in Zoom. A room with a bot claim but no saved bot ID is stopped and gets one alert claim in `challenge_vip_rooms.alert_claimed_at`. Check Recall and Slack before any manual action. Never retry an uncertain join automatically.
 
 The Day 1 replay is the workshop recording. A second email waits for both `live_sessions.recording_url` values for that cohort and the end of Day 2. The payment cutoff is the start of Day 2. The VIP meeting begins at the end of Day 2.
 
 Main refunds the test in Whop and checks one refund line, removal from the Zoom occurrence, no VIP button on reload and a 404 for all private links. A refund blocks future link use immediately. Previously downloaded files or externally hosted assets already opened cannot be recalled. Rollback of 079 refuses to run while payment rows or unmatched refund records exist.
+
+The FREA webhook queues a PostHog `purchase_completed` event after its response for a confirmed active VIP receipt. Retries share the payment UUID. Hyros owns the Meta Purchase. Verify the native Whop integration during rehearsal.
 
 ## Reconciliation
 

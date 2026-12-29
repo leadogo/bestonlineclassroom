@@ -52,6 +52,7 @@ begin
   assert record_challenge_vip('pay_same_email',null,false);
   assert record_challenge_vip('pay_bad_proof',null,false);
   assert (select refunded_at is null and token=first_token from challenge_vip where payment_id='pay_vip');
+  assert (select alert_claimed_at is null from challenge_vip_rooms);
   update challenge_vip_rooms set kaitlyn_bot_id=bot,starts_at=now();
   assert vip_claim_kaitlyn_message(bot,'first',1)='challenge-vip';
   assert vip_reserve_kaitlyn_reply(bot,'first');

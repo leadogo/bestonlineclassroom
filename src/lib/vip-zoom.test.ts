@@ -106,3 +106,36 @@ test("one Kaitlyn join per eligible VIP occurrence with its own identity and iso
   assert.equal(state.bots,1);
   assert.equal(state.email, settings.RECALL_ZOOM_EMAIL);
 });
+
+test("concurrent cron ticks stop an ambiguous VIP bot once, even if the Slack response is lost", async t => {
+  const row = { ...room, starts_at: winter, session: { kaitlyn_stopped: false, status: "On" },
+    claimed_at: winter, kaitlyn_bot_id: null, stopped: false, alert_claimed_at: null };
+  let alerts = 0;
+  const logs = t.mock.method(console, "error", () => {});
+  const db = createClient("https://fixture.invalid", "fixture", { global: { fetch: async (input, init) => {
+    const { pathname, searchParams } = new URL(String(input));
+    if (pathname.endsWith("/challenge_vip")) return Response.json([{ payment_id: "pay_one" }]);
+    assert.ok(pathname.endsWith("/challenge_vip_rooms"));
+    if (init?.body) {
+      assert.equal(searchParams.get("occurrence_id"), "eq." + room.occurrence_id);
+      assert.equal(searchParams.get("alert_claimed_at"), "is.null");
+      assert.equal(searchParams.get("kaitlyn_bot_id"), "is.null");
+      if (row.alert_claimed_at || row.stopped) return Response.json([]);
+      Object.assign(row, JSON.parse(String(init.body)));
+    }
+    return Response.json(row.stopped && !init?.body ? [] : [row]);
+  } } });
+  const run = () => vipHosts(db, env, async () => assert.fail("no provider request"), Date.parse(winter),
+    async (channel, notice) => {
+      assert.equal(channel, "C087WRUKNBB");
+      assert.equal(notice.kind, "alert");
+      assert.match(notice.note!, /1234/);
+      alerts++;
+      throw Error("timeout");
+    });
+  for (const res of [...await Promise.all([run(), run()]), await run()]) assert.deepEqual(res, { failed: 0 });
+  assert.ok(row.alert_claimed_at);
+  assert.equal(row.stopped, true);
+  assert.equal(alerts, 1);
+  assert.equal(logs.mock.calls.length, 1);
+});
