@@ -6,7 +6,7 @@ import { knowledgeBlock, type KbRow } from "./kaitlyn-kb.ts";
 
 const PRICE = "William covers that live in a few minutes";
 const money = /\p{Sc}|%|\b(?:pric(?:e[sd]?|ing)|cost\w*|how\s*much|fees?|pay\w*|charges?|charging|discount\w*|deals?|promo\w*|coupon\w*|monthly|per month|investment|budget|expensive|afford\w*|free|rates?|subscription\w*|financ\w*|installments?|dollars?|bucks|usd|cad|cheap\w*|quote|special offer|off today|half off|percent off|savings?|on sale|complimentary|tuition|down payment|paid)\b/iu;
-const normalize = (s: string) => s.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase().replace(/\s+/g, " ").replace(/[?.!]+$/, "").trim();
+const normalize = (s: string) => s.normalize("NFKC").replace(/[\p{Cf}\p{Mn}\p{Me}\u115f\u1160\u3164\uffa0]/gu, "").toLowerCase().replace(/\s+/g, " ").replace(/[?.!]+$/, "").trim();
 
 type Approved = Pick<KbRow, "key" | "question" | "approved" | "approved_at" | "handling">;
 

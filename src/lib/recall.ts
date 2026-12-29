@@ -37,7 +37,7 @@ export function recall(env: Env, send = fetch) {
     return id + "/";
   }
   return {
-    prepareJoin(webinar: string) {
+    prepareJoin(webinar: string, vip = false) {
       const url = new URL(JSON.parse(env.RECALL_PANELIST_URLS ?? "{}")[webinar]);
       if (url.protocol !== "https:" || !/(^|\.)zoom\.us$/.test(url.hostname) || url.username || url.password
         || !["/w/" + webinar, "/j/" + webinar].includes(url.pathname) || !url.searchParams.get("tk")
@@ -45,6 +45,7 @@ export function recall(env: Env, send = fetch) {
       const endpoint = new URL("/api/webhooks/recall", env.NEXT_PUBLIC_APP_URL ?? "https://bestonlineclassroom.com");
       if (!signingKey(env) || endpoint.protocol !== "https:" || endpoint.username || endpoint.password
         || !/^\d+\.\d+$/.test(env.KAITLYN_ZOOM_DESK_TS ?? "")) throw Error("Zoom chat not configured");
+      if (vip) endpoint.searchParams.set("vip", "1");
       const payload = {
         meeting_url: url.href, bot_name: "Kaitlyn", zoom: { user_email: env.RECALL_ZOOM_EMAIL },
         recording_config: {
@@ -69,8 +70,8 @@ export function recall(env: Env, send = fetch) {
 }
 
 // Reserve before posting. A timeout is ambiguous, so never replay that key.
-export async function postOnce(db: SupabaseClient, api: ReturnType<typeof recall>, bot_id: string, key: string, message: string) {
-  const posts = () => db.from("kaitlyn_zoom_posts");
+export async function postOnce(db: SupabaseClient, api: ReturnType<typeof recall>, bot_id: string, key: string, message: string, vip = false) {
+  const posts = () => db.from(vip ? "vip_zoom_posts" : "kaitlyn_zoom_posts");
   const claim = await posts().insert({ bot_id, key, message });
   if (claim.error) throw Error("Cannot reserve Zoom post");
   await api.post(bot_id, message);

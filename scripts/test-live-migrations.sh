@@ -387,3 +387,12 @@ apply_migration 080_challenge_consent.sql
 sql -f supabase/tests/080_challenge_consent.sql
 sql -f supabase/tests/062_live_consent.sql
 sql -f supabase/tests/063_live_receipt_calendar.sql
+
+sql -1 -f supabase/migrations/079_challenge_vip.sql
+sql -1 -f supabase/migrations/079_challenge_vip.rollback.sql
+apply_migration 079_challenge_vip.sql
+sql -f supabase/tests/079_challenge_vip.sql
+
+sql -c "select record_challenge_vip('pay_rollback','{\"needs_refund\":\"invalid_amount\"}',false)"
+if sql -1 -f supabase/migrations/079_challenge_vip.rollback.sql 2>"$dir/guard"; then exit 1; fi
+grep -q 'Reconcile VIP payments' "$dir/guard"

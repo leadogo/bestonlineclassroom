@@ -22,7 +22,7 @@ function signed(payload: unknown, id = "delivery", timestamp = Math.floor(Date.n
   } });
 }
 
-function fixture() {
+function fixture(vip = false) {
   const state = { room: "ailg-l" as string | null, allow: true, slack: true, retryDesk: false, rows: [replay] as unknown[], calls: 0,
     sent: [] as string[], notices: [] as unknown[], claimed: new Set<string>(), prompts: [] as string[],
     decision: parseDecision({ action: "ask_william" }), logged: [] as string[] };
@@ -30,7 +30,7 @@ function fixture() {
     const { pathname, searchParams: q } = new URL(String(input));
     const body = init?.body && JSON.parse(String(init.body));
     state.calls++;
-    if (pathname.endsWith("/claim_kaitlyn_message")) {
+    if (pathname.endsWith(vip ? "/vip_claim_kaitlyn_message" : "/claim_kaitlyn_message")) {
       assert.equal(body.p_bot, bot);
       if (state.claimed.has(body.p_message)) {
         const retry = state.retryDesk;
@@ -54,8 +54,8 @@ function fixture() {
       assert.doesNotMatch(q.get("select")!, /\banswer\b/);
       return Response.json(Number(q.get("offset")) ? [] : state.rows);
     }
-    if (pathname.endsWith("/reserve_kaitlyn_reply")) return Response.json(state.allow);
-    assert.ok(pathname.endsWith("/kaitlyn_zoom_posts"));
+    if (pathname.endsWith(vip ? "/vip_reserve_kaitlyn_reply" : "/reserve_kaitlyn_reply")) return Response.json(state.allow);
+    assert.ok(pathname.endsWith(vip ? "/vip_zoom_posts" : "/kaitlyn_zoom_posts"));
     if (body.posted_at) state.logged.push(q.get("key")!);
     return Response.json([]);
   } } });
@@ -183,10 +183,20 @@ test("both postNotice payload shapes escape broadcast tokens and omit link_names
 });
 
 test("format characters embedded in price and discount questions cannot bypass the fixed reply", async () => {
-  for (const question of ["ＰＲ\u200bＩＣＥ?", "di\u2060sco\u00adunt?", "co\ufeffst?"]) {
+  for (const question of ["ＰＲ\u200bＩＣＥ?", "di\u2060sco\u00adunt?", "co\ufeffst?", "pr\u034fic\u20dde?", "pr\u115fi\u1160ce?", "di\u3164sco\uffa0unt?"]) {
     const { run, state } = fixture();
     await run(signed(chat(question)));
     assert.deepEqual(state.sent, ["William covers that live in a few minutes"]);
     assert.deepEqual(state.prompts, []);
   }
+});
+
+
+test("VIP chat uses isolated claims, reservations and post receipts", async () => {
+  const { state, run } = fixture(true);
+  state.room = "challenge-vip";
+  const req = signed(chat("Price?"));
+  await run(new Request(req.url + "?vip=1", { method: "POST", headers: req.headers, body: await req.text() }));
+  assert.deepEqual(state.logged, ["eq.reply:event-1"]);
+  assert.equal(state.sent.length, 1);
 });
