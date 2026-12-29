@@ -112,7 +112,7 @@ const saved = { zoom_join_url: "https://example.zoom.us/w/private", zoom_registr
 test("live registration ignores requested date, stores exact consent and reuses one seat and Zoom registration", async () => {
   assert.equal(liveConsent({ ...consent, sms_consent: "false" }), null);
   assert.deepEqual(liveConsent(consent), consent);
-  const parsed = parseRegisterBody({ ...claim, event: "ailg-l", session_date: "2027-07-01" });
+  const parsed = parseRegisterBody({ ...claim, event: "ailg-l", registration_id: "11111111-1111-4111-8111-111111111111", session_date: "2027-07-01" });
   assert.ok(parsed.ok);
   let seat: Record<string, unknown> | undefined;
   let calls = 0;
@@ -125,6 +125,7 @@ test("live registration ignores requested date, stores exact consent and reuses 
       assert.equal(row.session_date, undefined);
       assert.equal(row.event_id, undefined);
       assert.equal(row.email, claim.email);
+      assert.equal(row.site_registration_id, "11111111-1111-4111-8111-111111111111");
       const created = !seat;
       seat ??= row as Record<string, unknown>;
       return Response.json([{ ...seatDetails, seat_id: "seat", seat_token: seat.token, ready: !!seat.zoom_join_url, created }]);
@@ -138,7 +139,8 @@ test("live registration ignores requested date, stores exact consent and reuses 
   const first = await (await registerLive(db, parsed.input, consent, fake)).json();
   const retry = await (await registerLive(db, parsed.input, consent, fake)).json();
   assert.equal(calls, 1);
-  assert.deepEqual(retry, first);
+  assert.equal(first.created, true);
+  assert.deepEqual(retry, { ...first, created: false });
   assert.deepEqual(liveConsent(seat), consent);
   assert.doesNotMatch(JSON.stringify(first), /consent_|2001:db8|Mozilla/);
   assert.equal(seat?.zoom_join_url, saved.zoom_join_url);
