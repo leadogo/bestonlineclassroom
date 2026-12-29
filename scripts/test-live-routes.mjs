@@ -331,6 +331,7 @@ async function testRoutes() {
       const survey = { token: challenge.token, want: "learn_ai" };
       {
         const booking = JSON.parse(await call("register", challengeSignup));
+        assert.equal(booking.created, true);
         assert.equal(booking.join_url, "https://join.bookmoreshowings.com/" + challenge.token);
         for (const row of [booking, JSON.parse(await call(challengeNext)), JSON.parse(await call(status + challengeRid)),
           JSON.parse(await call("registrants/status?token=" + challenge.token))]) {
@@ -351,6 +352,7 @@ async function testRoutes() {
         assert.equal(details.session_date, kaiSession.session_date);
         await call("register", { ...body, consent_text: "" }, 422);
         const result = JSON.parse(await call("register", body));
+        assert.equal(result.created, true);
         assert.equal(result.session_start_iso, kaiSession.starts_at);
         assert.equal(result.join_url, "https://join.bookmoreshowings.com/" + kaiSeat.token);
         assert.equal(result.replay_url, "");
@@ -374,10 +376,11 @@ async function testRoutes() {
       expectedEvidence = evidence;
       assert.equal("consent_received_at" in first, false);
       for (const key of Object.keys(evidence)) assert.equal(key in first, false);
+      assert.equal(first.created, true);
       assert.equal(first.zoom, "pending");
       assert.equal(first.session_date, session_date);
-      assert.deepEqual(JSON.parse(await call("register", signup)), first);
-      assert.deepEqual(JSON.parse(await call("register", { ...signup, registration_id: alias })), first);
+      assert.deepEqual(JSON.parse(await call("register", signup)), { ...first, created: false });
+      assert.deepEqual(JSON.parse(await call("register", { ...signup, registration_id: alias })), { ...first, created: false });
       await checkPayment(alias, seat);
       await checkPayment(rid, seat);
       const live = JSON.parse(await call(status + rid));
