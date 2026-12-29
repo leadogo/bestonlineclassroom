@@ -18,6 +18,7 @@ const kaiSeat = { ...seat, event_id: "kai", seat_id: "k", short_name: "Katherine
 const challengePath = "/abcdefghjkm4";
 const pair = { ...seat, event_id: "challenge", short_name: "2-Day Challenge", seat_date: seat.session_date,
   day2_start: kaiSeat.starts_at, day2_end: "2099-01-07T01:30:00Z" };
+let kaiSession = kaiSeat;
 let result = seat;
 const dates = [session, { ...session, session_date: "2099-03-17", starts_at: "2099-03-17T23:00:00Z", ends_at: "2099-03-18T01:00:00Z" }];
 let upcoming = dates;
@@ -59,10 +60,11 @@ const fixture = http.createServer(async (req, res) => {
       assert.match(query.get("starts_at") ?? query.get("ends_at"), /^gt\./);
       if (query.get("event_id") === "eq.kai") {
         assert.equal(query.get("session_date"), "gte." + kaiSeat.session_date);
-        return send([kaiSeat]);
+        assert.equal(query.get("select"), "session_date,starts_at,ends_at");
+        return send([kaiSession]);
       }
       if (query.get("event_id") === "eq.live") {
-        assert.equal(query.get("select"), "session_date,starts_at");
+        assert.equal(query.get("select"), "session_date,starts_at,ends_at");
         assert.equal(query.get("session_date"), "gte." + result.session_date);
         assert.equal(query.get("limit"), "1");
         assert.equal(query.get("status"), "neq.Vacation");
@@ -125,9 +127,16 @@ async function run(checkPair = false) {
       const ics = await call("/calendar" + kaiPath);
       assert.match(ics.html, /SUMMARY:Katherine AI Live/);
       assert.match(ics.html, /DTSTART:20990107T000000Z/);
+      assert.match(ics.html, /DTEND:20990107T020000Z/);
       assert.ok(ics.html.includes("LOCATION:" + origin + kaiPath));
       assert.match(ics.headers["content-disposition"], /katherine-ai-live.ics/);
       assert.equal(taps.at(-1).event_id, "kai");
+      kaiSession = { ...kaiSeat, session_date: "2099-03-18", starts_at: "2099-03-18T23:00:00Z", ends_at: "2099-03-19T01:00:00Z" };
+      const summer = await call("/calendar" + kaiPath + "/ics");
+      assert.match(summer.html, /DTSTART:20990318T230000Z/);
+      assert.match(summer.html, /DTEND:20990319T010000Z/);
+      const google = new URL((await call("/calendar" + kaiPath + "/google")).location);
+      assert.equal(google.searchParams.get("dates"), "20990318T230000Z/20990319T010000Z");
       const pending = await call("/?state=pending&event=kai-live");
       assert.match(pending.html, /Katherine AI Live/);
       assert.match(pending.html, /thefuturerealestateagent.com\/katherine/);
@@ -197,10 +206,10 @@ async function run(checkPair = false) {
         const details = url.searchParams.get(google ? "details" : "body");
         assert.equal(details, "Your private link to join the training: " + origin + path);
         assert.doesNotMatch(details, /zoom\.us/);
-        if (google) assert.equal(url.searchParams.get("dates"), "20990106T000000Z/20990106T011500Z");
+        if (google) assert.equal(url.searchParams.get("dates"), "20990106T000000Z/20990106T020000Z");
         else {
           assert.equal(url.searchParams.get("startdt"), "2099-01-06T00:00:00.000Z");
-          assert.equal(url.searchParams.get("enddt"), "2099-01-06T01:15:00.000Z");
+          assert.equal(url.searchParams.get("enddt"), "2099-01-06T02:00:00.000Z");
         }
       } else {
         assert.equal(entry.status, 200);
@@ -208,7 +217,7 @@ async function run(checkPair = false) {
         assert.match(entry.headers["content-disposition"], provider === "apple" ? /^inline/ : /^attachment/);
         assert.equal(entry.html.match(/BEGIN:VEVENT/g)?.length, 1);
         assert.match(entry.html, /DTSTART:20990106T000000Z/);
-        assert.match(entry.html, /DTEND:20990106T011500Z/);
+        assert.match(entry.html, /DTEND:20990106T020000Z/);
         assert.match(entry.html, /TRIGGER:-PT15M/);
         assert.ok(entry.html.includes("LOCATION:" + origin + path));
       }
@@ -219,7 +228,7 @@ async function run(checkPair = false) {
     upcoming = dates.slice(1);
     const later = await call(calendar);
     assert.match(later.html, /DTSTART:20990317T230000Z/);
-    assert.match(later.html, /DTEND:20990318T001500Z/);
+    assert.match(later.html, /DTEND:20990318T010000Z/);
     assert.ok(later.html.includes("LOCATION:" + origin + path));
     assert.equal((await recover("fixture@example.invalid", "https://other.invalid")).status, 404);
     for (const address of ["fixture@example.invalid", "nobody@example.invalid"]) {

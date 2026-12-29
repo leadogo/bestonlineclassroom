@@ -13,16 +13,13 @@ export function deviceCalendar(agent: string) {
   return /iPhone|iPad|Macintosh|Mac OS X/i.test(agent) && !/Android/i.test(agent) ? "apple" : "google";
 }
 
-type Session = { starts_at: string; session_date: string };
-const CALENDAR_MS = 75 * 60_000;
+type Session = { starts_at: string; ends_at: string; session_date: string };
 
-// Keep tonight while the calendar event is running. The Zoom room can
-// stay open longer than the 75 minutes on the invite.
+// Keep the current occurrence until its scheduled end, then offer the next one.
 export async function nextCalendarSession(db: SupabaseClient, seat: { event_id: string; session_date: string }, now = new Date()) {
   const { data, error } = await db.from("live_sessions")
-    .select("session_date, starts_at").eq("event_id", seat.event_id)
+    .select("session_date, starts_at, ends_at").eq("event_id", seat.event_id)
     .gte("session_date", seat.session_date).gt("ends_at", now.toISOString())
-    .gt("starts_at", new Date(now.getTime() - CALENDAR_MS).toISOString())
     .neq("status", "Vacation").order("starts_at").order("session_date").limit(1).maybeSingle<Session>();
   if (error) throw new Error("Calendar unavailable");
   return data;
@@ -30,9 +27,8 @@ export async function nextCalendarSession(db: SupabaseClient, seat: { event_id: 
 
 function calendarEntry(session: Session, title: string, code: string) {
   const url = liveJoinUrl(code);
-  const start = new Date(session.starts_at);
   return {
-    title, url, start, end: new Date(start.getTime() + CALENDAR_MS),
+    title, url, start: new Date(session.starts_at), end: new Date(session.ends_at),
     description: "Your private link to join the training: " + url,
     uid: code + "-" + session.session_date + "@join.bookmoreshowings.com",
   };
@@ -56,11 +52,10 @@ export function calendarFile(session: Session, title: string, code: string) {
 }
 
 export function challengeCalendar(pair: ChallengePair, code: string) {
-  return buildCalendar([[pair.starts_at, pair.ends_at], [pair.day2_start, pair.day2_end]].map(([start, end], i) => ({
-    ...calendarEntry({ starts_at: start, session_date: pair.seat_date + "-" + (i + 1) },
-      pair.short_name + (i ? " • Day 2 • AI Day" : " • Day 1 • AI Appointments"), code),
-    end: new Date(end),
-  })));
+  return buildCalendar([[pair.starts_at, pair.ends_at], [pair.day2_start, pair.day2_end]].map(([starts_at, ends_at], i) =>
+    calendarEntry({ starts_at, ends_at, session_date: pair.seat_date + "-" + (i + 1) },
+      pair.short_name + (i ? " • Day 2 • AI Day" : " • Day 1 • AI Appointments"), code)
+  ));
 }
 
 export type CalendarTap = { at: string; src: string | null };

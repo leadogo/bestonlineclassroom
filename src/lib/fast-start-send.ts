@@ -46,13 +46,14 @@ export async function buyerSession(registrantId: string | null) {
   const reg = await db().from("registrants").select("first_name, email, session_date, event_id").eq("id", registrantId).maybeSingle();
   if (reg.error) throw reg.error;
   if (!reg.data) return null;
+  const ev = await db().from("events").select("slug").eq("id", reg.data.event_id).maybeSingle<{ slug: string }>();
+  if (ev.error) throw ev.error;
   const buyer = {
+    event: ev.data?.slug ?? null,
     firstName: (reg.data.first_name as string | null) ?? null,
     email: (reg.data.email as string | null) ?? null,
   };
-  const ev = await db().from("events").select("slug").eq("id", reg.data.event_id).maybeSingle();
-  if (ev.error) throw ev.error;
-  if (ev.data?.slug === AILG_LIVE) {
+  if (buyer.event === AILG_LIVE) {
     // Live buyers keep the recording of their occurrence. Never substitute a room video or Zoom join URL.
     const live = await db().from("live_sessions").select("ends_at, recording_url")
       .eq("event_id", reg.data.event_id).eq("session_date", reg.data.session_date)
@@ -64,7 +65,7 @@ export async function buyerSession(registrantId: string | null) {
       videoUrl: live.data?.recording_url ?? null,
     };
   }
-  const event = ev.data && hasReplay(ev.data.slug) ? await getEvent(ev.data.slug) : null;
+  const event = buyer.event && hasReplay(buyer.event) ? await getEvent(buyer.event) : null;
   const session = event ? sessionFor(scheduleOf(event), reg.data.session_date) : null;
   return {
     ...buyer,

@@ -84,14 +84,15 @@ function eventLines(i: Invite | CalendarEntry) {
 
 type SessionLike = { date: string; start: Date; end: Date };
 
-/** The registrant's invite, the one the confirmation email attaches (Jeremy, 2026-09-20: 1h15 on the calendar). No replay mention: every registrant gets it, and the replay is offered to kit buyers only (William, Dec 13, MAR-31). */
-export function calendarInvite(p: { token: string; first_name: string; email: string | null }, e: { title: string; host_name: string }, session: SessionLike, joinLink: string, organizerEmail: string): string {
+/** Live invitations cover the scheduled session. Recorded rooms keep the 75-minute hold. No replay mention: every registrant gets it, and the replay is offered to kit buyers only (William, Dec 13, MAR-31). */
+export function calendarInvite(p: { token: string; first_name: string; email: string | null }, e: { title: string; host_name: string; join_mode?: "room" | "zoom" | null }, session: SessionLike, joinLink: string, organizerEmail: string): string {
+  const live = e.join_mode === "zoom";
   return buildInvite({
     uid: `${p.token}-${session.date}@bestonlineclassroom.com`,
     start: session.start,
-    end: new Date(session.start.getTime() + 75 * 60_000),
+    end: live ? session.end : new Date(session.start.getTime() + 75 * 60_000),
     title: e.title,
-    description: `Your private link to join: ${joinLink}\nOpen it a few minutes early and turn the sound on when it starts.\nIt runs just over an hour. Can't make it live? Join the next live session instead.`,
+    description: `Your private link to join: ${joinLink}\nOpen it a few minutes early and turn the sound on when it starts.\n${live ? "" : "It runs just over an hour. "}Can't make it live? Join the next live session instead.`,
     url: joinLink,
     organizerName: e.host_name,
     organizerEmail,

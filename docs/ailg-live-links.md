@@ -34,6 +34,6 @@ Use ordinary links with referrer suppression and prefetch disabled. Keep the bra
 | `/calendar/<code>/apple` | Inline calendar file |
 | `/calendar/<code>/ics` | Calendar file download |
 
-Each link adds one 75-minute event for the next available training with the personal join URL in the location and description. Apple and ICS files carry a 15-minute alarm. The web editors leave reminder settings to the user. The same link follows the next date after a missed session. Opening the calendar never claims a seat. If no dates remain, it shows the next-session message.
+AILG Live and Katherine Live links use the full scheduled window in `live_sessions`, currently 7–9 PM Eastern. The personal join URL appears in the location and description. Apple and ICS files carry a 15-minute alarm. The web editors leave reminder settings to the user. The same link follows the next date after a missed session. Opening the calendar never claims a seat. If no dates remain, it shows the next-session message.
 
 The AILG Live admin page counts join taps per session and calendar button taps by Eastern day. Only the first tap for a seat and provider counts for the next 10 minutes. Repeat taps still open the calendar. A calendar tap means someone requested a file or opened an editor. Only the provider knows whether the event was saved. Recorded classroom links and reporting stay on their existing paths.

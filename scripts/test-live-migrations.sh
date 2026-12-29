@@ -419,3 +419,26 @@ sql -f supabase/tests/081_challenge_vip_time.sql
 sql -c "select record_challenge_vip('pay_rollback','{\"needs_refund\":\"invalid_amount\"}',false)"
 if sql -1 -f supabase/migrations/079_challenge_vip.rollback.sql 2>"$dir/guard"; then exit 1; fi
 grep -q 'Reconcile VIP payments' "$dir/guard"
+
+# 082 adds only the missing key. Compare every event's tags across rollback.
+event_tags() {
+  sql -Atc "select slug,tags from events order by slug"
+}
+sql -c "update events set tags=tags||'{\"fixture\":\"preserve\"}'::jsonb where slug='ailg-l'"
+before_tags=$(event_tags)
+# A pre-existing registration mapping must never be claimed, even if identical.
+if sql -1 -c "update events set tags=tags||'{\"registered\":\"ailg-l_registered\"}'::jsonb where slug='ailg-l'" \
+  -f supabase/migrations/082_ailg_live_registered.sql 2>"$dir/guard"; then exit 1; fi
+grep -q 'Check the AILG Live event' "$dir/guard"
+[[ $(event_tags) == "$before_tags" ]]
+apply_migration 082_ailg_live_registered.sql
+sql -f supabase/tests/082_ailg_live_registered.sql
+sql -c "update events set tags=tags||'{\"registered\":\"later\"}'::jsonb where slug='ailg-l'"
+if sql -1 -f supabase/migrations/082_ailg_live_registered.rollback.sql 2>"$dir/guard"; then exit 1; fi
+grep -q 'Reconcile the AILG Live' "$dir/guard"
+[[ $(sql -Atc "select tags->>'registered' from events where slug='ailg-l'") == later ]]
+sql -c "update events set tags=tags||'{\"registered\":\"ailg-l_registered\"}'::jsonb where slug='ailg-l'"
+sql -1 -f supabase/migrations/082_ailg_live_registered.rollback.sql
+[[ $(event_tags) == "$before_tags" ]]
+apply_migration 082_ailg_live_registered.sql
+sql -f supabase/tests/082_ailg_live_registered.sql

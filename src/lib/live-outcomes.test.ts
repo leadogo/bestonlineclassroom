@@ -20,7 +20,7 @@ const tags = { attended: "stayed", left_early: "early", missed: "absent", regist
 function fixture() {
   process.env.live_outcomes_enabled = "1";
   delete process.env.zoom_attendance_enabled;
-  const event = { slug: "new-funnel", join_mode: "zoom", zoom_webinar_id: "123", pitch_at_seconds: 1800 as number | null, tags: { ...tags } };
+  const event = { slug: "new-funnel", join_mode: "zoom", zoom_webinar_id: "123", pitch_at_seconds: 1800 as number | null, tags: { ...tags } as Record<string, string> };
   const session = { session: null as string | null, event_id: "live", event, session_date, zoom_occurrence_id: "5678",
     starts_at: "2027-01-06T00:00:00Z", ends_at: "2027-01-06T00:45:00Z" };
   const seats = ["1", "2", "3"].map(id => ({
@@ -355,7 +355,10 @@ test("only an admin confirming the current matching list with both switches on c
   assert.equal(audit.offer, firstPress);
   assert.equal(audit.manual, false);
   assert.equal(f.acWrites, 0);
+  // 060 leaves tags empty. Only 082's registration mapping is needed after review.
+  f.event.tags = { registered: "ailg-l_registered" };
   const { plan } = await planCronOutcomes(now);
+  assert.ok(plan.every(p => "live" in p && p.live.names.registered === "ailg-l_registered"));
   assert.deepEqual(plan.map(p => p.tag), ["ailgl_2027-01-05_leftearly", "ailgl_2027-01-05_attended", "ailgl_2027-01-05_noshow"]);
   assert.equal(f.reports, 0);
 });

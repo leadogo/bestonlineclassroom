@@ -29,6 +29,7 @@ export async function POST(request: Request) {
   const ready = b ? recordingState(b.availableAt, b.videoUrl, new Date()) === "due" : false;
   return Response.json({
     status: "active",
+    event: b?.event ?? null,
     first_name: b?.firstName ?? null,
     items: fastStartItems(process.env),
     recording: { available_at: b?.availableAt?.toISOString() ?? null, url: ready ? b!.videoUrl : null },
