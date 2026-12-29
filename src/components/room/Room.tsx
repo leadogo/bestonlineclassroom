@@ -120,7 +120,7 @@ export function Room(p: RoomProps & { simulated: SimulatedRow[] }) {
 
   return (
     <div ref={root} className={`flex h-dvh flex-col bg-room text-ink ${full && !nativeFull ? "fixed inset-0 z-50" : ""}`}>
-      {!(full && !nativeFull) && <TopBar title={p.title} iconUrl={p.iconUrl} live={live} offset={offset} watching={watching} preview={p.preview} />}
+      {!(full && !nativeFull) && <TopBar title={p.eventSlug === "kai-r" ? "Recording · " + p.title : p.title} iconUrl={p.iconUrl} live={live} offset={offset} watching={watching} preview={p.preview} />}
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row landscape-phone:flex-row">
         <div className={`relative flex w-full shrink-0 flex-col bg-black lg:min-h-0 lg:flex-1 landscape-phone:h-full landscape-phone:flex-1 ${!live || chatHidden ? "min-h-0 flex-1" : ""}`}>
           <div className={`relative w-full lg:aspect-auto lg:min-h-0 lg:flex-1 landscape-phone:aspect-auto landscape-phone:flex-1 ${!live || chatHidden ? "min-h-0 flex-1" : "aspect-video"}`} onClick={live ? revealCard : undefined}>

@@ -7,6 +7,7 @@ import { resolveForSession } from "@/lib/attendees";
 import { currentOrNextSession, eventStartLabel, fourZones, isBlackoutNow, nextSession, roomState, scheduleOf, signupSession } from "@/lib/daily-schedule";
 import { PRESENCE_GRACE_MS } from "@/lib/outcomes";
 import { crowdShare } from "@/lib/crowd";
+import { arrivalCopy, KAI_R } from "@/lib/recorded-events";
 import { getEvent } from "@/lib/events";
 import { cleanParams, toQuery } from "@/lib/params";
 import { createGuest } from "@/lib/attendees";
@@ -94,7 +95,7 @@ export default async function OpenPage({ params, searchParams }: { params: Promi
     const { data } = await db().from("link_clicks").select("registrant_id").eq("event_id", event.id).eq("session_date", session.date).eq("outcome", "countdown").eq("bot", false).gte("at", new Date(session.start.getTime() - 15 * 60_000).toISOString()).limit(2000);
     realOpeners = new Set((data ?? []).map((c) => c.registrant_id).filter(Boolean)).size;
   }
-  const when = live ? `Started ${easternClock} Eastern · you'll join at the live minute` : `${isToday ? "Today" : dayLabel} · ${easternClock} Eastern · ${others}`;
+  const when = live ? `Started ${easternClock} Eastern · you'll ${arrivalCopy(slug)}` : `${isToday ? "Today" : dayLabel} · ${easternClock} Eastern · ${others}`;
 
   return (
     <main className="min-h-screen bg-room px-4 py-8 sm:py-12">
@@ -113,7 +114,7 @@ export default async function OpenPage({ params, searchParams }: { params: Promi
             </div>
           </div>
           <div className="px-5 py-5 sm:px-6">
-            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted">You&rsquo;re in the right room</p>
+            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted">{slug === KAI_R ? "Recording" : "You’re in the right room"}</p>
             <h1 id="join-title" className="mt-1 text-xl font-bold leading-snug text-balance sm:text-2xl">{event.title}</h1>
             <div className="mt-3 flex items-center gap-3">
               {event.host_avatar_url ? <img src={event.host_avatar_url} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-line" /> : null}

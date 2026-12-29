@@ -1,6 +1,7 @@
 // Tonight's event, as the admin UI will one day enter it. Idempotent: re-running updates the same row and keeps
 // whatever the upload script stored for the video. Run: npm run seed -- --event ailg-r
 import { parseArgs } from "node:util";
+import { ENCORE_CHECKOUT } from "../src/lib/recorded-events.ts";
 import { db } from "../src/lib/db.ts";
 
 const EVENTS: Record<string, Record<string, unknown>> = {
@@ -22,8 +23,8 @@ const EVENTS: Record<string, Record<string, unknown>> = {
     cta_label: "Get Katherine AI",
     cta_title: "Katherine AI",
     cta_subtitle: "Choose your payment option at checkout.",
-    cta_href: "https://whop.com/checkout/plan_QjtHK0cjVcJfJ",
-    end_url: "https://aiforagentsmasterclass.com/join-community-expired",
+    cta_href: ENCORE_CHECKOUT,
+    end_url: ENCORE_CHECKOUT,
     chapters: [
       { at: 0, label: "Start" },
       { at: 482, label: "Who William is" },

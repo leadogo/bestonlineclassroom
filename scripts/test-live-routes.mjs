@@ -1,5 +1,6 @@
 // Run after next build. Only loopback fixtures, no inherited credentials.
 import assert from "node:assert/strict";
+import { isBlackoutNow } from "../src/lib/daily-schedule.ts";
 import { accessToken } from "../src/lib/fast-start.ts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -7,7 +8,7 @@ import http from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 
 const recorded = { video_url: "https://fixture.invalid/room.mp4", id: "rec", slug: "ailg-r", timezone: "America/New_York", start_time: "19:00", video_seconds: 8386, days: [] };
-const encore = { ...recorded, id: "encore", slug: "kai-r", end_url: "https://fixture.invalid/expired", replay_hours: 0 };
+const encore = { ...recorded, title: "Katherine AI Masterclass", host_name: "William", id: "encore", slug: "kai-r", end_url: "https://fixture.invalid/expired", replay_hours: 0 };
 const encoreToken = "abcdefghjkm8";
 const event = { slug: "ailg-l", join_mode: "zoom", full_title: "Test title", short_name: "Live" };
 const starts_at = "2027-01-06T00:00:00.000Z";
@@ -121,6 +122,7 @@ const fixture = http.createServer(async (request, response) => {
         return send(upload ? [upload] : []);
       }
       if (q.get("event.slug") === "eq.kai-live") {
+        if (q.get("session_date") === "eq.2027-01-07") return send([]);
         if (q.has("session_date")) assert.equal(q.get("session_date"), "eq." + kaiSession.session_date);
         else assert.match(q.get("starts_at"), /^gt\./);
         return send([kaiSession]);
@@ -182,6 +184,7 @@ const fixture = http.createServer(async (request, response) => {
       if (q.get("site_registration_id") === "eq." + kaiAlias) return send([{ registrant_id: "k" }]);
       if (failLookup) { response.statusCode = 400; return send({}); }
       return send(aliasCreated && q.get("site_registration_id") === "eq." + alias ? [{ registrant_id: seat.id }] : []);
+    case "blocked_ips": return send([]);
     case "link_clicks": return send([]);
     case "live_directory_alerts": return send([]);
     case "simulated_messages":
@@ -220,7 +223,7 @@ async function testRoutes() {
   const base = "http://127.0.0.1:" + port + "/api/";
   const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], {
     env: {
-      PATH: process.env.PATH, NEXT_TELEMETRY_DISABLED: "1", REGISTER_SECRET: "fixture", CRON_SECRET: "fixture",
+      PATH: process.env.PATH, NEXT_TELEMETRY_DISABLED: "1", REGISTER_SECRET: "fixture", PREVIEW_KEY: "test-room", CRON_SECRET: "fixture",
       SUPABASE_URL: "http://127.0.0.1:" + fixture.address().port, SUPABASE_SERVICE_ROLE_KEY: "fixture",
       FAST_START_SECRET: "fixture", VIP_WELCOME_ON: "0", ZOOM_ACCOUNT_ID: "", ZOOM_CLIENT_ID: "", ZOOM_CLIENT_SECRET: "",
     },
@@ -350,6 +353,12 @@ async function testRoutes() {
         const details = JSON.parse(await call(kaiNext));
         assert.equal(details.event, kai.slug);
         assert.equal(details.session_date, kaiSession.session_date);
+        const checkoutDate = kaiNext + "&date=" + kaiSession.session_date;
+        assert.deepEqual(JSON.parse(await call(checkoutDate)), details);
+        await call(checkoutDate, null, 401, false);
+        await call(kaiNext + "&date=invalid", null, 400);
+        await call(kaiNext + "&date=2027-01-07", null, 404);
+        assert.equal(JSON.parse(await call(next + "&date=ignored")).event, "ailg-l");
         await call("register", { ...body, consent_text: "" }, 422);
         const result = JSON.parse(await call("register", body));
         assert.equal(result.created, true);
@@ -408,7 +417,15 @@ async function testRoutes() {
     await call("registrants/send-link", { token: encoreToken }, 404);
     assert.deepEqual(JSON.parse(await call("simulated?event=kai-r")), { rows: [] });
     await call("video?at=0&token=" + encoreToken, null, 403);
-    assert.equal((await fetch(new URL("/w/kai-r", base))).status, 200);
+    const entry = await fetch(new URL("/w/kai-r", base));
+    assert.equal(entry.status, 200);
+    const html = await entry.text();
+    if (!isBlackoutNow()) {
+      assert.match(html, />Recording<\/p>/);
+      const room = await fetch(new URL("/j/" + encoreToken + "?at=3711&key=test-room", base));
+      assert.equal(room.status, 200);
+      assert.match(await room.text(), /Recording · Katherine AI Masterclass/);
+    }
     await call("video?kind=replay&token=" + encoreToken, null, 410);
     await call("video?token=" + encoreToken, null, 403);
     assert.equal(JSON.parse(await call("video?kind=replay&token=" + token)).url, recorded.video_url);
