@@ -45,7 +45,9 @@ export function contentReady(env: Record<string, string | undefined>, copy = { c
 
 export async function recordings(db: SupabaseClient, row: Access) {
   if (!(Date.now() >= Date.parse(row.starts_at))) return null;
+  // Normally Day 2 ends at the 8:30 VIP handoff. Honor any rescheduled end as well.
   const { data, error } = await db.from("live_sessions").select("session_date,recording_url")
+    .lte("ends_at", new Date().toISOString())
     .eq("event_id", row.event_id).neq("status", "Vacation").in("session_date", [row.seat_date, row.day2]);
   if (error) throw Error("Replay lookup failed");
   const video = (date: string) => data.find(s => s.session_date === date)?.recording_url;

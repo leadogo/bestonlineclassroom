@@ -92,7 +92,7 @@ function fixture(now = Date.parse("2026-12-28")) {
   }));
   const windows = sheet.slice(1).map(row => {
     const [, month, day] = row[0].split("-").map(Number);
-    return { id: row[6], occurrence_id: row[7], start_time: zoned(2027, month, day, 19, 0, "America/New_York").toISOString(), duration: 120 };
+    return { id: row[6], occurrence_id: row[7], start_time: zoned(2027, month, day, 19, 0, "America/New_York").toISOString(), duration: row[3] === "d2" ? 90 : 120 };
   });
   const claims = new Set<string>();
   const writes: { p_sessions: Record<string, string>[]; p_funnels: Record<string, string | number>[] }[] = [];
@@ -155,6 +155,17 @@ test("read-only Sheets and Zoom → 114 verified cache rows", async t => {
   assert.equal(rows[0].zoom_starts_at, "2027-01-06T00:00:00.000Z");
   assert.equal(rows.find(r => r.date === "2027-07-08")?.zoom_starts_at, "2027-07-08T23:00:00.000Z");
   assert.equal(f.alerts, 0);
+});
+
+test("a two-hour Challenge Day 2 is flagged even when the start matches", async t => {
+  const { f, send, run } = fixture();
+  t.mock.method(globalThis, "fetch", send);
+  const index = f.sheet.findIndex(row => row[3] === "d2");
+  f.windows[index - 1].duration = 120;
+  assert.deepEqual(await run(), { ok: true, updated: 114, skipped: [], drift: [index + 1] });
+  assert.match(f.writes[0].p_sessions[index - 1].zoom_check, /120 min/);
+  f.windows[index - 1].duration = 90;
+  assert.deepEqual(await run(), { ok: true, updated: 114, skipped: [], drift: [] });
 });
 
 test("moved date keeps Zoom identity, Vacation is explicit, skipped rows are reported once", async t => {

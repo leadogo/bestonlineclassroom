@@ -35,7 +35,7 @@ const kaiSeat = { ...person, id: "k", token: "abcdefghjkm3", event: kai, site_re
 const challengeRid = rid.replace("12345", "22349");
 const pair = { event_id: "challenge", title: "2-Day Challenge", short_name: "2-Day Challenge", seat_date: "2027-01-11",
   starts_at: "2027-01-12T00:00:00.000Z", ends_at: "2027-01-12T02:00:00.000Z",
-  day2_start: "2027-01-13T00:00:00.000Z", day2_end: "2027-01-13T02:00:00.000Z" };
+  day2_start: "2027-01-13T00:00:00.000Z", day2_end: "2027-01-13T01:30:00.000Z" };
 const challenge = { ...person, id: "c", token: "abcdefghjkm4", event: { slug: "challenge" },
   site_registration_id: challengeRid, session_date: pair.seat_date };
 let created = false;

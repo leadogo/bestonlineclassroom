@@ -20,7 +20,7 @@ function fixture() {
     alert_sent_at: null, guide: null, day2_start: now(30000),
   };
   const data: Record<string, unknown> = row;
-  const state = { timeout: false, cancelFailed: false, recorded: false, purchased: false, missing: false };
+  const state = { timeout: false, cancelFailed: false, recorded: false, purchased: false, missing: false, day2Running: false };
   const alerts: string[] = [];
   const videos = [{ session_date: row.seat_date, recording_url: "https://example.invalid/1" }];
   const db = createClient("https://fixture.invalid", "fixture", { global: { fetch: async (input, init) => {
@@ -36,8 +36,9 @@ function fixture() {
     }
     if (pathname.endsWith("/live_sessions")) {
       assert.equal(q.get("event_id"), "eq.challenge");
-      assert.equal(q.get("session_date"), "in.(2027-01-11,2027-01-12)");
-      return Response.json(videos);
+      assert.equal(q.get("session_date"), "in.(" + row.seat_date + "," + row.day2 + ")");
+      const ended = q.get("ends_at")?.startsWith("lte.");
+      return Response.json(state.day2Running && ended ? videos.slice(0,1) : videos);
     }
     assert.ok(pathname.endsWith("/challenge_vip"));
     for (const [field, filter] of q) {
@@ -236,8 +237,8 @@ test("promo label, no unsafe Slack content, DST and missing delivery assets", ()
   assert.equal(contentReady({}),false);
   assert.match(vipHeadline({ buyer: "Ana", cents: 0 },false),/TEST/);
   assert.doesNotMatch(vipHeadline({ buyer: "<!here>\\nhttps://example.invalid", cents: 2997 },false), /<!|https:|@/);
-  for (const starts_at of ["2027-01-13T02:00:00Z","2027-03-24T01:00:00Z"]) {
-    assert.match(vipEmail({ ...row, starts_at },"welcome").text,/9:00 PM ET/);
+  for (const starts_at of ["2027-01-13T01:30:00Z","2027-03-24T00:30:00Z"]) {
+    assert.match(vipEmail({ ...row, starts_at },"welcome").text,/8:30 PM ET/);
   }
 });
 
@@ -288,4 +289,41 @@ test("only the original active VIP receipt can confirm purchase analytics on ret
   row.refunded_at = null;
   row.needs_refund = "duplicate";
   assert.deepEqual(await vipRequest(db, input, api), ack);
+});
+
+test("8:30 VIP access cannot release replay links or the recordings email during Day 2", async () => {
+  const { row, db, videos, state, mail, run } = fixture();
+  row.starts_at = now(-60000);
+  state.day2Running = true;
+  videos.push({ session_date: row.day2, recording_url: "https://example.invalid/2" });
+  await run();
+  assert.equal(mail.length, 1);
+  assert.equal(await vipAsset(db, token, "day2"), null);
+  state.day2Running = false;
+  row.due_at = now(-1);
+  await run();
+  assert.equal(mail.length, 2);
+  assert.deepEqual(await vipAsset(db, token, "day2"), { url: videos[1].recording_url });
+});
+
+test("ready recordings unlock at the 8:30 Eastern handoff in both seasons", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  for (const [day1, day2, handoff] of [
+    ["2027-01-11", "2027-01-12", "2027-01-13T01:30:00.000Z"],
+    ["2027-03-22", "2027-03-23", "2027-03-24T00:30:00.000Z"],
+  ]) {
+    t.mock.timers.setTime(Date.parse(handoff) - 1);
+    const { row, db, videos, mail, run } = fixture();
+    Object.assign(row, { seat_date: day1, day2, starts_at: handoff });
+    videos[0].session_date = day1;
+    videos.push({ session_date: day2, recording_url: "https://example.invalid/2" });
+    await run();
+    assert.equal(mail.length, 1);
+    assert.equal(row.due_at, handoff);
+    assert.equal(await vipAsset(db, token, "day2"), null);
+    t.mock.timers.tick(1);
+    await run();
+    assert.equal(mail.length, 2);
+    assert.deepEqual(await vipAsset(db, token, "day2"), { url: videos[1].recording_url });
+  }
 });

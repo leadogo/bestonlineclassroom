@@ -8,12 +8,12 @@ const env = { CHALLENGE_VIP_MEETING_ID: "12345678901", ZOOM_ACCOUNT_ID: "test", 
 const room = { meeting_id: env.CHALLENGE_VIP_MEETING_ID, occurrence_id: "1234" };
 const person = { zoom_id: null, buyer: "Ana Jones", email: "ana@example.invalid" };
 const url = "https://us02web.zoom.us/j/" + room.meeting_id + "?tk=personal";
-const winter = "2027-01-13T02:00:00Z", summer = "2027-03-24T01:00:00Z";
+const winter = "2027-01-13T01:30:00Z", summer = "2027-03-24T00:30:00Z";
 
 function fixture() {
   const state = { scope: ["meeting:read:meeting:admin","meeting:write:registrant:admin","meeting:update:registrant_status:admin",
     "meeting:read:list_registrants:admin","meeting:read:registrant:admin"].join(" "),
-    settings: { ...vipSeries.settings }, status: "", email: person.email, join: url, writes: [] as string[], bots: 0 };
+    starts: [winter, summer], settings: { ...vipSeries.settings }, status: "", email: person.email, join: url, writes: [] as string[], bots: 0 };
   const send: typeof fetch = async (input, init) => {
     const u = new URL(String(input));
     if (u.pathname === "/oauth/token") return Response.json({ access_token: "fake", scope: state.scope });
@@ -30,7 +30,7 @@ function fixture() {
     const part = u.pathname.slice(path.length);
     const record = { id: "person", email: state.email, status: state.status, join_url: state.join };
     if (!part) return Response.json({ ...vipSeries, settings: state.settings, id: Number(room.meeting_id),
-      occurrences: [winter,summer].map((start_time,i) => ({ start_time, status: "available", duration: 30, occurrence_id: String(1234+i) })) });
+      occurrences: state.starts.map((start_time,i) => ({ start_time, status: "available", duration: 30, occurrence_id: String(1234+i) })) });
     if (part === "/registrants/person") return Response.json(record);
     if (init?.method === "POST") {
       assert.equal(u.searchParams.get("occurrence_ids"), room.occurrence_id);
@@ -63,9 +63,14 @@ test("manual, waiting room, one device and exact Eastern Day 2 time across DST",
   assert.equal(vipSeries.settings.registration_type,2);
   assert.equal(vipSeries.settings.allow_multiple_devices,false);
   assert.equal(vipSeries.timezone,"America/New_York");
+  assert.equal(vipSeries.start_time, "2027-01-12T20:30:00");
+  assert.equal(vipSeries.duration, 30);
   assert.deepEqual(await api.occurrence(winter), room);
   assert.equal((await api.occurrence(summer)).occurrence_id, "1235");
   await assert.rejects(api.occurrence("2027-03-24T02:00:00Z"));
+  // Even a matching old Zoom occurrence cannot admit a 9 PM reservation.
+  state.starts.push("2027-01-13T02:00:00Z", "2027-03-24T01:00:00Z");
+  for (const old of state.starts.slice(2)) await assert.rejects(api.occurrence(old));
   state.settings.waiting_room = false;
   await assert.rejects(api.occurrence(winter));
   const missing = fixture();
@@ -138,4 +143,30 @@ test("concurrent cron ticks stop an ambiguous VIP bot once, even if the Slack re
   assert.equal(row.stopped, true);
   assert.equal(alerts, 1);
   assert.equal(logs.mock.calls.length, 1);
+});
+
+test("Recall opens at 8:20 PM Eastern and closes at 9 PM for both standard and daylight time", async () => {
+  for (const starts_at of [winter, summer]) {
+    const start = Date.parse(starts_at);
+    let rosterChecks = 0;
+    const db = createClient("https://fixture.invalid", "fixture", { global: { fetch: async input => {
+      const { pathname, searchParams } = new URL(String(input));
+      if (pathname.endsWith("/challenge_vip")) {
+        rosterChecks++;
+        return Response.json([]);
+      }
+      assert.ok(pathname.endsWith("/challenge_vip_rooms"));
+      const bounds = searchParams.getAll("starts_at");
+      const matches = bounds.length === 2 && bounds.every(bound => {
+        const limit = Date.parse(bound.slice(bound.indexOf(".") + 1));
+        return bound.startsWith("gt.") ? start > limit : bound.startsWith("lte.") && start <= limit;
+      });
+      return Response.json(matches ? [{ ...room, starts_at, session: { status: "On" } }] : []);
+    } } });
+    const tick = (offset: number) => vipHosts(db, { ...env, RECALL_API_KEY: "fixture" }, async () => assert.fail(), start + offset);
+    for (const [offset, expected] of [[-600001,0], [-600000,1], [0,2], [1799999,3], [1800000,3]]) {
+      assert.deepEqual(await tick(offset), { failed: 0 });
+      assert.equal(rosterChecks, expected);
+    }
+  }
 });

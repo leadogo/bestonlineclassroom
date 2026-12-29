@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { recall, type Env } from "./recall.ts";
 import { escapeMrkdwn, postNotice } from "./slack.ts";
-import { vipZoom, type Meeting } from "./vip-zoom.ts";
+import { vipSeries, vipZoom, type Meeting } from "./vip-zoom.ts";
 
 type Room = Meeting & {
   starts_at: string; claimed_at: string | null; kaitlyn_bot_id: string | null;
@@ -11,11 +11,14 @@ type Room = Meeting & {
 // Staff join under their own approved identity. The webinar's panelist URL
 // and the buyer's registration never cross over into this meeting.
 export async function vipHosts(db: SupabaseClient, env: Env = process.env, send = fetch, now = Date.now(), notify = postNotice) {
+  // Match vip_zoom_room in 079. With 081 the room opens to Recall at
+  // 8:20 PM ET (ten minutes early) and closes at 9 PM ET, exclusive.
+  const minute = 60_000;
   const rooms = () => db.from("challenge_vip_rooms");
   const { data, error } = await rooms()
     .select("meeting_id,occurrence_id,starts_at,claimed_at,kaitlyn_bot_id,session:live_sessions!inner(kaitlyn_stopped,status)")
-    .eq("stopped", false).gt("starts_at", new Date(now - 1800000).toISOString())
-    .lte("starts_at", new Date(now + 600000).toISOString()).overrideTypes<Room[], { merge: false }>();
+    .eq("stopped", false).gt("starts_at", new Date(now - vipSeries.duration * minute).toISOString())
+    .lte("starts_at", new Date(now + 10 * minute).toISOString()).overrideTypes<Room[], { merge: false }>();
   if (error) throw Error("VIP rooms unavailable");
   const results = await Promise.allSettled(data.map(async room => {
     const update = (values: object) => rooms().update(values).eq("occurrence_id", room.occurrence_id).eq("stopped", false);

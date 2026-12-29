@@ -393,6 +393,29 @@ sql -1 -f supabase/migrations/079_challenge_vip.rollback.sql
 apply_migration 079_challenge_vip.sql
 sql -f supabase/tests/079_challenge_vip.sql
 
+vip_seat_definition() {
+  sql -Atc "select pg_get_functiondef(oid),proacl from pg_proc where oid='public.challenge_vip_seat(uuid,date)'::regprocedure"
+}
+session_windows() {
+  sql -Atc "select event_id,session_date,starts_at,ends_at,zoom_starts_at,zoom_ends_at from live_sessions order by 1,2"
+}
+# Exercise 060 seed rows alongside both possible pre-081 Zoom snapshots.
+sql -c "update live_sessions s set session='d2',zoom_starts_at=starts_at,
+  zoom_ends_at=observed, directory=jsonb_build_object('zoom_ends_at',observed)
+  from (select event_id,session_date,starts_at+duration observed from live_sessions
+    join (values (date '2027-03-23',interval '120 minutes'),(date '2027-11-16',interval '90 minutes')) v(day,duration)
+    on session_date=day where event_id=(select id from events where slug='challenge')) snapshot
+  where (s.event_id,s.session_date)=(snapshot.event_id,snapshot.session_date)"
+before_windows=$(session_windows)
+before_vip_time=$(vip_seat_definition)
+apply_migration 081_challenge_vip_time.sql
+sql -f supabase/tests/081_challenge_vip_time.sql
+sql -1 -f supabase/migrations/081_challenge_vip_time.rollback.sql
+[[ $(vip_seat_definition) == "$before_vip_time" ]]
+[[ $(session_windows) == "$before_windows" ]]
+apply_migration 081_challenge_vip_time.sql
+sql -f supabase/tests/081_challenge_vip_time.sql
+
 sql -c "select record_challenge_vip('pay_rollback','{\"needs_refund\":\"invalid_amount\"}',false)"
 if sql -1 -f supabase/migrations/079_challenge_vip.rollback.sql 2>"$dir/guard"; then exit 1; fi
 grep -q 'Reconcile VIP payments' "$dir/guard"
