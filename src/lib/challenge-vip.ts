@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { CHALLENGE_NAME } from "./live-events.ts";
 import { UUID_RE } from "./registrants.ts";
 import { postmarkConfigured, sendEmail } from "./postmark.ts";
 import { escapeMrkdwn, postNotice } from "./slack.ts";
@@ -54,7 +55,7 @@ async function alertOnce(db: SupabaseClient, id: string, reason: string, notify:
   if (result.error) throw Error("VIP alert claim failed");
   if (!result.data.length) return;
   const notice = await notify(channel, {
-    kind: "alert", headline: "Challenge VIP payment needs review",
+    kind: "alert", headline: `${CHALLENGE_NAME} VIP payment needs review`,
     note: escapeMrkdwn(id + " · " + reason),
   }).catch(() => null);
   if (!notice?.ok) {

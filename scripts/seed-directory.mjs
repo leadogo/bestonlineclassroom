@@ -2,13 +2,14 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CHALLENGE_NAME } from "../src/lib/live-events.ts";
 
 const booking = "https://app.iclosed.io/e/leadogo/book-more-showings-ai-private-community-access";
 const site = "https://thefuturerealestateagent.com/live-training";
 const funnels = [
   ["AILG Live", "ailg_live", 24, "LIVE: How To Get AI To Book Buyer & Seller Appointments For You", "AI Appointments LIVE Training"],
   ["Katherine AI Live", "kai_live", 46, "Katherine AI Live", "Katherine AI Live"],
-  ["2-Day Challenge", "challenge", 44, "2-Day Challenge", "2-Day Challenge"],
+  [CHALLENGE_NAME, "challenge", 44, CHALLENGE_NAME, CHALLENGE_NAME],
 ];
 const columns = "date day funnel session start_et status zoom_webinar_id zoom_occurrence_id title short_name landing_url thankyou_url join_path bridge_offer booking_url presenter ad_campaign_prefix notes zoom_check".split(" ");
 const settings = "funnel offer price whop_product booking_page deck_link ac_automation_id tag_prefix meta_naming_prefix pitch_offset_min".split(" ");
@@ -30,7 +31,11 @@ function tab(sheetId, title, header, rows) {
 export function seedDirectory(snapshot) {
   const sessions = [], config = [];
   for (const [name, key, count, title, short] of funnels) {
-    const { id, occurrences } = snapshot[name];
+    // Historical Zoom exports use the pre-rename key.
+    const webinar = snapshot[name] ?? (key === "challenge" &&
+      (snapshot[CHALLENGE_NAME + ": Day 1 + Day 2"] ?? snapshot["2-Day Challenge"]));
+    if (!webinar) throw Error("Missing webinar for " + name);
+    const { id, occurrences } = webinar;
     const dates = Object.keys(occurrences).sort();
     if (!Number.isSafeInteger(id) || id <= 0 || dates.length !== count || new Set(Object.values(occurrences)).size !== count) {
       throw Error("Invalid webinar or occurrence count for " + name);

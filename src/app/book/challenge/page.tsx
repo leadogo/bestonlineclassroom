@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Poppins } from "next/font/google";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
+import { CHALLENGE_NAME } from "@/lib/live-events";
 import { bookingUrl } from "@/lib/challenge-booking";
 import { Scheduler } from "./Scheduler";
 
@@ -10,7 +11,7 @@ const poppins = Poppins({ subsets: ["latin"], weight: ["400", "600", "700"], dis
 export const viewport: Viewport = { themeColor: "#0b1f33" };
 
 export const metadata: Metadata = {
-  title: "Book a call | 2-Day Challenge",
+  title: `Book a call | ${CHALLENGE_NAME}`,
   description: "Choose a time to talk with Book More Showings.",
   robots: { index: false, follow: false },
   referrer: "no-referrer",
@@ -20,8 +21,8 @@ function CallDetails() {
   return (
     <section aria-label="About the call" className="grid gap-5 text-[15px] leading-relaxed">
       <div className="rounded-xl bg-[#fff3c4] p-4 text-[#0b1f33]">
-        <h2 className="mb-1 text-lg leading-snug font-bold">Your Challenge follow-up</h2>
-        <p>Bring your notes from the Challenge. We’ll work through your goals and next steps for your market.</p>
+        <h2 className="mb-1 text-lg leading-snug font-bold">Your {CHALLENGE_NAME} follow-up</h2>
+        <p>Bring your notes from the sessions. We’ll work through your goals and next steps for your market.</p>
       </div>
       <div>
         <h2 className="mb-2 text-[22px] leading-tight font-bold text-[#0b1f33]">“Do you have agents in my market?”</h2>
@@ -51,9 +52,9 @@ export default async function BookingPage({ searchParams }: { searchParams: Prom
     <div className={`${poppins.className} min-h-dvh bg-[#f4f7fb] text-[#33475b] scheme-light`}>
       <main>
         <header className="bg-[#0b1f33] px-4 py-5 text-center text-white md:py-9">
-          <p className="text-xs font-semibold tracking-[0.12em] text-[#9cc8ee] uppercase">2-Day Challenge</p>
+          <p className="text-xs font-semibold tracking-[0.12em] text-[#9cc8ee] uppercase">Book More Showings</p>
           <h1 className="mx-auto mt-2 max-w-3xl text-[25px] leading-tight font-bold text-balance md:text-[38px]">
-            Book your Challenge call
+            Book your {CHALLENGE_NAME} call
           </h1>
           <p className="mt-3 text-[15px] font-semibold text-balance text-[#c7d2e0] md:text-base">
             Choose a time to talk through pricing and see which options fit your business.

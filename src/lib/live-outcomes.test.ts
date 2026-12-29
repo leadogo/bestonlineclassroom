@@ -416,6 +416,27 @@ test("later sessions auto-release only reviewed seats with a valid funnel and Ch
   assert.equal(f.acWrites + f.reports, 0);
 });
 
+test("Challenge admin review and cron use directory labels first, then the Eastern session weekday", async () => {
+  const f = staged();
+  f.event.slug = "challenge";
+  f.event.tags.registered = "challenge_registered";
+  for (const [date, label, prefix] of [
+    ["2027-01-11", null, "chal_d1"], ["2027-01-12", null, "chal_d2"],
+    ["2027-01-11", "d2", "chal_d2"], ["2027-01-12", "d1", "chal_d1"],
+  ] as const) {
+    f.session.session_date = date;
+    f.session.session = label;
+    assert.equal((await adminReview(admin, "challenge", date))?.funnel, prefix);
+    const { plan } = await planCronOutcomes(now);
+    assert.equal(plan.length, 3);
+    const noShow = plan.find(p => p.registrant_id === "3");
+    assert.ok(noShow && "live" in noShow);
+    assert.equal(noShow.live.names.registered, "challenge_registered");
+    assert.deepEqual(noShow.live.history, [prefix + "_" + date + "_noshow", prefix + "_noshow"]);
+  }
+  assert.equal(f.acWrites + f.reports, 0);
+});
+
 test("reviewed funnels use the configured registration tag and hold missing or recorded tags", async () => {
   const f = staged();
   f.session.session_date = "2027-01-06";

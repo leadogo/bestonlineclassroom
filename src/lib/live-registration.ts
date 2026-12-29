@@ -1,7 +1,7 @@
 import { queueLiveConfirmation, type DeferConfirmation } from "./mailer.ts";
 import { isIP } from "node:net";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { AILG_LIVE, CHALLENGE, secondDay, liveJoinUrl, signupEvent } from "./live-events.ts";
+import { AILG_LIVE, CHALLENGE, CHALLENGE_NAME, secondDay, liveJoinUrl, signupEvent } from "./live-events.ts";
 import { emailHash, isTestIdentity, newToken, type RegisterInput } from "./registrants.ts";
 import { tryZoom, type ZoomClient } from "./zoom-registration.ts";
 
@@ -76,8 +76,10 @@ export async function registerLive(db: SupabaseClient, input: RegisterInput, con
   return Response.json({
     registrant_id, created: seat.created, token, join_url: liveJoinUrl(token), replay_url: "",
     session_date: seat.seat_date, session_start_iso: new Date(seat.starts_at).toISOString(),
-    session_end_iso: new Date(seat.ends_at).toISOString(), title: seat.title, short_name: seat.short_name,
-    ...(event === CHALLENGE ? secondDay(seat) : {}),
+    session_end_iso: new Date(seat.ends_at).toISOString(),
+    ...(event === CHALLENGE
+      ? { title: CHALLENGE_NAME, short_name: CHALLENGE_NAME, ...secondDay(seat) }
+      : { title: seat.title, short_name: seat.short_name }),
     zoom: ready ? "ready" : "pending",
   }, { headers: { "cache-control": "no-store" } });
 }

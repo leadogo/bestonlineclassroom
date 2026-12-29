@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Review } from "./attendance-review.ts";
+import { challengeSessionDay } from "./challenge-booking.ts";
 import { db, pageAll } from "./db.ts";
 import { zoned } from "./tz.ts";
 
@@ -19,7 +20,10 @@ type Admin = { id: string; role: string } | null;
 function prefix(s: Session) {
   if (s.event.slug === "ailg-l") return "ailgl";
   if (s.event.slug === "kai-live") return "kai";
-  if (s.event.slug === "challenge" && (s.session === "d1" || s.session === "d2")) return "chal_" + s.session;
+  if (s.event.slug === "challenge") {
+    const day = challengeSessionDay(s.session_date, s.session);
+    return day && "chal_" + day;
+  }
   return null;
 }
 

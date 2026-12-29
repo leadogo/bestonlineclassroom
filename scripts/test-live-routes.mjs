@@ -322,7 +322,7 @@ async function testRoutes() {
       const result = JSON.parse(await call("bookings", { event: "challenge", bookings: [entry] }));
       assert.equal(result.matched, 1);
       assert.deepEqual(result.results[0], { external_id: entry.external_id, session_date: "2027-01-1" + day, matched: true,
-        status: "scheduled", event_key: "challenge", utm_term: "d" + day, label: "Challenge · Day " + day });
+        status: "scheduled", event_key: "challenge", utm_term: "d" + day, label: "AI Realtor Challenge · Day " + day });
     }
     requests.length = 0;
     await call("webhooks/recall", { event: "participant_events.chat_message" }, 503);
@@ -339,6 +339,8 @@ async function testRoutes() {
         assert.equal(booking.join_url, "https://join.bookmoreshowings.com/" + challenge.token);
         for (const row of [booking, JSON.parse(await call(challengeNext)), JSON.parse(await call(status + challengeRid)),
           JSON.parse(await call("registrants/status?token=" + challenge.token))]) {
+          assert.equal(row.title, "AI Realtor Challenge");
+          assert.equal(row.short_name, "AI Realtor Challenge");
           assert.equal(row.session_start_iso, pair.starts_at);
           assert.equal(row.day2_start_iso, pair.day2_start);
           assert.equal(row.day2_end_iso, pair.day2_end);

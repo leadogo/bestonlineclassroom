@@ -442,3 +442,33 @@ sql -1 -f supabase/migrations/082_ailg_live_registered.rollback.sql
 [[ $(event_tags) == "$before_tags" ]]
 apply_migration 082_ailg_live_registered.sql
 sql -f supabase/tests/082_ailg_live_registered.sql
+
+# MAR-109. The 081 fixture includes two existing directory labels. Check exact
+# rollback, including those labels, unrelated tags and every other funnel.
+challenge_state() {
+  sql -Atc "select slug,tags from events order by slug;
+    select event_id,session_date,session,directory from live_sessions order by 1,2"
+}
+sql -c "update events set tags=tags || '{\"other\":\"keep\"}'::jsonb where slug='challenge'"
+before_labels=$(challenge_state)
+before_083_windows=$(session_windows)
+if sql -1 -c "update events set tags=tags||'{\"registered\":\"challenge_registered\"}'::jsonb where slug='challenge'" \
+  -f supabase/migrations/083_challenge_labels.sql 2>"$dir/guard"; then exit 1; fi
+grep -q 'Check the Challenge event' "$dir/guard"
+if sql -1 -c "update live_sessions set session='d1' where session_date='2027-01-11' and event_id=(select id from events where slug='challenge')" \
+  -f supabase/migrations/083_challenge_labels.sql 2>"$dir/guard"; then exit 1; fi
+grep -q 'Reconcile manual Challenge labels' "$dir/guard"
+[[ $(challenge_state) == "$before_labels" ]]
+apply_migration 083_challenge_labels.sql
+sql -f supabase/tests/083_challenge_labels.sql
+[[ $(session_windows) == "$before_083_windows" ]]
+if sql -1 -c "update events set tags=tags||'{\"registered\":\"later\"}'::jsonb where slug='challenge'" \
+  -f supabase/migrations/083_challenge_labels.rollback.sql 2>"$dir/guard"; then exit 1; fi
+grep -q 'Reconcile the Challenge registered mapping' "$dir/guard"
+sql -1 -f supabase/migrations/083_challenge_labels.rollback.sql
+[[ $(challenge_state) == "$before_labels" ]]
+# Recreate the audited starting state with all 44 labels missing.
+sql -c "update live_sessions set session=null,directory=null where event_id=(select id from events where slug='challenge')"
+apply_migration 083_challenge_labels.sql
+sql -f supabase/tests/083_challenge_labels.sql
+[[ $(session_windows) == "$before_083_windows" ]]
