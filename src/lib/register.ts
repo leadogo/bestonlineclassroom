@@ -1,5 +1,6 @@
 // One registration (SPEC-registration-webhook.md): POST /api/register's core, shared with the kit purchase that arrives
 // without a registration id (MAR-5, Dec 7), so a Whop buyer is registered exactly the way an opt-in is.
+import { offDays } from "@/lib/off-days";
 import { KAI_R } from "./recorded-events.ts";
 import { after } from "next/server";
 import { db } from "@/lib/db";
@@ -15,7 +16,7 @@ export type Registered = { ok: true; id: string; token: string; event: EventRow;
 export async function register(input: RegisterInput): Promise<Registered> {
   const event = await getEvent(input.event).catch(() => null);
   if (!event) return { ok: false, status: 404, error: "Unknown event" };
-  const schedule = scheduleOf(event);
+  const schedule = scheduleOf(event, await offDays());
   const session = signupSession(schedule, input.session_date);
 
   const existing = await db().from("registrants").select("id, token").eq("event_id", event.id).eq("session_date", session.date).eq("email", input.email).maybeSingle();

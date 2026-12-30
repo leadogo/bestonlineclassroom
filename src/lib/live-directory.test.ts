@@ -1,279 +1,324 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
-import { seedDirectory } from "../../scripts/seed-directory.mjs";
+import test, { type TestContext } from "node:test";
 import { createClient } from "@supabase/supabase-js";
 import { syncDirectory } from "./live-directory.ts";
+import { names, type Title, zone } from "./funnel-sheet.ts";
+import { liveSession } from "./live-events.ts";
+import { nextCalendarSession } from "./live-calendar.ts";
 import { zoned } from "./tz.ts";
 
-const snapshot = JSON.parse(readFileSync(new URL("./fixtures/zoom-2027.json", import.meta.url), "utf8"));
-const { requests } = seedDirectory(snapshot);
-type Cell = { userEnteredValue: { stringValue?: string; formulaValue?: string } };
-const [sessions, funnels]: string[][][] = requests.flatMap(r => "updateCells" in r && r.updateCells
-  ? [r.updateCells.rows.map(row => row.values.map(({ userEnteredValue: v }: Cell) => String(v.stringValue ?? v.formulaValue)))] : []);
-
-test("both tabs seed exactly the three live webinars and all 114 On nights from 060", () => {
-  const sql = readFileSync(new URL("../../supabase/migrations/060_live_sessions.sql", import.meta.url), "utf8");
-  const slugs = new Map([["ailg_live", "ailg-l"], ["kai_live", "kai-live"], ["challenge", "challenge"]]);
-  assert.equal(sessions.length, 115);
-  assert.equal(funnels.length, 4);
-  assert.equal(funnels[0].at(-1), "pitch_offset_min");
-  for (const [i, [key, slug]] of [...slugs].entries()) {
-    assert.equal(funnels[i + 1][0], key);
-    assert.equal(funnels[i + 1].at(-1), "65");
-    const rows = sessions.slice(1).filter(r => r[2] === key);
-    assert.equal(rows.length, [24, 46, 44][i]);
-    if (slug === "challenge") assert.ok(rows.every(row => row[8] === "AI Realtor Challenge" && row[9] === row[8]));
-    rows.forEach(([date, , , session, time, status, webinar, occurrence], j) => {
-      assert.ok(sql.includes("('" + slug + "', '" + date + "', '" + occurrence + "')"));
-      assert.ok(sql.split("\n").some(line => line.startsWith("  ('" + slug + "',") && line.includes("'" + webinar + "')")));
-      assert.equal(status, "On");
-      assert.equal(session, key === "challenge" ? (j % 2 ? "d2" : "d1") : "");
-      assert.equal(time, "19:00");
-    });
-  }
-});
-
-test("108 original 7 PM Eastern IDs across DST and six moved dates with their original IDs", () => {
-  // Snapshot invariant only. The running app must never infer a date from an occurrence ID.
-  const moved = new Map([
-    ["ailg_live/2027-07-08", "1814914800000"],
-    ["ailg_live/2027-11-30", "1827014400000"],
-    ["ailg_live/2027-12-14", "1828224000000"],
-    ["kai_live/2027-03-18", "1805324400000"],
-    ["challenge/2027-12-06", "1827532800000"],
-    ["challenge/2027-12-07", "1827619200000"],
-  ]);
-  for (const [date, , funnel, , , , , id] of sessions.slice(1)) {
-    const key = funnel + "/" + date;
-    const [year, month, day] = date.split("-").map(Number);
-    const original = String(+zoned(year, month, day, 19, 0, "America/New_York"));
-    assert.equal(id, moved.get(key) ?? original, key);
-    if (moved.delete(key)) assert.notEqual(id, original, key);
-  }
-  assert.equal(moved.size, 0);
-});
-
-test("protected Zoom check uses the actual moved day and opaque ID even after a date edit", () => {
-  const i = sessions.findIndex(row => row[0] === "2027-07-08");
-  const row = [...sessions[i]];
-  assert.deepEqual([row[1], row[7]], ["Thursday", "1814914800000"]);
-  const formula = row[18];
-  const n = i + 1;
-  assert.equal(formula, `=IF(AND(A${n}="2027-07-08",C${n}="ailg_live",E${n}="19:00",G${n}="86531146094",H${n}="1814914800000"),"OK","Zoom says 2027-07-08 19:00 ET (86531146094/1814914800000)")`);
-  assert.deepEqual(requests.find(r => "addProtectedRange" in r)?.addProtectedRange?.protectedRange.range, { sheetId: 5401, startColumnIndex: 18, endColumnIndex: 19 });
-  const matches = () => [...formula.matchAll(/([A-Z])\d+="([^"]+)"/g)].every(([, col, value]) => row[col.charCodeAt(0) - 65] === value);
-  assert.ok(matches());
-  row[0] = "2027-07-09";
-  assert.ok(!matches());
-  assert.equal(row[7], "1814914800000");
-});
-
-test("renamed Zoom exports keep every Challenge occurrence and the same directory labels", () => {
-  const current = structuredClone(snapshot);
-  const challenge = current["2-Day Challenge"];
-  delete current["2-Day Challenge"];
-  for (const name of ["AI Realtor Challenge", "AI Realtor Challenge: Day 1 + Day 2"]) {
-    assert.deepEqual(seedDirectory({ ...current, [name]: challenge }).requests, requests);
-  }
-});
-
-test("reject incomplete or duplicate snapshots", () => {
-  const bad = structuredClone(snapshot);
-  const dates = bad["AILG Live"].occurrences;
-  dates["2027-01-05"] = dates["2027-01-19"];
-  assert.throws(() => seedDirectory(bad), /count/);
-  delete dates["2027-01-05"];
-  assert.throws(() => seedDirectory(bad), /count/);
-});
-
 const env = {
-  DIRECTORY_SHEET_ID: "fixture", DIRECTORY_CLIENT_ID: "fixture",
+  DIRECTORY_SHEET_ID: "fixture", DIRECTORY_CLIENT_ID: "fixture", LIVE_CALENDAR_ID: "fixture@group.calendar.google.com",
   DIRECTORY_REFRESH_TOKEN: "fixture", DIRECTORY_CLIENT_SECRET: "fixture",
   ZOOM_ACCOUNT_ID: "fixture", ZOOM_CLIENT_ID: "fixture", ZOOM_CLIENT_SECRET: "fixture",
 };
+process.env.BMS_OPS_URL = "https://bridge.invalid";
+process.env.LARRY_BRIDGE_SECRET = "fixture";
+const snapshot: Record<string, { id: number; occurrences: Record<string,string> }> =
+  JSON.parse(readFileSync(new URL("./fixtures/zoom-2027.json", import.meta.url), "utf8"));
 
-function fixture(now = Date.parse("2026-12-28")) {
-  const sheet = structuredClone(sessions);
-  for (const row of sheet.slice(1)) row[18] = "OK";
-  const config = structuredClone(funnels);
-  const webinars = [...new Map(sheet.slice(1).map(row => [row[2], row[6]])).entries()].map(([name, zoom_webinar_id]) => ({
-    slug: name === "ailg_live" ? "ailg-l" : name.replace("_", "-"), zoom_webinar_id,
-  }));
-  const windows = sheet.slice(1).map(row => {
-    const [, month, day] = row[0].split("-").map(Number);
-    return { id: row[6], occurrence_id: row[7], start_time: zoned(2027, month, day, 19, 0, "America/New_York").toISOString(), duration: row[3] === "d2" ? 90 : 120 };
-  });
+function fixture(t: TestContext) {
+  const webinars: Record<string, string> = {};
+  const live = [["Date", "", "Event", "", "", "Status"]];
+  const daily = [["Date", "AILG-R ad mode", ...Array(14).fill(""), "AILG-R webinar"],
+    ...["2027-12-24","2027-12-25","2027-12-31"].map((date,i) => [date,"Off",...Array(14).fill(""),i === 2 ? "On" : "Off"])];
+  const sessions = Object.entries(snapshot).flatMap(([name, data]) =>
+    Object.entries(data.occurrences).map(([date, occurrence], i) => {
+      const title = (name === "2-Day Challenge" ? "AI Realtor Challenge, Day " + (i % 2 + 1) : name) as Title;
+      const { slug, session } = names[title];
+      webinars[slug] = String(data.id);
+      const [, m, d] = date.split("-").map(Number);
+      const start = zoned(2027,m,d,19,0,zone).toISOString();
+      live.push([date,"",title,"","", "On"]);
+      return { slug, session, date, start, occurrence, occupied: false, status: "On", calendar_id: null as string | null };
+    }));
+  const zoom = sessions.map(s => ({ slug: s.slug, occurrence_id: s.occurrence, start_time: s.start, duration: s.session === "d2" ? 90 : 120 }));
+  const entries = new Map<string, { id: string; etag: string; summary: string; start: {dateTime:string}; end: {dateTime:string} }>();
+  const state = { webinars, sessions, days: [] as string[], recorded_seats: [] as string[] };
+  const f = { live, daily, state, zoom, entries, alerts: 0, writes: 0, failure: "", zoomMethods: [] as string[], calendarCalls: [] as string[] };
   const claims = new Set<string>();
-  const writes: { p_sessions: Record<string, string>[]; p_funnels: Record<string, string | number>[] }[] = [];
-  const f = { sheet, config, windows, writes, calls: 0, alerts: 0, title: "Funnel Directory", failure: "", claims };
   const send: typeof fetch = async (input, init) => {
-    f.calls++;
-    const url = new URL(String(input));
-    const path = url.pathname;
-    const method = init?.method ?? "GET";
+    const url = new URL(String(input)), path = url.pathname, method = init?.method ?? "GET";
+    const body = () => JSON.parse(String(init?.body));
+    const fail = () => new Response(null,{status:503});
     if (url.host === "db.invalid") {
-      if (path.endsWith("/events")) return Response.json(webinars);
+      if (method !== "GET") f.writes++;
+      if (path.endsWith("/funnel_snapshot")) return Response.json(state);
+      if (path.endsWith("/claim_funnel_sync") || path.endsWith("/funnel_sync_lock")) return Response.json(f.failure !== "busy");
       if (path.endsWith("/sync_live_directory")) {
-        if (f.failure === "rpc") return Response.json({ message: "collision" }, { status: 409 });
-        const payload = JSON.parse(String(init?.body));
-        if (f.failure === "occupied" && payload.p_sessions.some((r: Record<string, string>) => r.status === "Vacation" && r.zoom_occurrence_id === "1799193600000")) {
-          return Response.json({ code: "P5401", details: "86531146094/1799193600000", message: "Occupied" }, { status: 400 });
+        if (f.failure === "occupied") return fail();
+        for (const update of body().p_changes) {
+          const s = sessions.find(s => s.slug === update.slug && s.date === update.date)!;
+          s.status = update.status;
+          s.calendar_id = update.calendar_id;
         }
-        writes.push(payload);
-        return Response.json(writes.at(-1)!.p_sessions.length);
+        for (const day of body().p_days) {
+          if (day.closed) state.days.push(day.date);
+          else state.days = state.days.filter(d => d !== day.date);
+        }
+        return Response.json(null);
+      }
+      if (path.endsWith("/live_sessions")) {
+        assert.equal(url.searchParams.get("status"), "neq.Vacation");
+        const rows = sessions.filter(s => s.slug === "kai-live" && s.date >= "2027-03-10" && s.status !== "Vacation");
+        return Response.json(rows.slice(0,1).map(s => ({ event_id: "kai", session_date: s.date, starts_at: s.start,
+          ends_at: new Date(Date.parse(s.start)+7200000).toISOString(), event: { slug: s.slug } })));
       }
       assert.ok(path.endsWith("/live_directory_alerts"));
-      if (method === "DELETE") {
-        claims.delete(url.searchParams.get("issue")!.slice(3));
-        return Response.json([]);
-      }
-      const { issue } = JSON.parse(String(init?.body));
+      if (method === "DELETE") { claims.clear(); return Response.json([]); }
+      const { issue } = body();
       if (claims.has(issue)) return Response.json([]);
       claims.add(issue);
       return Response.json([{ issue }]);
     }
     if (url.host === "bridge.invalid") { f.alerts++; return Response.json({ ok: true }); }
     if (path.endsWith("/token")) return Response.json({ access_token: "fake" });
-    assert.equal(method, "GET");
     if (url.host === "sheets.googleapis.com") {
-      if (f.failure === "deleted") return new Response(null, { status: 404 });
-      if (f.failure === "timeout") throw new DOMException("timeout", "TimeoutError");
-      return Response.json(path.endsWith("batchGet") ? { valueRanges: [{ values: sheet }, { values: config }] }
-        : { properties: { title: f.title } });
+      assert.equal(method,"GET");
+      assert.deepEqual(url.searchParams.getAll("ranges"),["'Live Events 2027'!A:F","'Daily Plan'!A3:ZZ373"]);
+      return f.failure === "Sheets" ? fail() : Response.json({ valueRanges: [{ values: live },{ values: daily }] });
     }
-    assert.equal(url.host, "api.zoom.us");
-    const id = path.split("/").at(-1);
-    return Response.json({ id, occurrences: windows.filter(w => w.id === id) });
+    if (url.host === "api.zoom.us") {
+      f.zoomMethods.push(method);
+      const id = path.split("/").at(-1);
+      return Response.json({ id, occurrences: zoom.filter(z => webinars[z.slug] === id) });
+    }
+    assert.equal(url.host,"www.googleapis.com");
+    assert.ok(path.startsWith("/calendar/v3/calendars/fixture%40group.calendar.google.com/events"));
+    if (method === "GET") {
+      assert.equal(url.searchParams.get("privateExtendedProperty"), "owner=classroom-live-2027");
+      return Response.json({ summary: f.failure === "wrong calendar" ? "Personal" : "Live Events", items: [...entries.values()] });
+    }
+    f.calendarCalls.push(method);
+    assert.equal(url.searchParams.get("sendUpdates"), "none");
+    if (f.failure === "Calendar" && f.calendarCalls.length === 2) return fail();
+    const id = method === "POST" ? body().id : path.split("/").at(-1)!;
+    if (method !== "POST") assert.equal(new Headers(init?.headers).get("if-match"), entries.get(id)?.etag);
+    if (method === "DELETE") { entries.delete(id); return new Response(null,{status:204}); }
+    const entry = { ...body(), id, etag: "test" };
+    entries.set(id, entry);
+    return Response.json(entry);
   };
-  const db = createClient("https://db.invalid", "fixture", { global: { fetch: send } });
-  return { f, send, run: (config = env) => syncDirectory(db, config, send, now) };
+  t.mock.method(globalThis,"fetch",send);
+  const db = createClient("https://db.invalid","fixture",{ global: { fetch: send } });
+  return { f, db, run: (dry = false, config = env) => syncDirectory(db,config,send,Date.parse("2026-12-29"),dry) };
 }
 
-// node:test isolates this file. Slack's existing bridge reads these at call time.
-process.env.BMS_OPS_URL = "https://bridge.invalid";
-process.env.LARRY_BRIDGE_SECRET = "fixture";
-
-test("read-only Sheets and Zoom → 114 verified cache rows", async t => {
-  const { f, send, run } = fixture();
-  t.mock.method(globalThis, "fetch", send);
-  f.config[1][9] = "";
-  f.config[2][9] = "42";
-  assert.deepEqual(await run(), { ok: true, updated: 114, skipped: [], drift: [] });
-  assert.deepEqual(f.writes[0].p_funnels.map(r => r.pitch_offset_min), [65, 42, 65]);
-  const rows = f.writes[0].p_sessions;
-  assert.equal(rows[0].zoom_starts_at, "2027-01-06T00:00:00.000Z");
-  assert.equal(rows.find(r => r.date === "2027-07-08")?.zoom_starts_at, "2027-07-08T23:00:00.000Z");
-  assert.equal(f.alerts, 0);
-});
-
-test("a two-hour Challenge Day 2 is flagged even when the start matches", async t => {
-  const { f, send, run } = fixture();
-  t.mock.method(globalThis, "fetch", send);
-  const index = f.sheet.findIndex(row => row[3] === "d2");
-  f.windows[index - 1].duration = 120;
-  assert.deepEqual(await run(), { ok: true, updated: 114, skipped: [], drift: [index + 1] });
-  assert.match(f.writes[0].p_sessions[index - 1].zoom_check, /120 min/);
-  f.windows[index - 1].duration = 90;
-  assert.deepEqual(await run(), { ok: true, updated: 114, skipped: [], drift: [] });
-});
-
-test("moved date keeps Zoom identity, Vacation is explicit, skipped rows are reported once", async t => {
-  const { f, send, run } = fixture();
-  t.mock.method(globalThis, "fetch", send);
-  f.sheet[1][0] = "";
-  f.sheet[2][2] = "ailg-r";
-  f.sheet[3][5] = "Vacation";
-  f.sheet[4][0] = "2027-01-14";
-  f.sheet[4][5] = "Moved";
-  assert.deepEqual(await run(), { ok: true, updated: 112, skipped: [2, 3], drift: [5] });
-  assert.equal(f.writes[0].p_sessions[0].status, "Vacation");
-  const moved = f.writes[0].p_sessions[1];
-  assert.equal(moved.zoom_occurrence_id, f.sheet[4][7]);
-  assert.equal(moved.date, "2027-01-14");
-  assert.match(moved.zoom_check, /^Zoom says /);
+test("114 seeded nights including opaque moved IDs, GET-only Zoom API, Q off days, private calendar and repeat", async t => {
+  const { f, run } = fixture(t);
+  f.live.find(row => row[0] === "2027-07-08")![5] = "Moved";
+  f.daily[1][0] = Date.parse("2027-12-24") / 86400000 + 25569;
+  const result = await run();
+  assert.equal(result.ok,true);
+  assert.deepEqual(f.zoomMethods,["GET","GET","GET"]);
+  assert.equal(f.entries.size,114);
+  assert.deepEqual(f.state.days,["2027-12-24","2027-12-25"]);
+  assert.equal(f.state.sessions.find(s => s.date === "2027-07-08")?.status,"Moved");
+  assert.ok(f.state.sessions.every(s => s.calendar_id && f.entries.has(s.calendar_id)));
+  const starts = [...f.entries.values()].map(e => e.start.dateTime);
+  assert.ok(starts.includes("2027-01-06T00:00:00.000Z") && starts.includes("2027-07-08T23:00:00.000Z"));
+  assert.ok([...f.entries.values()].every(e => Date.parse(e.end.dateTime)-Date.parse(e.start.dateTime) === 7200000));
+  assert.deepEqual((await run()).calendar,[]);
+  f.entries.values().next().value!.summary = "drift";
+  assert.equal((await run()).calendar.length,1);
+  assert.equal(f.calendarCalls.at(-1),"PATCH");
+  f.daily[1][16] = "On";
+  f.daily.forEach(row => row.splice(2,0,""));
   await run();
-  assert.equal(f.alerts, 1);
+  assert.deepEqual(f.state.days,["2027-12-25"]);
 });
 
-test("rename, deletion, timeout and rejected transaction keep the last good cache and alert once until recovery", async t => {
-  const { f, send, run } = fixture();
-  t.mock.method(globalThis, "fetch", send);
+test("Vacation, Skipped and removal close dates and remove only those events, Katherine rolls to Mar 17", async t => {
+  const { f, db, run } = fixture(t);
+  const mar10 = f.live.find(row => row[0] === "2027-03-10")!;
+  // Use the example's Mar 17 in place of the production snapshot's moved Mar 18.
+  const s = f.state.sessions.find(s => s.date === "2027-03-18")!;
+  f.live.find(row => row[0] === s.date)![0] = s.date = "2027-03-17";
+  f.zoom.find(z => z.occurrence_id === s.occurrence)!.start_time = s.start = "2027-03-17T23:00:00.000Z";
   await run();
-  f.title = "renamed";
+  mar10[5] = "Vacation";
+  f.live[1][5] = "Skipped";
+  f.live.splice(2,1);
+  assert.equal((await run()).changed,3);
+  assert.equal(f.entries.size,111);
+  const now = new Date("2027-03-09");
+  assert.equal((await liveSession(db,{event:"kai-live",now,by:"start"}))?.details.session_date,"2027-03-17");
+  assert.equal((await nextCalendarSession(db,{event_id:"kai",session_date:"2027-03-10"},now))?.session_date,"2027-03-17");
+  mar10[5] = "On";
+  assert.equal((await run()).calendar.length,1);
+  assert.equal(f.entries.size,112);
+});
+
+test("unmatched replacement holds the original, duration drift holds Day 2, one alert", async t => {
+  const { f, run } = fixture(t);
+  await run();
+  f.live.find(r => r[0] === "2027-04-13" && r[2] === "AILG Live")![0] = "2027-04-14";
+  f.zoom.find(z => z.duration === 90)!.duration = 120;
+  const result = await run();
+  assert.ok(result.held.includes("no Zoom occurrence for AILG Live 2027-04-14"));
+  assert.equal(result.held.length,2);
+  assert.deepEqual(result.calendar,[]);
+  await run();
+  assert.equal(f.alerts,1);
+  assert.ok(f.zoomMethods.every(method => method === "GET"));
+});
+
+test("occupied dates or six changes hold the entire plan, five pass", async t => {
+  const { f, run } = fixture(t);
+  f.live[1][5] = "Vacation";
+  f.state.sessions[0].occupied = true;
+  assert.equal((await run()).stage,"blocked");
+  f.state.sessions[0].occupied = false;
+  f.state.recorded_seats.push("2027-12-25");
+  assert.equal((await run()).stage,"blocked");
+  f.state.recorded_seats.pop();
+  for (const row of f.live.slice(1,5)) row[5] = "Vacation";
+  assert.equal((await run()).stage,"blocked");
+  assert.equal(f.entries.size,0);
+  assert.deepEqual(f.state.days,[]);
+  f.live[4][5] = "On";
+  assert.equal((await run()).changed,5);
+});
+
+test("inert without credentials, dry-run returns diff without DB, calendar or alert writes", async t => {
+  const { f, run } = fixture(t);
+  assert.equal((await run(false,{...env,DIRECTORY_REFRESH_TOKEN:""})).ok,false);
+  const result = await run(true);
+  assert.equal(result.diff.length,2);
+  assert.equal(result.calendar.length,114);
+  assert.equal((await run(true,{...env,LIVE_CALENDAR_ID:"primary"})).ok,false);
+  f.daily.splice(1);
+  assert.equal((await run(true)).ok,false);
+  assert.equal(f.writes+f.calendarCalls.length+f.alerts,0);
+});
+
+test("outage, empty and malformed tabs retain the previous dates and alert once", async t => {
+  const { f, run } = fixture(t);
+  await run();
+  f.failure = "Sheets";
+  assert.equal((await run()).ok,false);
+  f.failure = "";
+  f.daily[1][16] = "";
+  assert.equal((await run()).ok,false);
+  f.daily[1][16] = "On";
+  f.live[1][0] = "2027-02-31";
+  assert.equal((await run()).ok,false);
+  f.live.splice(1);
+  assert.equal((await run()).ok,false);
+  assert.equal(f.alerts,1);
+  assert.equal(f.entries.size,114);
+  assert.equal(f.state.days.length,2);
+});
+
+test("mid-calendar failure or occupied RPC race compensates confirmed writes before retry", async t => {
+  const { f, run } = fixture(t);
+  f.failure = "Calendar";
+  assert.equal((await run()).ok,false);
+  assert.equal(f.entries.size,0);
+  assert.deepEqual(f.state.days,[]);
+  f.failure = "";
+  await run();
+  f.live[1][5] = "Vacation";
+  f.failure = "occupied";
+  assert.equal((await run()).ok,false);
+  assert.equal(f.entries.size,114);
+  assert.equal(f.state.sessions[0].status,"On");
+  f.failure = "";
+  assert.equal((await run()).ok,true);
+  assert.equal(f.entries.size,113);
+});
+
+test("a wrong calendar, duplicate live date or missing webinar header cannot change the schedule", async t => {
+  const { f, run } = fixture(t);
+  f.failure = "wrong calendar";
+  assert.equal((await run()).stage, "Calendar");
+  f.failure = "";
+  f.live.push(f.live[1]);
+  assert.equal((await run()).stage, "Sheets");
+  f.live.pop();
+  f.daily[0][16] = "ad mode";
+  assert.equal((await run()).stage, "Sheets");
+  assert.equal(f.calendarCalls.length, 0);
+  assert.deepEqual(f.state.days, []);
+});
+
+test("a manual event in Live Events stays untouched, a concurrent run cannot insert duplicates", async t => {
+  const { f, run } = fixture(t);
+  const manual = { id: "manual", etag: "manual", summary: "AILG Live", start: { dateTime: "2027-01-06T00:00:00Z" },
+    end: { dateTime: "2027-01-06T02:00:00Z" } };
+  f.entries.set(manual.id, manual);
+  f.failure = "busy";
   assert.equal((await run()).ok, false);
-  f.title = "Funnel Directory";
-  for (const failure of ["deleted", "timeout", "rpc"]) {
-    f.failure = failure;
-    assert.equal((await run()).ok, false);
-  }
-  assert.equal(f.writes.length, 1);
-  assert.equal(f.alerts, 1);
+  assert.equal(f.calendarCalls.length, 0);
   f.failure = "";
   assert.equal((await run()).ok, true);
-  f.windows.pop();
-  assert.equal((await run()).ok, false);
-  assert.equal(f.alerts, 2);
-  assert.equal(f.writes.length, 2);
+  f.live[1][5] = "Skipped";
+  assert.equal((await run()).ok, true);
+  assert.equal(f.entries.get(manual.id), manual);
+  assert.equal(f.entries.size, 114);
 });
 
-test("duplicate occurrence, invalid date or pitch and missing headers abort before the RPC", async t => {
-  const { f, send, run } = fixture();
-  t.mock.method(globalThis, "fetch", send);
-  f.sheet.push(f.sheet[1]);
-  assert.equal((await run()).ok, false);
-  f.sheet.pop();
-  f.sheet[1][0] = "2027-02-31";
-  assert.equal((await run()).ok, false);
-  f.sheet[1][0] = "2027-01-05";
-  f.config[1][9] = "-2";
-  assert.equal((await run()).ok, false);
-  f.config[1][9] = "65";
-  f.sheet[0].pop();
-  assert.equal((await run()).ok, false);
-  assert.equal(f.writes.length, 0);
+test("sheet text dates and annotated statuses normalize without relaxing date or status validation", async t => {
+  const { f, run } = fixture(t);
+  f.live[1][0] = "Tue, Jan 5, 2027";
+  f.live[1][5] = "on (confirmed)";
+  f.live[2][0] = "Jan 19, 2027";
+  f.daily[1][0] = "Dec 24, 2027";
+  const skipped = f.live.find(row => row[0] === "2027-03-03")!;
+  skipped[5] = "Skipped (day after Hawaii; promo would run on vacation)";
+  assert.equal((await run()).ok, true);
+  assert.equal(f.state.sessions.find(s => s.date === "2027-03-03")?.status, "Vacation");
+  assert.deepEqual(f.state.days, ["2027-12-24", "2027-12-25"]);
+  skipped[5] = "Skippped";
+  assert.equal((await run()).stage, "Sheets");
+  skipped[5] = "Onward";
+  assert.equal((await run()).stage, "Sheets");
+  skipped[5] = "On";
+  skipped[0] = "Feb 29, 2027";
+  assert.equal((await run()).stage, "Sheets");
 });
 
-test("occupied Vacation preserves the seat, applies other rows and alerts once until resolved", async t => {
-  const { f, run, send } = fixture();
-  t.mock.method(globalThis, "fetch", send);
-  f.sheet[1][5] = f.sheet[2][5] = "Vacation";
-  f.failure = "occupied";
-  for (let i = 0; i < 2; i++) {
-    assert.deepEqual(await run(), { ok: true, updated: 113, skipped: [], drift: [], occupied: ["ailg-l 2027-01-05"] });
-    assert.ok(!f.writes[i].p_sessions.some(r => r.zoom_occurrence_id === "1799193600000"));
-    assert.equal(f.writes[i].p_sessions[0].status, "Vacation");
-  }
-  assert.equal(f.alerts, 1);
-  assert.ok(f.claims.has("vacation"));
-  f.sheet[1][5] = "On";
-  assert.deepEqual(await run(), { ok: true, updated: 114, skipped: [], drift: [] });
-  assert.ok(!f.claims.has("vacation"));
+test("Vacation and Skipped close without a Zoom match, but an occupied closure still blocks everything", async t => {
+  const { f, run } = fixture(t);
+  await run();
+  f.zoom.splice(0, 2);
+  f.live[1][5] = "Vacation";
+  f.live[2][5] = "SKIPPED (away)";
+  f.state.sessions[0].occupied = true;
+  assert.equal((await run()).stage, "blocked");
+  assert.equal(f.entries.size, 114);
+  f.state.sessions[0].occupied = false;
+  const result = await run();
+  assert.deepEqual(result.held, []);
+  assert.equal(result.changed, 2);
+  assert.equal(f.entries.size, 112);
+  assert.ok(f.state.sessions.slice(0, 2).every(s => s.status === "Vacation"));
 });
 
-test("past and other-year rows cannot block a future session with the same ID", async t => {
-  const { f, run, send } = fixture(Date.parse("2027-01-05T19:00:00-05:00"));
-  t.mock.method(globalThis, "fetch", send);
-  for (const date of ["2026-12-31", "2027-01-04", "2028-01-01", "2028-03-04"]) {
-    const ignored = [...f.sheet[2]];
-    ignored[0] = date;
-    ignored[4] = "";
-    f.sheet.push(ignored);
-  }
-  assert.deepEqual(await run(), { ok: true, updated: 113, skipped: [], drift: [] });
-  assert.ok(f.writes[0].p_sessions.every(r => r.date > "2027-01-05" && r.date.startsWith("2027-")));
-  assert.equal(f.alerts, 0);
+test("unmatched nights do not consume the five-change allowance", async t => {
+  const { f, run } = fixture(t);
+  for (const row of f.live.slice(1, 4)) row[5] = "Vacation";
+  f.live.push(["2027-04-14", "", "AILG Live", "", "", "On"]);
+  const result = await run();
+  assert.deepEqual(result.held, ["no Zoom occurrence for AILG Live 2027-04-14"]);
+  assert.equal(result.changed, 5);
+  assert.deepEqual(f.state.days, ["2027-12-24", "2027-12-25"]);
 });
 
-test("a Dec 31 occurrence moved to Jan 1 keeps the original Zoom ID and window", async t => {
-  const { f, run, send } = fixture();
-  t.mock.method(globalThis, "fetch", send);
-  f.windows[0].start_time = "2028-01-01T00:00:00.000Z";
-  f.sheet[1][0] = "2028-01-01";
-  f.sheet[1][5] = "Moved";
-  assert.deepEqual(await run(), { ok: true, updated: 114, skipped: [], drift: [2] });
-  const first = f.writes[0].p_sessions[0];
-  assert.equal(first.date, "2028-01-01");
-  assert.equal(first.zoom_occurrence_id, f.windows[0].occurrence_id);
-  assert.equal(first.zoom_starts_at, f.windows[0].start_time);
+test("cleared cells inside either tab abort before changes, trailing blank rows are harmless", async t => {
+  const { f, run } = fixture(t);
+  const original = f.live[2];
+  f.live[2] = [];
+  assert.equal((await run()).stage, "Sheets");
+  f.live[2] = original;
+  const daily = f.daily[2];
+  f.daily[2] = [" ", ""];
+  assert.equal((await run()).stage, "Sheets");
+  assert.equal(f.entries.size, 0);
+  assert.equal(f.state.sessions[1].status, "On");
+  assert.deepEqual(f.state.days, []);
+  f.daily[2] = daily;
+  f.live.push([], [" "]);
+  assert.equal((await run()).ok, true);
 });

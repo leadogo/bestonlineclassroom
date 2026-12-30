@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { LIVE_SLUG_FILTER } from "@/lib/events";
 import { after } from "next/server";
 import { db } from "@/lib/db";
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
   const now = new Date().toISOString();
   // A click is a person (SPEC-link-opens.md, B): a row the render did not move (a scanner-looking open) becomes tonight's on the click, and the click lands under tonight.
   const sched = reg.data.event as unknown as { timezone: string; start_time: string; video_seconds: number | null; days: number[] } | null;
-  const { date, behind } = kind === "live" && sched ? roomDateFor(scheduleOf(sched), reg.data.session_date as string) : { date: reg.data.session_date as string, behind: false };
+  const { date, behind } = kind === "live" && sched ? roomDateFor(scheduleOf(sched, await offDays()), reg.data.session_date as string) : { date: reg.data.session_date as string, behind: false };
   const me = reg.data as unknown as Movable;
   if (behind && (await moveIn(me, date))) after(() => reportRoomJoin(me, date));
   // A second tap tonight is the same click: the intel line posts once per registrant per session (review of Oct 26 2026).

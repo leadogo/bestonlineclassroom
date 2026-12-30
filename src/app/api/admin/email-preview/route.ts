@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { getTeamMember } from "@/lib/auth";
 import { currentOrNextSession, scheduleOf } from "@/lib/daily-schedule";
 import { getEvent } from "@/lib/events";
@@ -15,7 +16,7 @@ export async function POST(request: Request) {
   if (!event) return Response.json({ error: "Unknown event" }, { status: 404 });
   const to = String(b.to ?? member.email).trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(to)) return Response.json({ error: "Bad address" }, { status: 422 });
-  const session = currentOrNextSession(scheduleOf(event));
+  const session = currentOrNextSession(scheduleOf(event, await offDays()));
   const person = { id: "00000000-0000-0000-0000-000000000000", first_name: member.display_name.split(" ")[0] || "Sample", email: to, token: "sampletoken1" };
   const res = b.kind === "confirmation" || !b.kind ? await sendConfirmation(person, event, session) : await (async () => {
     const rule = (event.reminder_rules ?? []).find((r) => r.key === b.kind);

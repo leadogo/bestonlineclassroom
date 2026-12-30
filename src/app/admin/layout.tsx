@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { LIVE_SLUG_FILTER } from "@/lib/events";
 import { redirect } from "next/navigation";
 import { AdminNav, type NavWebinar } from "./admin-nav";
@@ -36,10 +37,11 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   let q = db().from("events").select("id, slug, title, timezone, start_time, video_seconds, days, logo_url, autopilot, kaitlyn_mode").not("slug", "in", LIVE_SLUG_FILTER).order("created_at");
   if (ids) q = q.in("id", ids);
   const { data } = await q;
+  const daysOff = await offDays();
   const now = new Date();
   const webinars: NavWebinar[] = await Promise.all(
     ((data ?? []) as EventRow[]).map(async (e) => {
-      const s = currentOrNextSession(scheduleOf(e), now);
+      const s = currentOrNextSession(scheduleOf(e, daysOff), now);
       const live = s.start.getTime() <= now.getTime() && now.getTime() < s.end.getTime();
       return { slug: e.slug, title: e.title, live, nextDate: s.date, autopilot: e.autopilot ?? "auto", kaitlyn: (e.kaitlyn_mode ?? "off") !== "off", status: await autopilotStatus(e, s.date, s.start.getTime(), live, now.getTime()) };
     }),

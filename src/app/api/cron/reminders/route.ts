@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { allowsRecordedOutreach } from "@/lib/events";
 import { currentOrNextSession, scheduleOf } from "@/lib/daily-schedule";
 import { db } from "@/lib/db";
@@ -18,6 +19,7 @@ export async function GET(request: Request) {
   if (request.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const dry = new URL(request.url).searchParams.get("dry") === "1";
   if (!postmarkConfigured() && !dry) return Response.json({ error: "Postmark not configured" }, { status: 503 });
+  const daysOff = await offDays();
   const now = new Date();
   const windowStart = new Date(now.getTime() - 10 * 60_000);
   const { data: events } = await db().from("events").select("*");
@@ -26,7 +28,7 @@ export async function GET(request: Request) {
   const planned: string[] = [];
   for (const e of (events ?? []) as EventRow[]) {
     if (!allowsRecordedOutreach(e)) continue;
-    const session = currentOrNextSession(scheduleOf(e), now);
+    const session = currentOrNextSession(scheduleOf(e, daysOff), now);
     const due = dueRules(e.reminder_rules ?? [], session.start, windowStart, now);
     if (due.length === 0) continue;
     const { data: regs } = await db().from("registrants").select("id, first_name, email, token").eq("event_id", e.id).eq("session_date", session.date).not("email", "is", null).eq("no_email", false).neq("source", "test");

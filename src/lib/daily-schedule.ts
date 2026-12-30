@@ -14,14 +14,14 @@ export type Schedule = {
   seconds: number;
   /** Weekdays with a session, 0 = Sunday … 6 = Saturday. All seven = daily. */
   days?: number[];
+  offDays?: readonly string[];
 };
 
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 const runsOn = (s: Schedule, weekday: number) => (s.days && s.days.length ? s.days : ALL_DAYS).includes(weekday);
 
-/** Eastern calendar dates with no training session (William, Dec 2026 holidays). */
+/** Fallback only when the Funnel Calendar has no usable snapshot. */
 export const BLACKOUT_DATES: readonly string[] = ["2026-12-24", "2026-12-25"];
-const BLACKOUT = new Set(BLACKOUT_DATES);
 const EASTERN = "America/New_York";
 
 export type Session = {
@@ -55,18 +55,18 @@ export function easternCalendarDate(now: Date = new Date()): string {
   return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
 }
 
-export function isBlackoutDate(date: string | null | undefined): boolean {
-  return Boolean(date && BLACKOUT.has(date));
+export function isBlackoutDate(date: string | null | undefined, days: readonly string[] = BLACKOUT_DATES): boolean {
+  return Boolean(date && days.includes(date));
 }
 
 /** True when `now` falls on a blackout Eastern calendar date, whatever the clock time. */
-export function isBlackoutNow(now: Date = new Date()): boolean {
-  return isBlackoutDate(easternCalendarDate(now));
+export function isBlackoutNow(now: Date = new Date(), days: readonly string[] = BLACKOUT_DATES): boolean {
+  return isBlackoutDate(easternCalendarDate(now), days);
 }
 
 /** A session is blacked out when its local date or its Eastern calendar date is a holiday. */
-export function isBlackoutSession(session: Session): boolean {
-  return isBlackoutDate(session.date) || isBlackoutDate(easternCalendarDate(session.start));
+export function isBlackoutSession(session: Session, days: readonly string[] = BLACKOUT_DATES): boolean {
+  return isBlackoutDate(session.date, days) || isBlackoutDate(easternCalendarDate(session.start), days);
 }
 
 function sessionAt(s: Schedule, year: number, month: number, day: number): Session {
@@ -80,10 +80,10 @@ function sessionAt(s: Schedule, year: number, month: number, day: number): Sessi
  */
 export function nextSession(s: Schedule, now: Date = new Date()): Session {
   const p = partsInTz(now, s.timezone);
-  for (let add = 0; add < 16; add++) {
+  for (let add = 0; add < 16 + 7 * (s.offDays?.length ?? 0); add++) {
     const c = sessionAt(s, p.year, p.month, p.day + add);
     if (!runsOn(s, partsInTz(c.start, s.timezone).weekday)) continue;
-    if (isBlackoutSession(c)) continue;
+    if (isBlackoutSession(c, s.offDays)) continue;
     if (add === 0 && now.getTime() >= c.start.getTime()) continue;
     return c;
   }
@@ -102,9 +102,9 @@ export function sessionFor(s: Schedule, date: string | null | undefined): Sessio
 export function currentOrNextSession(s: Schedule, now: Date = new Date()): Session {
   const running = (d: Session | null) => Boolean(d && d.start.getTime() <= now.getTime() && now.getTime() < d.end.getTime());
   const tonight = sessionFor(s, localDate(s, now));
-  if (tonight && running(tonight) && !isBlackoutSession(tonight)) return tonight;
+  if (tonight && running(tonight) && !isBlackoutSession(tonight, s.offDays)) return tonight;
   const yesterday = sessionFor(s, localDate(s, new Date(now.getTime() - 86_400_000)));
-  if (yesterday && running(yesterday) && !isBlackoutSession(yesterday)) return yesterday;
+  if (yesterday && running(yesterday) && !isBlackoutSession(yesterday, s.offDays)) return yesterday;
   return nextSession(s, now);
 }
 
@@ -115,19 +115,20 @@ export function currentOrNextSession(s: Schedule, now: Date = new Date()): Sessi
  */
 export function signupSession(s: Schedule, date: string | null | undefined, now: Date = new Date()): Session {
   const found = sessionFor(s, date);
-  if (found && !isBlackoutSession(found)) return found;
+  if (found && !isBlackoutSession(found, s.offDays)) return found;
   return nextSession(s, now);
 }
 
 /** Live playback is closed on a blackout Eastern date; `kind=replay` stays open. */
-export function liveVideoAllowed(now: Date = new Date(), kind?: string | null): boolean {
-  return kind === "replay" || !isBlackoutNow(now);
+export function liveVideoAllowed(now: Date = new Date(), kind?: string | null, days: readonly string[] = BLACKOUT_DATES): boolean {
+  return kind === "replay" || !isBlackoutNow(now, days);
 }
 
 /** William's approved holiday wording. `next` is the next valid training session. */
 export function holidayNotice(next: Session, timezone: string): string {
   const day = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "long", month: "long", day: "numeric" }).format(next.start);
-  return `We're off for the holidays — no training session on Dec 24–25. Our next training session is ${day} at ${eventStartLabel(next.start, timezone)}.`;
+  const notice = next.date === "2026-12-26" ? "We're off for the holidays — no training session on Dec 24–25." : "There’s no training session today.";
+  return `${notice} Our next training session is ${day} at ${eventStartLabel(next.start, timezone)}.`;
 }
 
 /**
@@ -144,10 +145,10 @@ export function roomState(s: Schedule, now: Date = new Date(), date?: string | n
 }
 
 /** Among several webinars: the one running right now, otherwise the one whose next session starts first. Null when there are none. */
-export function pickRunningOrNext<T extends { timezone: string; start_time: string; video_seconds: number | null; days?: number[] | null }>(events: T[], now: Date = new Date()): T | null {
+export function pickRunningOrNext<T extends { timezone: string; start_time: string; video_seconds: number | null; days?: number[] | null }>(events: T[], now: Date = new Date(), offDays?: readonly string[]): T | null {
   let best: { event: T; running: boolean; start: number } | null = null;
   for (const e of events) {
-    const s = currentOrNextSession(scheduleOf(e), now);
+    const s = currentOrNextSession(scheduleOf(e, offDays), now);
     const running = s.start.getTime() <= now.getTime() && now.getTime() < s.end.getTime();
     const cand = { event: e, running, start: s.start.getTime() };
     if (!best || (cand.running && !best.running) || (cand.running === best.running && cand.start < best.start)) best = cand;
@@ -156,10 +157,10 @@ export function pickRunningOrNext<T extends { timezone: string; start_time: stri
 }
 
 /** The Schedule for an `events` row (`start_time` is Postgres `time`: "17:00:00" or "17:00"). */
-export function scheduleOf(event: { timezone: string; start_time: string; video_seconds: number | null; days?: number[] | null }): Schedule {
+export function scheduleOf(event: { timezone: string; start_time: string; video_seconds: number | null; days?: number[] | null }, offDays?: readonly string[]): Schedule {
   const m = /^(\d{1,2}):(\d{2})/.exec(event.start_time);
   if (!m) throw new Error(`Bad start_time: ${event.start_time}`);
-  return { timezone: event.timezone, startHour: Number(m[1]), startMinute: Number(m[2]), seconds: event.video_seconds ?? 0, days: event.days && event.days.length ? event.days : ALL_DAYS };
+  return { ...(offDays && { offDays }), timezone: event.timezone, startHour: Number(m[1]), startMinute: Number(m[2]), seconds: event.video_seconds ?? 0, days: event.days && event.days.length ? event.days : ALL_DAYS };
 }
 
 /**

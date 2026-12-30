@@ -44,15 +44,15 @@ export type RoomOutcome = { kind: "room"; props: RoomProps; rejoinDate?: string 
 /** A link is good for as long as the webinar runs: an old session's link joins the session running now, or waits for the next one. The end page only within a day of the person's own session. */
 const REJOIN_AFTER_MS = 24 * 3600_000;
 
-export function buildRoom(event: EventRow, r: Registrant, sp: Record<string, string | string[] | undefined>, now = new Date(), opts: { team?: boolean } = {}): RoomOutcome {
+export function buildRoom(event: EventRow, r: Registrant, sp: Record<string, string | string[] | undefined>, now = new Date(), opts: { team?: boolean; offDays?: readonly string[] } = {}): RoomOutcome {
   const params = cleanParams(sp);
   const one = (k: string) => (Array.isArray(sp[k]) ? (sp[k] as string[])[0] : (sp[k] as string | undefined)) ?? "";
-  const schedule = scheduleOf(event);
+  const schedule = scheduleOf(event, opts.offDays);
   const seconds = event.video_seconds ?? 0;
   const preview = forcedPreview(one("at"), one("key"), Boolean(opts.team));
 
   // Holiday blackout is keyed on today's Eastern date and runs before rejoin, so a visit never rewrites session_date.
-  if (isBlackoutNow(now)) return { kind: "holiday", next: nextSession(schedule, now) };
+  if (isBlackoutNow(now, opts.offDays)) return { kind: "holiday", next: nextSession(schedule, now) };
 
   let rs = roomState(schedule, now, r.session_date);
   let rejoinDate: string | undefined;

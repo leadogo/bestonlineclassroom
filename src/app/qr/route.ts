@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { after } from "next/server";
 import { logClick } from "@/lib/clicks";
 import { getEvent } from "@/lib/events";
@@ -18,7 +19,7 @@ export async function GET(request: Request) {
   const q = new URL(request.url).searchParams;
   const event = await getEvent(q.get("event") ?? "ailg-r").catch(() => null);
   if (!event?.cta_href) return new Response("No booking link for this webinar.", { status: 404 });
-  const session = currentOrNextSession(scheduleOf(event));
+  const session = currentOrNextSession(scheduleOf(event, await offDays()));
   const secs = Math.max(0, Math.floor((Date.now() - session.start.getTime()) / 1000));
   const at = `${Math.floor(secs / 3600)}:${String(Math.floor((secs % 3600) / 60)).padStart(2, "0")}`;
   const ua = request.headers.get("user-agent");

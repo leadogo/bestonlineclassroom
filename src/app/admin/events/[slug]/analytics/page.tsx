@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import Link from "next/link";
 import { btnQuiet, PageHeader, th } from "../../../ui";
 import { notFound } from "next/navigation";
@@ -32,7 +33,7 @@ export default async function Analytics({ params, searchParams }: { params: Prom
   const since = new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10);
   const { data } = await db().from("session_metrics").select("*").eq("event_id", event.id).gte("session_date", since).order("session_date");
   const rows = (data ?? []) as Row[];
-  const next = currentOrNextSession(scheduleOf(event), now);
+  const next = currentOrNextSession(scheduleOf(event, await offDays()), now);
   const recent = rows.slice(-8).map((r) => r.session_date);
   const att = recent.length ? await db().from("attendance").select("max_offset, session_date, registrant:registrants!inner(source, event_id)").eq("kind", "live").eq("registrant.event_id", event.id).in("session_date", recent) : { data: [] };
   const offsetsBy = new Map<string, number[]>();

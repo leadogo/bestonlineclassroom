@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { LIVE_SLUG_FILTER } from "@/lib/events";
 import { redirect } from "next/navigation";
 import { ModView } from "./mod-view";
@@ -25,9 +26,10 @@ export async function ModSeat({ slug, date }: { slug?: string; date?: string }) 
       const mine = ((await db().from("events").select("slug, title, timezone, start_time, video_seconds, days").not("slug", "in", LIVE_SLUG_FILTER).in("id", ids).order("created_at")).data ?? []) as Array<{ slug: string; title: string; timezone: string; start_time: string; video_seconds: number | null; days: number[] }>;
       if (mine.length === 1) slug = mine[0].slug;
       else {
+        const daysOff = await offDays();
         const now = new Date();
         const rows = mine.map((e) => {
-          const s = currentOrNextSession(scheduleOf(e), now);
+          const s = currentOrNextSession(scheduleOf(e, daysOff), now);
           return { ...e, live: s.start.getTime() <= now.getTime() && now.getTime() < s.end.getTime(), when: new Intl.DateTimeFormat("en-US", { timeZone: e.timezone, weekday: "short", hour: "numeric", minute: "2-digit" }).format(s.start) };
         });
         return (
@@ -52,7 +54,7 @@ export async function ModSeat({ slug, date }: { slug?: string; date?: string }) 
   if (!event) return <main className="p-6">No event named {slug}.</main>;
   if (!(await canModerate(member, event.id))) return <main className="p-6 text-base">You&rsquo;re not assigned to {event.title}. Ask an admin.</main>;
   const sp = { date };
-  const schedule = scheduleOf(event);
+  const schedule = scheduleOf(event, await offDays());
   const session = sessionFor(schedule, sp.date) ?? currentOrNextSession(schedule);
   return (
     <ModView

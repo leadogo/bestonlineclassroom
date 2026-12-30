@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { LIVE_SLUG_FILTER, roomEvent } from "@/lib/events";
 import { notFound, redirect } from "next/navigation";
 import { tellWallHit, walledDevice } from "@/lib/client-wall";
@@ -41,7 +42,7 @@ export default async function JoinPage({ params, searchParams }: { params: Promi
     // rather than a wall. Garbage in the address still gets the page below.
     if (TOKEN_RE.test(token)) {
       const { data } = await db().from("events").select("slug, timezone, start_time, video_seconds, days").not("slug", "in", LIVE_SLUG_FILTER);
-      const target = pickRunningOrNext((data ?? []).filter(roomEvent) as Array<{ slug: string; timezone: string; start_time: string; video_seconds: number | null; days: number[] }>);
+      const target = pickRunningOrNext((data ?? []).filter(roomEvent) as Array<{ slug: string; timezone: string; start_time: string; video_seconds: number | null; days: number[] }>, new Date(), await offDays());
       if (target) redirect(`/w/${target.slug}?src=oldlink`);
     }
     return (
@@ -85,7 +86,7 @@ export default async function JoinPage({ params, searchParams }: { params: Promi
     after(() => logClick({ path: "j", outcome: "ghosted", token, registrantId: r.id, eventId: r.event_id, sessionDate: r.session_date, src: typeof sp.src === "string" ? sp.src : null, userAgent: ua, bot: scanner, ip }));
     notFound();
   }
-  const outcome = buildRoom(r.event, r, sp, new Date(), { team });
+  const outcome = buildRoom(r.event, r, sp, new Date(), { team, offDays: await offDays() });
   const src = typeof sp.src === "string" ? sp.src : null;
   // Blackout is keyed on today's Eastern date and runs before rejoin, so session_date is never rewritten and room_join is skipped.
   if (outcome.kind === "holiday") {

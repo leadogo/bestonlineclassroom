@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { db, pageAll } from "@/lib/db";
 import { getEvent } from "@/lib/events";
 import { currentOrNextSession, scheduleOf, sessionFor } from "@/lib/daily-schedule";
@@ -19,7 +20,7 @@ export async function GET(request: Request) {
   const q = new URL(request.url).searchParams;
   const event = await getEvent(q.get("event") ?? "ailg-r").catch(() => null);
   if (!event) return Response.json({ error: "Not found" }, { status: 404 });
-  const schedule = scheduleOf(event);
+  const schedule = scheduleOf(event, await offDays());
   const date = q.get("date");
   const session = date ? (DATE_RE.test(date) ? sessionFor(schedule, date) : null) : currentOrNextSession(schedule);
   if (!session) return Response.json({ error: "Bad date" }, { status: 400 });

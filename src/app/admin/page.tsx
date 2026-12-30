@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { KAI_R } from "@/lib/recorded-events";
 import { AILG_LIVE } from "@/lib/live-events";
 import Link from "next/link";
@@ -24,10 +25,11 @@ export default async function AdminHome() {
   if (ids) q = q.in("id", ids);
   const [{ data }, team, assigns] = await Promise.all([q, db().from("team_members").select("id, display_name, role"), db().from("team_assignments").select("member_id, event_id")]);
   const events = ((data ?? []) as EventRow[]).filter(roomEvent);
+  const daysOff = await offDays();
   const now = new Date();
   const cards = await Promise.all(
     events.map(async (e) => {
-      const schedule = scheduleOf(e);
+      const schedule = scheduleOf(e, daysOff);
       const session = currentOrNextSession(schedule, now);
       const live = session.start.getTime() <= now.getTime() && now.getTime() < session.end.getTime();
       const [regs, inRoom, last] = await Promise.all([

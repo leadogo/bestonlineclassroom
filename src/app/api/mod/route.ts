@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { canModerate, getTeamMember } from "@/lib/auth";
 import { currentOrNextSession, scheduleOf, sessionFor } from "@/lib/daily-schedule";
 import { db } from "@/lib/db";
@@ -20,7 +21,7 @@ const SELECT = "id, registrant_id, author_name, role, body, offset_seconds, reac
 async function scope(sp: { event?: string | null; date?: string | null }) {
   const event = await getEvent(sp.event || "ailg-r").catch(() => null);
   if (!event) return null;
-  const schedule = scheduleOf(event);
+  const schedule = scheduleOf(event, await offDays());
   const session = sessionFor(schedule, sp.date) ?? currentOrNextSession(schedule);
   return { event, session };
 }

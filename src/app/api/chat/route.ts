@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { LIVE_SLUG_FILTER } from "@/lib/events";
 import { after } from "next/server";
 import { MAX_BODY, POST_GAP_MS, slackLine } from "@/lib/chat";
@@ -28,7 +29,7 @@ async function registrant(token: string) {
   if (!data) return null;
   const ev = data.event as unknown as { timezone: string; start_time: string; video_seconds: number | null; days: number[]; katherine_enabled?: boolean; belief_phrases?: string[]; kaitlyn_mode?: string | null; kaitlyn_facts?: string | null; cta_at_seconds?: number | null; autopilot?: string | null; captions_url?: string | null; captions_offset_seconds?: number | string | null; chapters?: Array<{ at: number; label: string }>; outline?: string | null } | null;
   // The date the room shows (SPEC-link-opens.md, B): the running session when it is live and this row still sits behind it (a scanner-looking open the render did not move, a Linux-desktop agent). Reads and lines use it; a POSTed line moves the row.
-  const { date: roomDate, behind } = ev ? roomDateFor(scheduleOf(ev), data.session_date as string) : { date: data.session_date as string, behind: false };
+  const { date: roomDate, behind } = ev ? roomDateFor(scheduleOf(ev, await offDays()), data.session_date as string) : { date: data.session_date as string, behind: false };
   const start = ev ? sessionFor(scheduleOf(ev), roomDate)?.start ?? null : null;
   // Kaitlyn's view of the event: her mode and switches, the fact sheet, and the transcript of the presentation (the room's captions) so she knows what William is saying when they type.
   return { ...data, roomDate, behind, sessionStart: start ? start.toISOString() : null, katherine: Boolean(ev?.katherine_enabled), beliefPhrases: ev?.belief_phrases ?? undefined, kaitlyn: { kaitlyn_mode: asMode(ev?.kaitlyn_mode), kaitlyn_facts: ev?.kaitlyn_facts ?? null, cta_at_seconds: ev?.cta_at_seconds ?? null, autopilot: asAutopilot(ev?.autopilot), captions_url: ev?.captions_url ?? null, captions_offset_seconds: ev?.captions_offset_seconds ?? 0, chapters: Array.isArray(ev?.chapters) ? ev!.chapters : [], video_seconds: ev?.video_seconds ?? null, outline: ev?.outline ?? null } };
