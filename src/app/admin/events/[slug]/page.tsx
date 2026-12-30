@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { hasReplay, KAI_R } from "@/lib/recorded-events";
 import { dailyCalendarCounts, providers, type CalendarTap } from "@/lib/live-calendar";
 import { AILG_LIVE, liveSession } from "@/lib/live-events";
@@ -61,7 +62,7 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
   }
   const event = await getEvent(slug);
   if (!event) notFound();
-  const next = currentOrNextSession(scheduleOf(event));
+  const next = currentOrNextSession(scheduleOf(event, await offDays()));
   const { count } = await db().from("simulated_messages").select("id", { count: "exact", head: true }).eq("event_id", event.id);
   const [sample, last] = await Promise.all([
     db().from("simulated_messages").select("offset_seconds, name, body").eq("event_id", event.id).order("offset_seconds").limit(5),

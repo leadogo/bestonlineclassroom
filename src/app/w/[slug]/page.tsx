@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { notFound, redirect } from "next/navigation";
 import { isCrawlerAgent, isScannerAgent } from "@/lib/scanner";
 import { GuestForm } from "./guest-form";
@@ -35,10 +36,10 @@ export default async function OpenPage({ params, searchParams }: { params: Promi
   if (!event) notFound();
 
   const one = (k: string) => (Array.isArray(sp[k]) ? (sp[k] as string[])[0] : (sp[k] as string | undefined)) ?? "";
-  const schedule = scheduleOf(event);
+  const schedule = scheduleOf(event, await offDays());
   const nowClock = new Date();
   // Holiday blackout: show the notice and create no guest seats, including a known identity that would otherwise get a new row.
-  if (isBlackoutNow(nowClock)) {
+  if (isBlackoutNow(nowClock, schedule.offDays)) {
     return <HolidayNotice logoUrl={event.logo_url} next={nextSession(schedule, nowClock)} timezone={event.timezone} />;
   }
   const sessionDate = signupSession(schedule, one("sd") || null, nowClock).date;

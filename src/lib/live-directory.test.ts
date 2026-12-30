@@ -37,7 +37,7 @@ function fixture(t: TestContext) {
   const entries = new Map<string, { id: string; etag: string; summary: string; start: {dateTime:string}; end: {dateTime:string} }>();
   const state = { webinars, sessions, days: [] as string[], recorded_seats: [] as string[] };
   const f = { live, daily, state, zoom, entries, alerts: 0, writes: 0, failure: "", zoomMethods: [] as string[], calendarCalls: [] as string[] };
-  let claimed = false;
+  const claims = new Set<string>();
   const send: typeof fetch = async (input, init) => {
     const url = new URL(String(input)), path = url.pathname, method = init?.method ?? "GET";
     const body = () => JSON.parse(String(init?.body));
@@ -45,7 +45,7 @@ function fixture(t: TestContext) {
     if (url.host === "db.invalid") {
       if (method !== "GET") f.writes++;
       if (path.endsWith("/funnel_snapshot")) return Response.json(state);
-      if (path.endsWith("/claim_funnel_sync") || path.endsWith("/funnel_sync_lock")) return Response.json(true);
+      if (path.endsWith("/claim_funnel_sync") || path.endsWith("/funnel_sync_lock")) return Response.json(f.failure !== "busy");
       if (path.endsWith("/sync_live_directory")) {
         if (f.failure === "occupied") return fail();
         for (const update of body().p_changes) {
@@ -66,9 +66,11 @@ function fixture(t: TestContext) {
           ends_at: new Date(Date.parse(s.start)+7200000).toISOString(), event: { slug: s.slug } })));
       }
       assert.ok(path.endsWith("/live_directory_alerts"));
-      const old = claimed;
-      claimed = method !== "DELETE";
-      return Response.json(old ? [] : [{}]);
+      if (method === "DELETE") { claims.clear(); return Response.json([]); }
+      const { issue } = body();
+      if (claims.has(issue)) return Response.json([]);
+      claims.add(issue);
+      return Response.json([{ issue }]);
     }
     if (url.host === "bridge.invalid") { f.alerts++; return Response.json({ ok: true }); }
     if (path.endsWith("/token")) return Response.json({ access_token: "fake" });
@@ -86,7 +88,7 @@ function fixture(t: TestContext) {
     assert.ok(path.startsWith("/calendar/v3/calendars/fixture%40group.calendar.google.com/events"));
     if (method === "GET") {
       assert.equal(url.searchParams.get("privateExtendedProperty"), "owner=classroom-live-2027");
-      return Response.json({ summary: "Live Events", items: [...entries.values()] });
+      return Response.json({ summary: f.failure === "wrong calendar" ? "Personal" : "Live Events", items: [...entries.values()] });
     }
     f.calendarCalls.push(method);
     assert.equal(url.searchParams.get("sendUpdates"), "none");
@@ -100,12 +102,13 @@ function fixture(t: TestContext) {
   };
   t.mock.method(globalThis,"fetch",send);
   const db = createClient("https://db.invalid","fixture",{ global: { fetch: send } });
-  return { ...{ f, db }, run: (dry = false, config = env) => syncDirectory(db,config,send,Date.parse("2026-12-29"),dry) };
+  return { f, db, run: (dry = false, config = env) => syncDirectory(db,config,send,Date.parse("2026-12-29"),dry) };
 }
 
 test("114 seeded nights including opaque moved IDs, GET-only Zoom API, Q off days, private calendar and repeat", async t => {
   const { f, run } = fixture(t);
   f.live.find(row => row[0] === "2027-07-08")![5] = "Moved";
+  f.daily[1][0] = Date.parse("2027-12-24") / 86400000 + 25569;
   const result = await run();
   assert.equal(result.ok,true);
   assert.deepEqual(f.zoomMethods,["GET","GET","GET"]);
@@ -224,4 +227,34 @@ test("mid-calendar failure or occupied RPC race compensates confirmed writes bef
   f.failure = "";
   assert.equal((await run()).ok,true);
   assert.equal(f.entries.size,113);
+});
+
+test("a wrong calendar, duplicate live date or missing webinar header cannot change the schedule", async t => {
+  const { f, run } = fixture(t);
+  f.failure = "wrong calendar";
+  assert.equal((await run()).stage, "Calendar");
+  f.failure = "";
+  f.live.push(f.live[1]);
+  assert.equal((await run()).stage, "Sheets");
+  f.live.pop();
+  f.daily[0][16] = "ad mode";
+  assert.equal((await run()).stage, "Sheets");
+  assert.equal(f.calendarCalls.length, 0);
+  assert.deepEqual(f.state.days, []);
+});
+
+test("a manual event in Live Events stays untouched, a concurrent run cannot insert duplicates", async t => {
+  const { f, run } = fixture(t);
+  const manual = { id: "manual", etag: "manual", summary: "AILG Live", start: { dateTime: "2027-01-06T00:00:00Z" },
+    end: { dateTime: "2027-01-06T02:00:00Z" } };
+  f.entries.set(manual.id, manual);
+  f.failure = "busy";
+  assert.equal((await run()).ok, false);
+  assert.equal(f.calendarCalls.length, 0);
+  f.failure = "";
+  assert.equal((await run()).ok, true);
+  f.live[1][5] = "Skipped";
+  assert.equal((await run()).ok, true);
+  assert.equal(f.entries.get(manual.id), manual);
+  assert.equal(f.entries.size, 114);
 });

@@ -186,6 +186,7 @@ const fixture = http.createServer(async (request, response) => {
       return send(aliasCreated && q.get("site_registration_id") === "eq." + alias ? [{ registrant_id: seat.id }] : []);
     case "blocked_ips": return send([]);
     case "link_clicks": return send([]);
+    case "ailgr_off_days":
     case "live_directory_alerts": return send([]);
     case "simulated_messages":
       assert.equal(q.get("event_id"), "eq.encore");
@@ -330,6 +331,8 @@ async function testRoutes() {
     await call("cron/live-directory", null, 503);
     await call("cron/live-directory?now=1", {}, 401, false);
     await call("cron/live-directory", {}, 400);
+    await call("cron/live-directory?now=1&dry=true", {}, 400);
+    await call("cron/live-directory?now=1&dryRun=1", {}, 400);
     await call("cron/live-directory?now=1&dry=1", {}, 503);
     assert.deepEqual(requests, ["live_sessions"]);
     {
@@ -458,7 +461,7 @@ async function testRoutes() {
       includeEncore = name === "reminders" || name === "outcomes";
       const result = JSON.parse(await call("cron/" + name + "?dry=1&force=1"));
       assert.deepEqual(result[field], [], name);
-      assert.deepEqual(requests, ["events"], name);
+      assert.deepEqual(requests, name === "reminders" ? ["ailgr_off_days", "events"] : ["events"], name);
     }
     console.log("Live and recorded APIs passed without rollout flags");
   } finally {

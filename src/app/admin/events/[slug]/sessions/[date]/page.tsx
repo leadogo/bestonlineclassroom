@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { hasReplay } from "@/lib/recorded-events";
 import Link from "next/link";
 import { btnQuiet, input, PageHeader, Stat, td, th } from "../../../../ui";
@@ -21,7 +22,7 @@ export default async function SessionAdmin({ params, searchParams }: { params: P
   const me = (await getTeamMember())!;
   if (!(await canModerate(me, event.id))) notFound();
   const readOnly = me.role !== "admin";
-  const schedule = scheduleOf(event);
+  const schedule = scheduleOf(event, await offDays());
   const session = sessionFor(schedule, date) ?? currentOrNextSession(schedule);
   let query = db().from("registrants").select("id, first_name, email, source, token, created_at, blocked_at, attendance(kind, joined_at, seconds_watched, max_offset, cta_clicked_at)").eq("event_id", event.id).eq("session_date", session.date).order("created_at", { ascending: false }).limit(500);
   if (q.trim()) query = query.or(`first_name.ilike.%${q.trim()}%,email.ilike.%${q.trim()}%`);

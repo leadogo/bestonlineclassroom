@@ -22,7 +22,7 @@ grant select,insert,update,delete on funnel_sync_lock to service_role;
 create function claim_funnel_sync(p_run uuid) returns boolean
 language plpgsql security invoker set search_path=public,pg_temp as $$
 begin
-  insert into funnel_sync_lock(run,expires) values(p_run,now()+interval '90 seconds')
+  insert into funnel_sync_lock(run,expires) values(p_run,now()+interval '4 minutes')
     on conflict(singleton) do update set run=excluded.run,expires=excluded.expires
     where funnel_sync_lock.expires < now();
   return found;

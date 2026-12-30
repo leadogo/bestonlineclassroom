@@ -42,7 +42,7 @@ function prepare(sheet: Awaited<ReturnType<typeof readSheet>>, state: Snapshot,
   const sessions = new Map(state.sessions.map(row => [row.slug + "/" + row.date, row]));
   const held: string[] = [], blocked: string[] = [];
   const unsafe = new Set<string>();
-  const missing = new Set<string>();
+  const unmatchedSlugs = new Set<string>();
   const updates = [];
   const diff: string[] = [];
   for (const [key, night] of sheet.nights) {
@@ -60,17 +60,17 @@ function prepare(sheet: Awaited<ReturnType<typeof readSheet>>, state: Snapshot,
     if (problem) {
       held.push(problem + " for " + label);
       unsafe.add(key);
-      missing.add(slug);
+      unmatchedSlugs.add(slug);
     }
   }
   for (const [key, row] of sessions) {
     const night = sheet.nights.get(key);
-    // An unmatched replacement must never close the original date.
-    if (unsafe.has(key) || (!night && missing.has(row.slug))) continue;
     const status = night?.status ?? "Vacation";
+    if (status === "Vacation" && row.status !== status && row.occupied) blocked.push("registrants on " + key);
+    // An unmatched replacement must never close the original date.
+    if (unsafe.has(key) || (!night && unmatchedSlugs.has(row.slug))) continue;
     if (row.status !== status) {
       diff.push(key + " " + row.status + " → " + status);
-      if (status === "Vacation" && row.occupied) blocked.push("registrants on " + key);
     }
     const calendar_id = calendar.plan(key, night && status !== "Vacation" ? night : null);
     if (status !== row.status || calendar_id !== row.calendar_id) {
@@ -86,14 +86,14 @@ function prepare(sheet: Awaited<ReturnType<typeof readSheet>>, state: Snapshot,
     if (closed && state.recorded_seats.includes(date)) blocked.push("registrants on " + date);
     days.push({ date, closed });
   }
-  if (diff.length > 5) blocked.push("more than 5 schedule changes");
+  if (diff.length + held.length > 5) blocked.push("more than 5 schedule changes");
   return { updates, days, diff, held, blocked };
 }
 
 async function alert(db: SupabaseClient, note: string | null) {
   const table = () => db.from("live_directory_alerts");
-  const issue = "sync";
-  if (!note) return table().delete().eq("issue", issue);
+  if (!note) return table().delete().like("issue", "funnel-calendar/%");
+  const issue = "funnel-calendar/" + note.slice(0, 390);
   const claim = await table().upsert({ issue }, { ignoreDuplicates: true, onConflict: "issue" }).select("issue");
   if (!claim.error && !claim.data.length) return;
   const sent = await postNotice(INTEL_CHANNEL, { kind: "alert", headline: "Check Funnel Calendar", note: note.slice(0, 390) });
@@ -101,12 +101,13 @@ async function alert(db: SupabaseClient, note: string | null) {
 }
 
 export async function syncDirectory(db: SupabaseClient, env: Env = process.env, send = fetch, now = Date.now(), dry = false) {
-  const signal = AbortSignal.timeout(43_000);
+  const signal = AbortSignal.timeout(105_000);
   const run = randomUUID();
   let locked = false;
+  let heldCount = 0;
   let stage = "configuration", seen = 0;
   const report = (ok: boolean, changed: number, held: string[], diff: string[] = [], calendar: string[] = []) => {
-    console.info("[funnel-calendar]", { dry, stage, seen, changed, held: held.length, calendar: calendar.length });
+    console.info("[funnel-calendar]", { dry, stage, seen, changed, held: heldCount || held.length, calendar: calendar.length });
     return { ok, dry, stage, seen, changed, held, diff, calendar };
   };
   const { DIRECTORY_SHEET_ID: id, LIVE_CALENDAR_ID: target } = env;
@@ -114,10 +115,6 @@ export async function syncDirectory(db: SupabaseClient, env: Env = process.env, 
     return report(false, 0, ["not configured"]);
   }
   try {
-    stage = "Sheets";
-    const headers = await googleAccess(env, send, signal);
-    const sheet = await readSheet(id, headers, send, signal, now);
-    seen = sheet.seen;
     stage = "database";
     if (!dry) {
       const lock = await db.rpc("claim_funnel_sync", { p_run: run }).abortSignal(signal);
@@ -125,6 +122,11 @@ export async function syncDirectory(db: SupabaseClient, env: Env = process.env, 
       if (!lock.data) return report(false, 0, ["sync in progress"]);
       locked = true;
     }
+    stage = "Sheets";
+    const headers = await googleAccess(env, send, signal);
+    const sheet = await readSheet(id, headers, send, signal, now);
+    seen = sheet.seen;
+    stage = "database";
     const snapshot = await db.rpc("funnel_snapshot", {}, { get: true }).abortSignal(signal);
     if (snapshot.error || !snapshot.data?.sessions?.length) throw Error();
     const state: Snapshot = snapshot.data;
@@ -136,6 +138,7 @@ export async function syncDirectory(db: SupabaseClient, env: Env = process.env, 
     const { updates, days, diff, held, blocked } = prepare(sheet, state, windows, calendar);
     const actions = calendar.changes.map(c => c.action + " " + c.key);
     const issues = [...blocked, ...held];
+    heldCount = held.length + (blocked.length ? diff.length : 0);
     if (!dry && !blocked.length && (updates.length || days.length || actions.length)) {
       stage = "Calendar";
       await calendar.apply(async () => {

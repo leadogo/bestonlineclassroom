@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { LIVE_SLUG_FILTER } from "@/lib/events";
 import { db, pageAll } from "@/lib/db";
 import { INTEL_CHANNEL, postNotice } from "@/lib/slack";
@@ -59,7 +60,7 @@ export async function GET(request: Request) {
   const force = q.get("force") === "1";
   const now = new Date();
   const { date } = easternDate(now);
-  if (isBlackoutDate(date)) return Response.json({ skipped: "blackout", date });
+  if (isBlackoutDate(date, await offDays())) return Response.json({ skipped: "blackout", date });
   const forced = Number(q.get("group"));
   // `?group=N` previews another group; it never pushes one out of turn.
   const group = dry && forced >= 1 && forced <= GROUPS ? forced : groupFor(date);

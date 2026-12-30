@@ -37,6 +37,16 @@ begin
   exception when sqlstate 'P5401' then null;
   end;
   assert not exists(select from ailgr_off_days);
+  -- A held Day 2 closes the signup pair without changing the VIP window or relabeling Day 1.
+  update live_sessions set starts_at=now()+interval '3 days',ends_at=now()+interval '3 days 90 min'
+    where event_id=(select id from events where slug='challenge') and session_date='2027-01-12';
+  update live_sessions set starts_at=now()+interval '2 days',ends_at=now()+interval '2 days 2 hours'
+    where event_id=(select id from events where slug='challenge') and session_date='2027-01-11';
+  assert exists(select from challenge_pair('2027-01-11'));
+  perform sync_live_directory(run_id,(select jsonb_build_array(jsonb_build_object(
+    'slug','challenge','date',session_date,'occurrence',zoom_occurrence_id,'previous','On','status','Vacation'))
+    from live_sessions where event_id=(select id from events where slug='challenge') and session_date='2027-01-12'),'[]');
+  assert not exists(select from challenge_pair('2027-01-11'));
   begin
     perform sync_live_directory(run_id,'[]',day||day||day||day||day||day);
     raise exception 'Guard missed';

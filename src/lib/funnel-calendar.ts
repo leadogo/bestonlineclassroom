@@ -90,7 +90,7 @@ export async function liveCalendar(calendar: string, headers: { authorization: s
       }
       await commit();
     } catch (error) {
-      const timeout = AbortSignal.timeout(10_000);
+      const timeout = AbortSignal.timeout(60_000);
       for (const revert of undo.reverse()) await revert(timeout).catch(() => undefined);
       throw error;
     }

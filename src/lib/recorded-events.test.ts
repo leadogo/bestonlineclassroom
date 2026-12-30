@@ -90,3 +90,12 @@ test("timed chat, moderator links and late entry agree with the recording clock"
   assert.equal(chatLink(other, start, person), other.cta_href + "?src=chat&iclosedName=Ada&rid=fixture");
   assert.ok(kaitlynLinkLine(other, reg.session_date)?.endsWith(other.cta_href + "?src=chat"));
 });
+
+test("kai-r uses the same sheet off days as the recorded room", () => {
+  const offDays = ["2027-12-24", "2027-12-25"];
+  for (const date of [...offDays, "2027-12-31"]) {
+    const room = buildRoom(event, { ...reg, session_date: date }, {}, new Date(date + "T19:05:00-05:00"), { offDays });
+    assert.equal(room.kind, offDays.includes(date) ? "holiday" : "room");
+    if (room.kind === "holiday") assert.equal(room.next.date, "2027-12-26");
+  }
+});

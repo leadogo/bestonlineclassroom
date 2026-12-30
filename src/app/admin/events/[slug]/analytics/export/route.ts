@@ -1,3 +1,4 @@
+import { offDays } from "@/lib/off-days";
 import { canModerate, getTeamMember } from "@/lib/auth";
 import { toCsv } from "@/lib/csv";
 import { currentOrNextSession, scheduleOf, sessionFor } from "@/lib/daily-schedule";
@@ -37,7 +38,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ slug: strin
     }
     rows = [["session_date", "first_name", "email", "source", "joined", "live_minutes", "reached_minute", "replay_minutes", "live_at_pitch", "clicked_offer", "asked_question", "tags_sent"], ...(data ?? []).map((r) => [r.session_date, r.first_name, r.email, r.source, r.joined ? "yes" : "", Math.round(r.live_seconds / 60), Math.round(r.live_max_offset / 60), Math.round(r.replay_seconds / 60), r.live_at_pitch ? "yes" : "", r.clicked_offer ? "yes" : "", r.asked_question ? "yes" : "", (sent.get(r.registrant_id) ?? []).join(" ")])];
   } else {
-    const schedule = scheduleOf(event);
+    const schedule = scheduleOf(event, await offDays());
     const session = sessionFor(schedule, q.get("date")) ?? currentOrNextSession(schedule);
     name = `${slug}-chat-${session.date}`;
     const past = Date.now() >= session.end.getTime();
