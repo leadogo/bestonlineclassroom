@@ -3,21 +3,21 @@
 // prompt posts once per session (prompt_posts) and only while its switch is on.
 import { KAITLYN } from "./chat.ts";
 import { db } from "./db.ts";
+import type { EventRow } from "./events.ts";
 import { KATHERINE } from "./katherine.ts";
-import { withQuery } from "./params.ts";
+import { scheduleOf, sessionFor } from "./daily-schedule.ts";
+import { chatLink, KAI_R } from "./recorded-events.ts";
 
-type PromptEvent = { id: string; katherine_enabled: boolean; prompts: Array<{ minute: number; text: string }> | null; cta_prompt_minutes: number[] | null; cta_at_seconds: number | null; cta_label: string | null; cta_href: string | null; kaitlyn_mode?: string | null };
+export type PromptEvent = Pick<EventRow, "id" | "slug" | "timezone" | "start_time" | "video_seconds" | "days"
+  | "katherine_enabled" | "prompts" | "cta_prompt_minutes" | "cta_at_seconds" | "cta_href" | "kaitlyn_mode">;
 
 const lastCheck = new Map<string, number>();
 
-/** Kaitlyn's line at the pitch: the booking link with src=chat, or null when the event has no link. */
-export function kaitlynLinkLine(href: string | null): string | null {
-  if (!href) return null;
-  try {
-    return `Here's the link William's talking about 🙌 ${withQuery(href, { src: "chat" })}`;
-  } catch {
-    return null;
-  }
+/** Reconstruct the same scheduled start as the room, never from a heartbeat offset. */
+export function kaitlynLinkLine(event: PromptEvent, sessionDate: string): string | null {
+  const session = event.slug === KAI_R ? sessionFor(scheduleOf(event), sessionDate) : null;
+  const href = chatLink(event, session?.start);
+  return href ? `Here's the link William's talking about 🙌 ${href}` : null;
 }
 
 /** Posts every prompt whose minute has come and has not been posted for this session. Cheap: one read per event every 10 s at most. */
@@ -37,7 +37,7 @@ export async function postDuePrompts(event: PromptEvent, sessionDate: string, of
       for (const m of event.cta_prompt_minutes ?? [0, 3, 8, 15]) { const at = pitch + m; if (at <= minute && at >= minute - 3) due.push({ minute: at, kind: "cta", text: m === 0 ? "This is the part where people book their call. The button below is yours, with your details already filled in." : "Still deciding? Your booking button is below, your name and number already on it.", author: KATHERINE }); }
     }
   }
-  const link = kaitlyn ? kaitlynLinkLine(event.cta_href) : null;
+  const link = kaitlyn ? kaitlynLinkLine(event, sessionDate) : null;
   if (link && pitch !== null && pitch <= minute && pitch >= minute - 3) due.push({ minute: pitch, kind: "kaitlyn", text: link, author: KAITLYN });
   let posted = 0;
   for (const d of due) {

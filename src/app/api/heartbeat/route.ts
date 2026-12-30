@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { clientIp } from "@/lib/ip";
 import { cleanParams } from "@/lib/params";
 import { TOKEN_RE } from "@/lib/registrants";
-import { postDuePrompts } from "@/lib/prompts";
+import { postDuePrompts, type PromptEvent } from "@/lib/prompts";
 import { asMode, sweepDeskFirst } from "@/lib/kaitlyn";
 import { isScannerAgent, isScannerAddress } from "@/lib/scanner";
 import { after } from "next/server";
@@ -29,7 +29,7 @@ export async function POST(request: Request) {
   const ip = clientIp(request.headers);
   const [fleet, reg] = await Promise.all([
     ip ? isScannerAddress(ip, token, request.headers.get("user-agent")) : Promise.resolve(false),
-    db().from("registrants").select("id, event_id, session_date, ip, blocked_at, email, ghosted_at, auto_ghost_reason, event:events!inner(id, katherine_enabled, prompts, cta_prompt_minutes, cta_at_seconds, cta_label, cta_href, kaitlyn_mode)").eq("token", token).not("event.slug", "in", LIVE_SLUG_FILTER).maybeSingle(),
+    db().from("registrants").select("id, event_id, session_date, ip, blocked_at, email, ghosted_at, auto_ghost_reason, event:events!inner(id, slug, timezone, start_time, video_seconds, days, katherine_enabled, prompts, cta_prompt_minutes, cta_at_seconds, cta_href, kaitlyn_mode)").eq("token", token).not("event.slug", "in", LIVE_SLUG_FILTER).maybeSingle(),
   ]);
   if (fleet) return new Response(null, { status: 204 });
   if (reg.error || !reg.data) return new Response(null, { status: 404 });
@@ -52,7 +52,7 @@ export async function POST(request: Request) {
     console.error("[heartbeat] upsert failed", { code: error.code });
     return new Response(null, { status: 500 });
   }
-  const ev = reg.data.event as unknown as { id: string; katherine_enabled: boolean; prompts: Array<{ minute: number; text: string }> | null; cta_prompt_minutes: number[] | null; cta_at_seconds: number | null; cta_label: string | null; cta_href: string | null; kaitlyn_mode?: string | null } | null;
+  const ev = reg.data.event as unknown as PromptEvent | null;
   if (kind === "live" && ev) {
     // Katherine's timed lines and the book-now rows ride on the room's clock; once per session each.
     after(() => postDuePrompts(ev, session_date, offset));

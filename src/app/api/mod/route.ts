@@ -8,7 +8,7 @@ import { toggleReaction } from "@/lib/reactions";
 import { asAutopilot, asMode, KAITLYN, postAsKaitlyn, reactAsKaitlyn, withoutMention } from "@/lib/kaitlyn";
 import { CHAT_CHANNEL, INTEL_CHANNEL, postNotice } from "@/lib/slack";
 import { ipSurgeLevel, ipSurgeNotice, learnedNotice } from "@/lib/notices";
-import { withQuery } from "@/lib/params";
+import { chatLink } from "@/lib/recorded-events";
 import { ghostReason, skipReason } from "@/lib/moderation";
 import { isPerson, peakConcurrent, PRESENCE_GRACE_MS } from "@/lib/outcomes";
 import { cuesFor, windowAt } from "@/lib/transcript";
@@ -16,16 +16,6 @@ import { cuesFor, windowAt } from "@/lib/transcript";
 export const dynamic = "force-dynamic";
 
 const SELECT = "id, registrant_id, author_name, role, body, offset_seconds, reactions, deleted_at, created_at, visibility, mentions, mention_names, belief, is_question, kind, visible_to";
-
-/** The event's booking link with `src=chat` (and, per person, their first name and id so the form greets them). Null when the link is not a URL. */
-function bookingLink(base: string | null, person?: { first_name: string; registrant_id: string }): string | null {
-  if (!base) return null;
-  try {
-    return withQuery(base, { src: "chat", ...(person ? { iclosedName: person.first_name, rid: person.registrant_id } : {}) });
-  } catch {
-    return null;
-  }
-}
 
 async function scope(sp: { event?: string | null; date?: string | null }) {
   const event = await getEvent(sp.event || "ailg-r").catch(() => null);
@@ -80,7 +70,7 @@ export async function GET(request: Request) {
       in_room: nowMs - seenMs < 120_000, person: isPerson({ seconds_watched: (row.seconds_watched as number | null) ?? 0, cta_clicked_at: (row.cta_clicked_at as string | null) ?? null }), minutes: Math.round(((row.seconds_watched as number) ?? 0) / 60), clicked_offer: Boolean(row.cta_clicked_at),
       at_pitch: pitchAt !== null && pitchAt <= nowMs && joinedMs <= pitchAt && seenMs + PRESENCE_GRACE_MS >= pitchAt,
       moved_in: Boolean(r.moved_in_at), ghosted: Boolean(r.ghosted_at), has_ip: Boolean(r.ip), ip_blocked: Boolean(r.ip && blocked.has(r.ip)), email_masked: masked, prior_sessions: r.prior_sessions ?? 0, auto_ghost_reason: r.auto_ghost_reason,
-      booking_href: bookingLink(s.event.cta_href, { first_name: r.first_name, registrant_id: row.registrant_id }),
+      booking_href: chatLink(s.event, s.session.start, { first_name: r.first_name, registrant_id: row.registrant_id }),
       // Free training before the session (SPEC-free-training.md in the site repo): Jeremy's hot line, set by the site.
       hot: flags.hot === true, ultra_hot: flags.ultra_hot === true, training_minutes: typeof flags.training_minutes === "number" ? flags.training_minutes : 0,
     };
@@ -120,7 +110,7 @@ export async function GET(request: Request) {
     const at = new Map((offsets.data ?? []).map((m) => [m.id as number, Number(m.offset_seconds) || 0]));
     for (const k of kp as Array<Record<string, unknown>>) k.screen = cues.length && at.has(k.message_id as number) ? windowAt(cues, at.get(k.message_id as number)! - shift, 20, 0).said.slice(0, 240) || null : null;
   }
-  return Response.json({ new: news, updated, people, team, desk, stats, now: new Date().toISOString(), edge: edgeConfigured(), session_start: s.session.start.getTime(), session_date: s.session.date, booking_href: bookingLink(s.event.cta_href), kaitlyn: { mode: kmode, pending: kp, autopilot: asAutopilot(s.event.autopilot) } }, { headers: { "cache-control": "no-store" } });
+  return Response.json({ new: news, updated, people, team, desk, stats, now: new Date().toISOString(), edge: edgeConfigured(), session_start: s.session.start.getTime(), session_date: s.session.date, booking_href: chatLink(s.event, s.session.start), kaitlyn: { mode: kmode, pending: kp, autopilot: asAutopilot(s.event.autopilot) } }, { headers: { "cache-control": "no-store" } });
 }
 
 /** POST { event, date, action: reply | delete | block | react, ... } */

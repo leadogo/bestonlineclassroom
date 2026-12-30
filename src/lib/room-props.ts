@@ -1,12 +1,12 @@
 // Everything the room page hands the browser, computed once on the server: the state and the instants (so the
 // phone's clock never decides the offset), the video, the finished CTA link, the names for the people panel.
 // A preview (`?at=<seconds>` with `key=<PREVIEW_KEY>` or a signed-in team member) forces the live state there.
-import { forcedPreview, KAI_R } from "./recorded-events.ts";
+import { encoreCheckout, forcedPreview, KAI_R } from "./recorded-events.ts";
 import { fourZones, isBlackoutNow, nextSession, roomState, scheduleOf, type Session } from "./daily-schedule.ts";
 import { ctaHref } from "./cta.ts";
 import type { EventRow } from "./events.ts";
 import type { Registrant } from "./attendees.ts";
-import { cleanParams, toQuery, withQuery } from "./params.ts";
+import { cleanParams, toQuery } from "./params.ts";
 
 export type RoomProps = {
   token: string;
@@ -63,13 +63,14 @@ export function buildRoom(event: EventRow, r: Registrant, sp: Record<string, str
       rejoinDate = cur.session.date;
     }
   }
+  const exit = (start: number) => event.slug === KAI_R ? encoreCheckout(start) : withParams(event.end_url, params);
   let state: "countdown" | "live";
   let startsAt: number;
   if (preview) {
     state = "live";
     startsAt = now.getTime() - Math.min(Number(one("at")), Math.max(seconds - 1, 0)) * 1000;
   } else {
-    if (rs.state === "ended") return { kind: "ended", to: withParams(event.end_url, params) };
+    if (rs.state === "ended") return { kind: "ended", to: exit(rs.session.start.getTime()) };
     state = rs.state;
     startsAt = rs.session.start.getTime();
   }
@@ -86,7 +87,7 @@ export function buildRoom(event: EventRow, r: Registrant, sp: Record<string, str
           stripIconUrl: event.cta_strip_icon_url ?? event.cta_icon_url ?? null,
           // Anchor the encore offer to the room clock without forwarding personal or inbound fields.
           href: event.slug === KAI_R
-            ? withQuery(event.cta_href, { session_start: String(startsAt) })
+            ? encoreCheckout(startsAt)
             : ctaHref(event.cta_href,
               { first_name: r.first_name, email: r.email, phone: r.phone, rid: r.id }, { ...params, via: "room" }),
         }
@@ -114,7 +115,7 @@ export function buildRoom(event: EventRow, r: Registrant, sp: Record<string, str
       serverNow: now.getTime(),
       video: { available: Boolean(event.video_url), seconds },
       cta,
-      endUrl: withParams(event.end_url, params),
+      endUrl: exit(startsAt),
       params,
       simulatedNames: event.simulated_names ?? [],
       crowd: { curve: Boolean(event.people_curve_enabled), pitchAt: event.cta_at_seconds ?? null, seconds },
