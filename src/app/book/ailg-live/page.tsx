@@ -54,8 +54,7 @@ export default async function BookingPage({ searchParams }: { searchParams: Prom
     <div className={`${poppins.className} min-h-dvh bg-[#f4f7fb] text-[#33475b] scheme-light`}>
       <main>
         <header className="bg-[#0b1f33] px-4 py-5 text-center text-white md:py-9">
-          <p className="text-xs font-semibold tracking-[0.12em] text-[#9cc8ee] uppercase">AILG Live</p>
-          <h1 className="mx-auto mt-2 max-w-3xl text-[25px] leading-tight font-bold text-balance md:text-[38px]">
+          <h1 className="mx-auto max-w-3xl text-[25px] leading-tight font-bold text-balance md:text-[38px]">
             Pick A Time. We&apos;ll Map This Out For Your Market
           </h1>
           <p className="mt-3 text-[15px] font-semibold text-balance text-[#c7d2e0] md:text-base">
