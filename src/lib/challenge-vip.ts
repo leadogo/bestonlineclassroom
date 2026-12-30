@@ -211,6 +211,7 @@ export async function vipRequest(db: SupabaseClient, input: Record<string, unkno
   if (error) throw Error("VIP lookup failed");
   if (!seat) {
     if (action === "paid") return review("unknown_seat");
+    if (action === "ready") console.warn("[vip] readiness failed", "seat_missing");
     return action === "ready" ? { ok: true, ready: false } : { ok: true, link: null };
   }
   if (action === "link") {
@@ -225,8 +226,18 @@ export async function vipRequest(db: SupabaseClient, input: Record<string, unkno
   const configured = meeting_id && /^\d{9,11}$/.test(meeting_id) && postmarkConfigured()
     && !!process.env.BMS_OPS_URL && !!process.env.LARRY_BRIDGE_SECRET && contentReady(process.env);
   if (action === "ready") {
-    if (!configured || !open || seat.purchased) return { ok: true, ready: false };
-    await checkOccurrence(meeting_id, seat.starts_at);
+    if (!configured || !open || seat.purchased) {
+      console.warn("[vip] readiness failed", !meeting_id || !/^\d{9,11}$/.test(meeting_id) ? "meeting_id"
+        : !postmarkConfigured() ? "postmark" : !process.env.BMS_OPS_URL ? "ops_url"
+        : !process.env.LARRY_BRIDGE_SECRET ? "bridge" : !configured ? "content"
+        : !open ? "cutoff" : "purchased");
+      return { ok: true, ready: false };
+    }
+    try { await checkOccurrence(meeting_id, seat.starts_at); }
+    catch (error) {
+      console.warn("[vip] readiness failed", "zoom_occurrence");
+      throw error;
+    }
     return { ok: true, ready: true };
   }
   // The RPC serializes retries by payment ID before acting on these reasons.

@@ -54,7 +54,10 @@ export function vipZoom(env: Env = process.env, send = fetch) {
       throw new VipZoomUnavailable("Wrong VIP start time");
     }
     const result = await request("");
-    if (String(result.id) !== meeting_id || result.type !== 8 || result.duration !== vipSeries.duration ||
+    // Recurring Zoom meetings can omit the series duration. Always require
+    // the exact duration on the selected occurrence below.
+    if (String(result.id) !== meeting_id || result.type !== 8 ||
+      (result.duration !== undefined && result.duration !== vipSeries.duration) ||
       Object.entries(vipSeries.settings).some(([k,v]) => result.settings?.[k] !== v)) throw new VipZoomUnavailable("Unsafe VIP meeting");
     const match = result.occurrences?.find((o: { start_time: string; duration: number; status: string }) =>
       o.status === "available" && o.duration === vipSeries.duration && Date.parse(o.start_time) === instant);
