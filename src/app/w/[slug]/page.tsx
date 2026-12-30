@@ -135,7 +135,7 @@ export default async function OpenPage({ params, searchParams }: { params: Promi
         </section>
         <footer className="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-line pt-4 text-[11.5px] text-muted">
           {event.logo_url && <img src={event.logo_url} alt="" className="h-4 w-auto opacity-80" />}
-          <span>BestOnlineClassroom&trade; · 2207 90B St SW, Edmonton, AB</span>
+          <span>BestOnlineClassroom&trade; · 1100 8 Ave SW Ste 222, Calgary, AB T2P 3T8</span>
           <a href="https://bookmoreshowings.com/terms" className="underline decoration-muted/40 underline-offset-2 hover:text-ink" target="_blank" rel="noopener">Terms</a>
           <a href="https://bookmoreshowings.com/privacy-policy" className="underline decoration-muted/40 underline-offset-2 hover:text-ink" target="_blank" rel="noopener">Privacy</a>
           <span>&copy; {new Date().getFullYear()}</span>

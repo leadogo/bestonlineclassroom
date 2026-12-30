@@ -13,7 +13,7 @@ Object.assign(process.env, {
 const { sendConfirmation } = await import("./mailer.ts");
 const person = { id: "seat", first_name: "Ana", token: "abcdefghjkmn", email: "ana@example.invalid" };
 
-test("recorded AILG-R Postmark request including the folded invite stays byte-identical to 321ad07", async t => {
+test("recorded AILG-R Postmark request including the folded invite matches the Calgary address snapshot", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-28T12:00:00Z") });
   let payload = "";
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
@@ -26,7 +26,7 @@ test("recorded AILG-R Postmark request including the folded invite stays byte-id
   const result = await sendConfirmation(person, event, { date: "2027-01-05",
     start: new Date("2027-01-06T00:00Z"), end: new Date("2027-01-06T02:00Z") });
   assert.ok(result.ok);
-  assert.equal(createHash("sha256").update(payload).digest("hex"), "ebf47be9094bf815160c98b654785ad3b248f5d3d537589256710ed868409366");
+  assert.equal(createHash("sha256").update(payload).digest("hex"), "ed1c8032679f784a23c00a5768347372f3c6c927056285f30792aeed12cd4880");
 });
 
 const { createClient } = await import("@supabase/supabase-js");
