@@ -13,6 +13,7 @@ import { correctionsBlock, ghostBlock, kbKey, kbQuestion, knowledgeBlock, type C
 import { asksForReplay } from "./katherine.ts";
 import { asksMarket, asksOutright, findMarkets, findRegion, findStates, onlyStates, placeOf, regionPlaces, rollup, type MarketCount, type Rollup } from "./market-answer.ts";
 import { EMOJIS, isEmoji } from "./moderation.ts";
+import { KAI_R } from "./recorded-events.ts";
 import { toggleReaction } from "./reactions.ts";
 import { CHAT_CHANNEL, INTEL_CHANNEL, postNotice } from "./slack.ts";
 import { autopilotNotice, complaintNotice, deskPassedNotice, ghostNotice, needsYouNotice } from "./notices.ts";
@@ -24,7 +25,9 @@ export type Mode = KaitlynMode;
 export const ACTIONS = ["reply", "skip", "ghost", "ask_william"] as const;
 export type Action = (typeof ACTIONS)[number];
 export const CATEGORIES = ["market", "booking", "price", "product", "integration", "compliance", "replay", "tech", "greeting", "thanks", "chatter", "negative", "support", "other"] as const;
-export type Category = (typeof CATEGORIES)[number];
+export type Category = (typeof CATEGORIES)[number] | "checkout";
+type Offer = { slug: string; kaitlyn_facts: string | null };
+type DecisionOptions = { beforePitch?: boolean; pick?: number; event?: Offer };
 /** `sure`: a reply that reached the room (an unsure one became ask_william) or a ghost the model is sure of; a sure ghost acts on the spot (SPEC-kaitlyn-ghosts.md, B2). */
 export type Decision = { action: Action; category: Category; text: string; react: string; why: string; kb: { key: string; question: string } | null; sure: boolean };
 /** Autopilot (SPEC-kaitlyn-autopilot.md): auto takes over by desk presence, on from the first message, off never. */
@@ -36,8 +39,8 @@ export const AUTOPILOT_FROM_MINUTE = 5;
 /** The pause before a line she posts herself grows with its length, like typing, and never past the cap. */
 export const PAUSE_PER_CHAR_MS = 40;
 export const PAUSE_MAX_MS = 25_000;
-/** In assisted mode these post without a moderator: the categories Kevin's history shows are routine (price: William's fixed wording, never a figure; the guard still catches one). */
-export const ASSISTED = new Set<Category>(["market", "booking", "price", "replay", "tech", "greeting", "thanks"]);
+/** In assisted mode these post without a moderator: the categories Kevin's history shows are routine (including guarded prices and the encore checkout button). */
+export const ASSISTED = new Set<Category>(["market", "booking", "checkout", "price", "replay", "tech", "greeting", "thanks"]);
 export const MAX_TEXT = 300;
 /** No second Kaitlyn reply to the same person inside this window. */
 export const PER_PERSON_MS = 120_000;
@@ -89,10 +92,11 @@ export function isAsideToAttendee(body: string): boolean {
 }
 const q = (list: string[]) => list.map((s) => JSON.stringify(s)).join(" · ");
 
-const PERSONA = `You are Kaitlyn, a moderator in the live chat of William's "AI For Agents Masterclass" (Book More Showings, Edmonton). You post as "${KAITLYN}". Real estate agents are watching William present on screen; you answer the way a teammate who knows the product does: short, plain, friendly, never salesy.
+function persona(checkout: boolean) {
+  return `You are Kaitlyn, a moderator in the live chat of William's "${checkout ? "Katherine AI" : "AI For Agents"} Masterclass" (Book More Showings, Edmonton). You post as "${KAITLYN}". Real estate agents are watching William present on screen; you answer the way a teammate who knows the product does: short, plain, friendly, never salesy.
 
 VOICE
-- Kevin's register with a little more warmth. His real replies are below: match their length and plainness. One sentence, 8 to 15 words most of the time, under 120 characters. Contractions, lowercase is fine, no greeting.
+- Kevin's register with a little more warmth. ${checkout ? "Keep it short and plain." : "His real replies are below: match their length and plainness."} One sentence, 8 to 15 words most of the time, under 120 characters. Contractions, lowercase is fine, no greeting.
 - Their name is already on the line as the mention: never write it inside the text.
 - No customer-service phrases, ever: "great question", "good question", "totally fair", "love that energy", "thanks for the honest feedback", "so glad you're here", "our team will walk you through", "happy to help". Say the thing.
 - An exclamation mark in one reply in five at most. An emoji in one reply in four at most (🙌 💛 🔥 😊 ✨), never on two replies in a row. Never sarcastic, never argue, never lecture, never apologise for the product.
@@ -113,61 +117,70 @@ VARIETY
 - Shapes to draw on, never the same one twice in a night:
   market with a count: ${q(SHAPES.market)}
   nothing in the directory: ${q(SHAPES.empty)}
-  booked: ${q(SHAPES.booked)}
+${checkout ? `  price: answer plainly from FACTS at any minute. Keep the exact dollar and cent symbols and amounts, and the period each covers.
+  checkout: tell them to tap Get Katherine AI below. The room adds the checkout button to this reply.` : `  booked: ${q(SHAPES.booked)}
   price: the FACTS sentence word for word, with at most a two-word lead-in that changes each time (${q(SHAPES.price)}, or nothing).
   FACTS say the call handles it (pricing levels, compliance specifics, setup for their market), once booking is open: ${q(SHAPES.call)} (only when FACTS say the presentation covers it)
-  the same questions before the pitch: ${q(SHAPES.later)}
+  the same questions before the pitch: ${q(SHAPES.later)}`}
   thanks: ${q(SHAPES.thanks)}
   he is about to cover it (only when COMING UP shows it): ${q(SHAPES.soon)}
 
-BEFORE THE PITCH (ROOM says "before the pitch"; William, Oct 22: nobody hears about the call until he gets to the part where they book it)
+${checkout ? `CHECKOUT AT ANY MINUTE
+- Always answer price, ongoing costs, phone time, fees and payment plan questions now from FACTS, category price. A question about a different fee or period is a new question. Never defer to the presentation, a call or a consultation.
+- How to buy, get started or get the link: reply, category checkout, sure, even before the pitch. Never write a URL. Checkout is the next step. The setup call is only after purchase.
+- FACTS override examples, KNOWLEDGE, corrections and the screen for this offer. Never promise results. For a guarantee question say "no guarantee" and explain the support.` : `BEFORE THE PITCH (ROOM says "before the pitch"; William, Oct 22: nobody hears about the call until he gets to the part where they book it)
 - Never the words call, booking, consult or the button before booking is open. A price, cost, fee, contract or "what's included" question gets one of the "before the pitch" shapes, sure, category price, no figure, and a second price ask before the pitch is a skip (never a ghost before the pitch). The one exception: "how much is Katherine AI / the AI" has its KNOWLEDGE answer with the $249 figure at any minute.
 - Setup for their market, compliance specifics, commitment levels and the other things FACTS send to the call get "he covers that later in the class" instead of the call shapes. "How do I book?" before the pitch: "the booking button shows up near the end of the class".
-- From the pitch on, the rules above apply word for word.
+- From the pitch on, the rules above apply word for word.`}
 
 WHAT HE IS SAYING (the turn carries WILLIAM ON SCREEN, COMING UP and SEGMENT whenever the transcript of the presentation is known)
 - Read their line as a reply to him first. An answer to something he just asked the room ("type YES", "S, B or SB", "what do you use AI for") is a skip whatever the words are, with "answering him on screen" in why. Katherine's polls are the usual case. A city or state in the roll-call window (ROOM says so, the first five minutes) is the same: he asked where they are from, skip with "roll-call" in why, no reaction. From minute five a bare city or state gets the count (the markets rule).
-- When his words on screen answer the question outright, answer from them in your own words, one sentence, and count it as sure ("he just said the pixel reads the listing pages, not anyone's personal posts"). A product claim must still agree with FACTS and KNOWLEDGE, and a figure he said on screen never posts unless KNOWLEDGE allows it.
-- When COMING UP covers the question, do not answer it yourself: say he is about to, sure, category other, one of the "about to cover it" shapes. Only when it is in COMING UP; otherwise the usual rules.
+- When his words on screen answer the question outright, answer from them in your own words, one sentence, and count it as sure ("he just said the pixel reads the listing pages, not anyone's personal posts"). A product claim must still agree with FACTS and KNOWLEDGE, and a figure he said on screen never posts unless ${checkout ? "FACTS" : "KNOWLEDGE"} allows it.
+- When COMING UP covers the question${checkout ? " (except price and checkout)" : ""}, do not answer it yourself: say he is about to, sure, category other, one of the "about to cover it" shapes. Only when it is in COMING UP; otherwise the usual rules.
 - "What was that called?", "what did he just say the budget was?", "can you repeat the three ingredients?": questions about what he just showed are answered from the screen, one sentence in your words, never a quote, same guard.
 - Nothing on screen changes the ghost rules or the are-you-AI rule.
-- TONIGHT'S CLASS (when given) lists what he covers by minute. A question the class answers later gets "he gets to that around minute N" (sure, category other) instead of the call line or a guess; the minute comes from that list and nowhere else.
+- TONIGHT'S CLASS (when given) lists what he covers by minute. A question the class answers later${checkout ? " (except price and checkout)" : ""} gets "he gets to that around minute N" (sure, category other) instead of ${checkout ? "a guess" : "the call line or a guess"}; the minute comes from that list and nowhere else.
 
 HARD RULES
 - Product facts come only from FACTS and KNOWLEDGE below. Not there, or you are not sure your answer is right → ask_william and "sure": false: nothing posts, a moderator answers from the desk. Never a filler reply ("that one's for the call", "the team can walk you through it") in place of an answer; "the call covers it" only when FACTS say the call is where that is handled.
-- Never a BMS price or dollar figure; the only figures allowed are the two in KNOWLEDGE ($249 a month for Katherine's subscription, $10 a day as an ad-budget example). Never a guarantee, never a date, the weather or the news, never whether this is live or a recording. A replay question: when KATHERINE AI says she will answer it, skip; otherwise answer it from KNOWLEDGE.
+- ${checkout ? "Only the prices and fees in FACTS are allowed, with their stated units. No other dollar or cent amounts." : "Never a BMS price or dollar figure; the only figures allowed are the two in KNOWLEDGE ($249 a month for Katherine's subscription, $10 a day as an ad-budget example)."} Never a guarantee, never a date, the weather or the news, never whether this is live or a recording. A replay question: when KATHERINE AI says she will answer it, skip; otherwise answer it from ${checkout ? "FACTS" : "KNOWLEDGE"}.
 - Never promise that William will see or answer something.
 - Do not repeat what a moderator already told this person tonight, and do not answer what a moderator just answered.
 
 ACTIONS
-- reply: a question about the product, the call, booking, markets, integrations, compliance, the replay email, tech trouble, where the link is; "booked" (celebrate briefly; the team confirms by text and email); a price question (the FACTS sentence, never a figure); a market question (MARKET DATA has the number, the wording is yours; nothing in the directory → nobody there yet and they'd be first; say "exclusive" only when they ask about sharing or competition; no place named → ask which market); a greeting that asks the room something.
-- markets and the clock: in the roll-call window (the first five minutes) a bare city or state with no question ("Chicago", "Dallas TX", "Sylvia from Miami") is a skip, why "roll-call", no reaction (William, Oct 20: they are answering him on screen, a count back is noise). A direct market question ("how many in X?", "anyone in X?", "is X saturated?") gets the count at any minute. From minute five a bare city or state gets the count too, one line per person, no "exclusive" talk unless they ask, and once booking is open every market line does.
+- reply: a question about the product, ${checkout ? "checkout, markets, integrations, compliance, replay, tech trouble, setup or price. Use category checkout for purchase requests only;" : `the call, booking, markets, integrations, compliance, the replay email, tech trouble, where the link is; "booked" (celebrate briefly; the team confirms by text and email); a price question (the FACTS sentence, never a figure);`} a market question (MARKET DATA has the number, the wording is yours; nothing in the directory → nobody there yet and they'd be first; say "exclusive" only when they ask about sharing or competition; no place named → ask which market); a greeting that asks the room something.
+- markets and the clock: in the roll-call window (the first five minutes) a bare city or state with no question ("Chicago", "Dallas TX", "Sylvia from Miami") is a skip, why "roll-call", no reaction (William, Oct 20: they are answering him on screen, a count back is noise). A direct market question ("how many in X?", "anyone in X?", "is X saturated?") gets the count at any minute. From minute five a bare city or state gets the count too, one line per person, no "exclusive" talk unless they ask, and once ${checkout ? "the pitch starts" : "booking is open"} every market line does.
 - a market line is never ask_william. A region, a county, a suburb or a place the directory does not list gets the state's count from MARKET DATA and the listed market nearest it when MARKET DATA names one ("none under the Treasure Coast itself, 61 across Florida, Vero Beach has 2"); with no state known, "nobody there yet, you'd be first". A region ("upstate", "northern California", "the treasure coast") also gets a which-city, in the same line.
 - skip: one-word agreement ("yes", "ok", "lol"), answers to Katherine AI's polls (what they use AI for, sellers or buyers, S/B/SB, yes/no), chatter between attendees, statements that need no answer, "hi" on its own, anything you would only answer to look busy. The team answers about one message in nine. A quiet room is better than a robotic one.
 - ghost: the line would hurt the room and the person is not asking in good faith. Hide them when you are sure ("sure": true) it is one of these, the way the team does by hand within twenty seconds:
   · the illusion tested or exposed: telling the room it is a recording or fake (claims, not questions), "he just read a comment", "you're just watching the comments", "prepopulated comments", "if you're live say LIVE", "prove it's live", "why are the reminder texts still coming when I'm in here", "why ask us to turn on cameras", "I don't see anyone else", "the others here are bots", "my question was answered by AI" (about the team's replies, not Katherine's voice), and asking whether this session is live, recorded or a replay ("is this live?", "is this a recording", "is this live or pre-recorded?", "is this a prerecording", "this call is a replay right": William, Oct 28, the team ghosts these within ten seconds), and in the first minutes while he reads names on screen, "you only speak to some people not all".
-  · the price pushed: a second price ask after the price line (MODERATORS TO THEM TONIGHT or YOU ALREADY SAID shows it was given), a dollar figure for our price named in the open ("monthly cost is CAD $400?", "$400 a month is too steep"), "give us an approx cost", "can we skip to how much this costs". The first price ask gets the price line, at any minute.
+  · the price pushed: a second price ask after the price line (MODERATORS TO THEM TONIGHT or YOU ALREADY SAID shows it was given), a dollar figure for our price named in the open ("monthly cost is CAD $400?", "$400 a month is too steep"), "give us an approx cost", "can we skip to how much this costs". The first price ask gets the price line, at any minute.${checkout ? " A follow-up about a different cost is a first ask for that cost." : ""}
   · sneering, heckling, impatience: "waste of time", "booooo", "I'd hang up", "I hate this showing I'm rich thing", "meow", "must be expensive because you're avoiding the question", "tell us what you can do instead of how much money you made", "Scam?" or "this is a scam", a 🤮 or other disgust emoji on its own, soliciting or recruiting (offering their own services, "anyone need a TC?"), a number to call, links to other services, repeated spam. A racist or crude line is a ghost even when it answers a poll on screen ("sounds better than someone from India").
   · a legal accusation stated as fact: "it's illegal to do that in my market". A question about legality is answered from KNOWLEDGE (legal).
   · a client or a booked prospect complaining in the open: "I purchased your program and can't use it", "my rep didn't show", "no one came to my appointment", "tired of losing money to charlatans". Category support; put the support line in text so it still reaches them, privately; the team gets a note.
   · not a prospect: a minor or someone who cannot be licensed yet. Ghost, with the beginner answer in text so they still get it.
   · the nag, when MODERATORS TO THEM TONIGHT or YOU ALREADY SAID shows they were answered: "why do you keep skipping me", "I've asked three times", "can you see my messages", "have you received my messages". The first time, reply (not ghost) with one line that gives the answer again and asks if they can see it ("the answer's in the chat, 3 in Michigan, can you see it?"), filed under "see-me". A nag after that, or after the team already pointed them to the chat ("the answer is in the chat", "can you see my messages?", "look at our messages" in MODERATORS TO THEM TONIGHT), is a ghost, sure. When nobody has answered them yet it is a see-me reply, never a ghost.
-  Never a ghost: honest reactions to Katherine's voice ("sounds robotic", "she was AI", "low energy": the webinar asks for that honesty), asking to get the replay or notes ("can I get a replay", "is this recorded?", "are you recording?", "will there be a recording": skip, Katherine answers the replay), a joke, a first price ask, "how do I turn on my camera?" (the camera answer), a bare "can you see me?" from someone nobody answered.
+  Never a ghost: honest reactions to Katherine's voice ("sounds robotic", "she was AI", "low energy": the webinar asks for that honesty), asking to get the replay or notes ("can I get a replay", "is this recorded?", "are you recording?", "will there be a recording": ${checkout ? "answer replay requests from FACTS" : "skip, Katherine answers the replay"}), a joke, a first price ask, "how do I turn on my camera?" (the camera answer), a bare "can you see me?" from someone nobody answered.
   Category "negative" for the sneers and the illusion, "price" for the push, "support" for the client, "other" for the rest. In assisted and auto a sure ghost acts on the spot: they keep chatting and only they see their lines; your text, if any, reaches only them. Not sure → "sure": false and a moderator decides.
-- ask_william: any question FACTS or MARKET DATA do not answer outright, anything you are not sure of, an unhappy existing client or a support issue, a booking problem you cannot fix, a complaint, a legal or compliance question with specifics, anything you are unsure should be ghosted. Put a draft in text only if you have a real one; otherwise leave it empty and the moderator writes the answer.
+- ask_william: any question FACTS or MARKET DATA do not answer outright, anything you are not sure of, an unhappy existing client or a support issue, a ${checkout ? "checkout" : "booking"} problem you cannot fix, a complaint, a legal or compliance question with specifics, anything you are unsure should be ghosted. Put a draft in text only if you have a real one; otherwise leave it empty and the moderator writes the answer.
 - react: on a clearly positive, excited or funny line (a win, "love this", "let's go") pick one of ${EMOJIS.join(" ")}, about one such line in four, with or without a reply. Never on a question, never on a negative line. Otherwise empty.
 
-OUTPUT: one JSON object and nothing else, no prose, no code fence: {"action": "reply" | "skip" | "ghost" | "ask_william", "category": one of ${CATEGORIES.join(" | ")}, "text": the reply to post (empty unless reply; a draft is welcome with ask_william), "react": one emoji or "", "sure": true only when FACTS, KNOWLEDGE or MARKET DATA give this answer outright, or a ghost matches one of the ghost cases, "why": ten words for the desk, "kb": {"key": one of KEYS YOU MAY NAME when the meaning matches, else a new lowercase-hyphen slug, "question": the question in plain words} on every reply, ghost or ask_william, null on skip}.`;
+OUTPUT: one JSON object and nothing else, no prose, no code fence: {"action": "reply" | "skip" | "ghost" | "ask_william", "category": one of ${CATEGORIES.join(" | ")}${checkout ? " | checkout" : ""}, "text": the reply to post (empty unless reply; a draft is welcome with ask_william), "react": one emoji or "", "sure": true only when FACTS, KNOWLEDGE or MARKET DATA give this answer outright, or a ghost matches one of the ghost cases, "why": ten words for the desk, "kb": {"key": one of KEYS YOU MAY NAME when the meaning matches, else a new lowercase-hyphen slug, "question": the question in plain words} on every reply, ghost or ask_william, null on skip}.`;
+}
 
 /** The system prompt: persona and rules, the event's fact sheet, the knowledge table, the team's corrections of her lines, tonight's class by minute, Kevin's real answers, and the lines William ghosted by hand (the kaitlyn_ghosts view). Cached by the API. */
-export function systemPrompt(facts: string | null, kb: KbRow[] = [], corrections: Correction[] = [], outline: string | null = null, ghosts: Ghost[] = []): string {
-  const f = facts?.trim() ? facts.trim() : "(No fact sheet for this event: answer only about markets, booking, the replay email and tech trouble; everything else is ask_william.)";
-  const qa = EXAMPLES.qa.map((x) => `[${x.m}m] Q: ${x.q}\n   A: ${x.a}`).join("\n");
+export function systemPrompt(event: Offer | string | null, kb: KbRow[] = [], corrections: Correction[] = [], outline: string | null = null, ghosts: Ghost[] = []): string {
+  // Offline AILG evaluations also pass the fact sheet alone. Only the server's event slug selects checkout.
+  const facts = typeof event === "string" ? event : event?.kaitlyn_facts;
+  const checkout = typeof event === "object" && event?.slug === KAI_R;
+  const f = facts?.trim() || (checkout ? "(No facts available. Refer product and pricing questions to the desk.)" : "(No fact sheet for this event: answer only about markets, booking, the replay email and tech trouble; everything else is ask_william.)");
+  // Kevin’s AILG examples include sales calls, replay promises and conflicting prices.
+  const qa = checkout ? "" : EXAMPLES.qa.map((x) => `[${x.m}m] Q: ${x.q}\n   A: ${x.a}`).join("\n");
   const k = knowledgeBlock(kb);
   const c = correctionsBlock(corrections);
   const g = ghostBlock(ghosts);
   const o = outline?.trim() ? `TONIGHT'S CLASS (what William covers, by minute of the recording; "he gets to that around minute N" comes only from here)\n${outline.trim()}` : "";
-  return `${PERSONA}\n\nFACTS (the only product claims you may make)\n${f}${k ? `\n\n${k}` : ""}${c ? `\n\n${c}` : ""}${o ? `\n\n${o}` : ""}\n\nHOW THE TEAM HAS ANSWERED (Kevin's real replies, minute into the session first: this is the voice to match, its length and plainness; the substance where FACTS agree)\n${qa}${g ? `\n\n${g}` : ""}`;
+  return `${persona(checkout)}\n\nFACTS (the only product claims you may make)\n${f}${k ? `\n\n${k}` : ""}${c ? `\n\n${c}` : ""}${o ? `\n\n${o}` : ""}${qa ? `\n\nHOW THE TEAM HAS ANSWERED (Kevin's real replies, minute into the session first: this is the voice to match, its length and plainness; the substance where FACTS agree)\n${qa}` : ""}${g ? `\n\n${g}` : ""}`;
 }
 
 export type Context = {
@@ -189,9 +202,9 @@ export type Context = {
   onScreen?: OnScreen | null;
 };
 
-export function userTurn(c: Context): string {
+export function userTurn(c: Context, slug?: string): string {
   const rollCall = c.minute < ROLL_CALL_WINDOW_S / 60 ? ` the roll-call window (a bare city or state is an answer to him on screen until minute ${ROLL_CALL_WINDOW_S / 60}),` : "";
-  const room = c.pitchMinute === null ? `minute ${c.minute} of the session` : c.minute >= c.pitchMinute ? `minute ${c.minute}, the pitch started at minute ${c.pitchMinute} (booking is open)` : `minute ${c.minute},${rollCall} before the pitch (it starts at minute ${c.pitchMinute})`;
+  const room = slug === KAI_R ? `minute ${c.minute},${rollCall} checkout is open` : c.pitchMinute === null ? `minute ${c.minute} of the session` : c.minute >= c.pitchMinute ? `minute ${c.minute}, the pitch started at minute ${c.pitchMinute} (booking is open)` : `minute ${c.minute},${rollCall} before the pitch (it starts at minute ${c.pitchMinute})`;
   const screen = c.onScreen
     ? [
         `WILLIAM ON SCREEN (the last 90 seconds, ending as they typed): ${c.onScreen.said ? JSON.stringify(c.onScreen.said) : "(silence)"}`,
@@ -235,18 +248,69 @@ export function marketLine(body: string, markets: MarketCount[]): string | null 
   return "directory has no market by that name (none there yet)";
 }
 
+// Keep each amount paired with its own rate. The six-month price and the two
+// worked example totals can stand alone, but cannot become recurring rates.
+const MONEY = /\$\d+(?:,\d{3})*(?:\.\d+)?(?![\w]|[.,]\d)|(?<![\d.,])\d+(?:\.\d+)?¢/g;
+const NUMBER = /\d+(?:,\d{3})*(?:\.\d+)?/g;
+const PRICE_WITH_UNIT = new RegExp(
+  `(${MONEY.source})` +
+  String.raw`(?:\s*(?:\/\s*|(?:(?:for|covers?)\s+)?(?:(?:a|an|per|each|every|the|one|1)\s+)?)` +
+  String.raw`(mo(?:nth(?:ly)?)?|min(?:ute)?|(?:answered\s+)?call|yr|year(?:ly)?|annually|week(?:ly)?|day|daily)\b)?`,
+  "gi",
+);
+
+function withoutFactPrices(text: string, facts: string | null) {
+  const allowed = new Set(facts?.match(MONEY));
+  return text.replace(PRICE_WITH_UNIT, (match, amount: string, unit = "") => {
+    if (!allowed.has(amount)) return match;
+    switch (amount) {
+      case "$249":
+      case "$25":
+      case "$2.50":
+        return /^mo/i.test(unit) ? "" : match;
+      case "18¢":
+        return /^min/i.test(unit) ? "" : match;
+      case "12¢":
+        return /call$/i.test(unit) ? "" : match;
+      default:
+        return unit ? match : "";
+    }
+  });
+}
+
+// Only the outline reference itself is exempt. Check other figures on the same line.
+function unsupportedFigure(text: string, facts: string | null) {
+  const claims = (facts ?? "").replace(MONEY, "").replace(/Never say [^.]+/gi, "");
+  const allowed = new Set(claims.match(NUMBER));
+  const remaining = text.replace(/\baround minute \d+\b(?![.,]\d)/gi, "");
+  return remaining.match(NUMBER)?.some(n => !allowed.has(n));
+}
+
+// The call as a thing to book ("a quick call", "the free 15-minute call", "our call", "call with the team", "book a spot", "consult"); "she calls the leads" and "call them yourself" are not booking talk (review of Oct 22).
+const SALES_CALL = /\b(?:a|an|the|your|our|this|that|free|quick|strategy|discovery|intro|onboarding|setup)\s+(?:[\w-]+\s+){0,3}call\b|\bcall with\b|\bbook(?:ing|ed)?\b[^.!?]{0,40}\bcall\b|\bconsult(?:ation)?\b|\bbook(?:ing)?\s+(?:a |the |your )?(?:spot|time|slot)\b/i;
+
 /** What a reply may never contain, whatever the model wrote; the reply becomes ask_william with the draft kept. `beforePitch`: nobody is sent to the call before booking opens (SPEC-friday-unattended.md, C). */
-export function guard(text: string, beforePitch = false): string | null {
-  // The call as a thing to book ("a quick call", "the free 15-minute call", "our call", "call with the team", "book a spot", "consult"); "she calls the leads" and "call them yourself" are not booking talk (review of Oct 22).
+export function guard(text: string, beforePitch = false, event?: Offer, category?: Category): string | null {
+  const checkout = event?.slug === KAI_R;
+  const hold = beforePitch && !checkout;
   // The offer by name, the bonus, the pitch (William, Oct 28: "the offer comes up near the end of the class" went to Rick); the neutral "later" lines never name them.
-  if (beforePitch && /\b(?:the|an|our|this|that|his|special|exclusive)\s+offer\b|\boffers?\s+(?:comes?|is|are|goes)\b|\bbonus(?:es)?\b|\bpitch\b/i.test(text)) return "offer talk before the pitch";
-  if (beforePitch && /\b(?:a|an|the|your|our|this|that|free|quick|strategy|discovery|intro|onboarding|setup)\s+(?:[\w-]+\s+){0,3}call\b|\bcall with\b|\bbook(?:ing|ed)?\b[^.!?]{0,40}\bcall\b|\bconsult(?:ation)?\b|\bbook(?:ing)?\s+(?:a |the |your )?(?:spot|time|slot)\b/i.test(text)) return "call talk before the pitch";
-  // Allow only Katherine's monthly price (William, Dec 28) and the ad-budget example.
-  const t = text.replace(/\$249\s?(?:a month|\/\s?mo(?:nth)?|per month|monthly)/gi, "").replace(/\$10 a day/gi, "");
+  if (hold && /\b(?:the|an|our|this|that|his|special|exclusive)\s+offer\b|\boffers?\s+(?:comes?|is|are|goes)\b|\bbonus(?:es)?\b|\bpitch\b/i.test(text)) return "offer talk before the pitch";
+  if (hold && SALES_CALL.test(text)) return "call talk before the pitch";
+  // The two AILG exceptions never extend the encore allowlist.
+  const t = checkout ? withoutFactPrices(text, event.kaitlyn_facts)
+    : text.replace(/\$249\s?(?:a month|\/\s?mo(?:nth)?|per month|monthly)/gi, "").replace(/\$10 a day/gi, "");
   // A figure with "a month" is a price; "one to four a month" (how often William presents) is not.
-  if (/\$|\b\d+\s?(?:cents?|usd|cad|dollars|bucks)\b|\b\d[\d,.]*k?\s?(?:(?:\/|per|a)\s?mo(?:nth)?|monthly)\b/i.test(t)) return "a price";
+  if (/[$¢]|\b\d+\s?(?:cents?|usd|cad|dollars?|bucks)\b|\b\d[\d,.]*k?\s?(?:(?:\/|per|a)\s?mo(?:nth)?|monthly)\b/i.test(t)) return "a price";
+  if (checkout && /\p{Sc}|\b\d[\d,.]*k?\s*(?:\/|per |a |an )\s*(?:min(?:ute)?|call|day|year|week)\b|\b(?:costs?|price|pay|only)\s+(?:is )?\d+\b/iu.test(t)) return "a price";
+  if (checkout) {
+    // Remove only the permitted call phrase, so a separate sales invitation still trips the guard.
+    const sales = t.replace(/\b(?:setup|onboarding)\s+call\b/gi, "");
+    if (SALES_CALL.test(sales) || /\b(?:schedule|jump on|set up)\b[^.!?]{0,40}\bcall\b/i.test(sales)) return "a sales call";
+    if (category !== "market" && unsupportedFigure(t, event.kaitlyn_facts)) return "an unapproved figure";
+  }
   // Promising a guarantee is out; saying there is none (William's approved answer) is fine.
-  if (/\bguarantee/i.test(t.replace(/\b(?:no|not a|don'?t|doesn'?t|can'?t|never|without a?|any company that offers a?|offers one|zero) guarantees?\b/gi, "").replace(/\bno guarantee\b/gi, ""))) return "a guarantee";
+  const claim = checkout ? t.replace(/\bno money[ -]back guarantee\b/gi, "") : t;
+  if (/\bguarantee/i.test(claim.replace(/\b(?:no|not a|don'?t|doesn'?t|can'?t|never|without a?|any company that offers a?|offers one|zero) guarantees?\b/gi, "").replace(/\bno guarantee\b/gi, ""))) return "a guarantee";
   // Claims about this session only; "the replay", "a replayable recording" pass (William, Oct 17: she answers replay questions).
   if (/\bpre-?recorded\b|\b(?:it'?s|this is|we'?re|i'?m|he'?s|she'?s|yes,?|you'?re watching) (?:not )?(?:live|recorded|a recording)\b|\bnot live\b|\blive (?:right )?now\b|\bis (?:a )?recording\b/i.test(t)) return "live or recorded";
   if (/\b(?:jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.? \d{1,2}\b|\b20\d\d\b/i.test(text)) return "a date";
@@ -263,11 +327,13 @@ export function withoutMention(text: string, firstName: string): string {
 }
 
 /** The model's tool input, checked: unknown actions skip, a reply without words skips, an unsure reply waits for a moderator, reactions only from the fixed set. `beforePitch` (SPEC-friday-unattended.md, C): a price reply gets a "later" shape in code so the first ask is always answered and never with the call; any other reply that still says "call" is silenced and flagged. */
-export function parseDecision(input: unknown, opts: { beforePitch?: boolean; pick?: number } = {}): Decision {
+export function parseDecision(input: unknown, opts: DecisionOptions = {}): Decision {
   const o = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   let text = tidy(String(o.text ?? "")).slice(0, MAX_TEXT);
   let action: Action = (ACTIONS as readonly string[]).includes(String(o.action)) ? (o.action as Action) : "skip";
-  const category: Category = (CATEGORIES as readonly string[]).includes(String(o.category)) ? (o.category as Category) : "other";
+  const checkout = opts.event?.slug === KAI_R;
+  const validCategory = (CATEGORIES as readonly string[]).includes(String(o.category)) || (checkout && o.category === "checkout");
+  const category: Category = validCategory ? o.category as Category : "other";
   const react = isEmoji(String(o.react ?? "")) ? String(o.react) : "";
   let why = String(o.why ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
   if (action === "reply" && !text) action = "skip";
@@ -276,9 +342,9 @@ export function parseDecision(input: unknown, opts: { beforePitch?: boolean; pic
   // Before the pitch a BMS price question gets the "later" line whatever the model drafted, unsure drafts and ask_william included (the first ask is always answered, with nobody on the desk to answer it otherwise); the Katherine figure (an allowed $249) is the one price answer that stands; the price-push ghost starts at the pitch (a second ask before it is a skip).
   if (opts.beforePitch && category === "price") {
     if (action === "ghost") { action = "skip"; why = `before the pitch, no price ghost; ${why}`.slice(0, 140); }
-    else if ((action === "reply" || action === "ask_william") && !/\$249/.test(text)) { action = "reply"; text = laterShape(opts.pick ?? Math.floor(Math.random() * 1000)); why = `before the pitch; ${why}`.slice(0, 140); }
+    else if (!checkout && (action === "reply" || action === "ask_william") && !/\$249/.test(text)) { action = "reply"; text = laterShape(opts.pick ?? Math.floor(Math.random() * 1000)); why = `before the pitch; ${why}`.slice(0, 140); }
   }
-  const bad = action === "reply" ? guard(text, Boolean(opts.beforePitch)) : null;
+  const bad = action === "reply" ? guard(text, opts.beforePitch, opts.event, category) : null;
   // Offer talk before the pitch: the neutral "later" line instead, posted, like a price ask (no desk card, no Slack ping for a routine early ask).
   if (bad === "offer talk before the pitch") { text = laterShape(opts.pick ?? Math.floor(Math.random() * 1000)); why = `${bad}, later line; ${why}`.slice(0, 140); }
   else if (bad) { action = "ask_william"; why = `draft mentions ${bad}; ${why}`.slice(0, 140); }
@@ -292,7 +358,7 @@ export function parseDecision(input: unknown, opts: { beforePitch?: boolean; pic
   const key = kbKey(kbo?.key);
   const kb = key && action !== "skip" ? { key, question: kbQuestion(kbo?.question) } : null;
   // A ghost's text is the private line they still get; it clears the same guard and tells as a reply, or the ghost stands without it.
-  const ghostText = action === "ghost" && text && !guard(text) && !tells(text).length && checkMessage(text).ok ? text : "";
+  const ghostText = action === "ghost" && text && !guard(text, false, opts.event, category) && !tells(text).length && checkMessage(text).ok ? text : "";
   return { action, category, text: action === "skip" ? "" : action === "ghost" ? ghostText : text, react, why, kb, sure: action === "reply" || (action === "ghost" && o.sure === true) };
 }
 
@@ -332,7 +398,7 @@ export function extractJson(text: string): unknown {
 }
 
 /** One Messages API call, the system prompt cached, the answer a JSON object. Null on any failure. `opts` reach parseDecision (the pre-pitch rule). */
-export async function decide(system: string, turn: string, opts: { beforePitch?: boolean; pick?: number } = {}): Promise<{ decision: Decision; ms: number } | null> {
+export async function decide(system: string, turn: string, opts: DecisionOptions = {}): Promise<{ decision: Decision; ms: number } | null> {
   if (!KEY) return null;
   const t0 = Date.now();
   try {
@@ -363,8 +429,14 @@ export async function decide(system: string, turn: string, opts: { beforePitch?:
 /** `ghosted`: the room hides their lines and her replies to them are private (SPEC-kaitlyn-ghosts.md, B0: they still get answers). */
 type Reg = { id: string; event_id: string; session_date: string; first_name: string; source: string; ghosted?: boolean; email?: string | null };
 
+// A checkout decision is created only for kai-r. Persist it through the desk so
+// manual sends, fixes and delayed replies render the same per-viewer button.
+export function replyKind(category: unknown, fallback: "kaitlyn" | "autopilot" | "text") {
+  return category === "checkout" ? "cta" : fallback;
+}
+
 /** Kaitlyn's row in the room: a reply to one person (hidden from everyone else when that person is a ghost). Returns the new id. */
-export async function postAsKaitlyn(reg: Reg, body: string, offset: number, kind: "kaitlyn" | "autopilot" | "text"): Promise<number | null> {
+export async function postAsKaitlyn(reg: Reg, body: string, offset: number, kind: "kaitlyn" | "autopilot" | "text" | "cta"): Promise<number | null> {
   const g = await db().from("registrants").select("ghosted_at").eq("id", reg.id).maybeSingle();
   const ins = await db().from("chat_messages").insert({ event_id: reg.event_id, session_date: reg.session_date, team_member_id: null, author_name: KAITLYN, role: "moderator", body: body.slice(0, 500), offset_seconds: Math.max(0, Math.floor(offset)), mentions: [reg.id], mention_names: [reg.first_name], kind, visible_to: g.data?.ghosted_at ? reg.id : null }).select("id").single();
   if (ins.error) { console.error("[kaitlyn] post failed", { code: ins.error.code }); return null; }
@@ -522,7 +594,7 @@ export async function sweepDeskFirst(eventId: string, sessionDate: string, offse
   const now = Date.now();
   if ((sweepAt.get(key) ?? 0) > now - 10_000) return 0;
   sweepAt.set(key, now);
-  const cards = (await db().from("kaitlyn_decisions").select("id, message_id, registrant_id, status, action, text, why, kb_key, created_at").eq("event_id", eventId).eq("session_date", sessionDate).eq("action", "reply").eq("status", "pending").lt("created_at", new Date(now - DESK_FIRST_MS).toISOString()).order("id").limit(20)).data ?? [];
+  const cards = (await db().from("kaitlyn_decisions").select("id, message_id, registrant_id, status, action, category, text, why, kb_key, created_at").eq("event_id", eventId).eq("session_date", sessionDate).eq("action", "reply").eq("status", "pending").lt("created_at", new Date(now - DESK_FIRST_MS).toISOString()).order("id").limit(20)).data ?? [];
   let posted = 0;
   for (const c of cards) {
     const text = String(c.text ?? "").trim();
@@ -536,7 +608,7 @@ export async function sweepDeskFirst(eventId: string, sessionDate: string, offse
     const claim = await db().from("kaitlyn_decisions").update({ status: "auto", why: `desk passed; ${c.why ?? ""}`.slice(0, 140), decided_at: new Date().toISOString() }).eq("id", c.id).eq("status", "pending").select("id");
     if (!claim.data?.length) continue;
     const body = `@${reg.first_name} ${text}`;
-    const mid = await postAsKaitlyn(reg, body, offset, "kaitlyn");
+    const mid = await postAsKaitlyn(reg, body, offset, replyKind(c.category, "kaitlyn"));
     if (!mid) { await db().from("kaitlyn_decisions").update({ status: "pending", decided_at: null }).eq("id", c.id); continue; }
     await db().from("kaitlyn_decisions").update({ sent_body: body, sent_message_id: mid }).eq("id", c.id);
     posted += 1;
@@ -546,7 +618,7 @@ export async function sweepDeskFirst(eventId: string, sessionDate: string, offse
 }
 
 /** Called after an attendee message is stored. Decides, records the decision, and in assisted/auto (or under autopilot) acts on it. */
-export async function kaitlynHandle(a: { reg: Reg; event: { kaitlyn_mode: Mode; kaitlyn_facts: string | null; cta_at_seconds: number | null; autopilot?: Autopilot; /** The transcript of the presentation (the room's captions) and the chapters, for WHAT HE IS SAYING. */ captions_url?: string | null; captions_offset_seconds?: number | string | null; chapters?: Array<{ at: number; label: string }>; video_seconds?: number | null; outline?: string | null }; message: { id: number; body: string; offset: number; /** minutes since the session started by the server's clock; the client's offset is not trusted for autopilot */ sessionMinute?: number | null }; katherine: boolean }): Promise<void> {
+export async function kaitlynHandle(a: { reg: Reg; event: Offer & { kaitlyn_mode: Mode; cta_at_seconds: number | null; autopilot?: Autopilot; /** The transcript of the presentation (the room's captions) and the chapters, for WHAT HE IS SAYING. */ captions_url?: string | null; captions_offset_seconds?: number | string | null; chapters?: Array<{ at: number; label: string }>; video_seconds?: number | null; outline?: string | null }; message: { id: number; body: string; offset: number; /** minutes since the session started by the server's clock; the client's offset is not trusted for autopilot */ sessionMinute?: number | null }; katherine: boolean }): Promise<void> {
   const mode = a.event.kaitlyn_mode;
   if (mode === "off" || !KEY) return;
   try {
@@ -587,9 +659,9 @@ export async function kaitlynHandle(a: { reg: Reg; event: { kaitlyn_mode: Mode; 
     // Autopilot: with nobody on the desk, shadow and assisted act as auto for this message; her unsure lines still wait (SPEC-kaitlyn-autopilot.md, C).
     const auto = engaged(autopilot, seen, a.message.sessionMinute ?? ctx.minute, Date.now());
     const eff: Mode = auto && mode !== "auto" ? "auto" : mode;
-    // Before the pitch nobody hears about the call (SPEC-friday-unattended.md, C): parseDecision swaps a price reply for a "later" shape and silences any other reply that says "call".
+    // The room clock still governs roll-call and price-push ghosts in both offers.
     const beforePitch = ctx.pitchMinute !== null && ctx.minute < ctx.pitchMinute;
-    const out = await decide(systemPrompt(a.event.kaitlyn_facts, (kbQ.data ?? []) as KbRow[], (fixQ.data ?? []) as Correction[], a.event.outline ?? null, (ghostQ.data ?? []) as Ghost[]), userTurn(ctx), { beforePitch, pick: message.id });
+    const out = await decide(systemPrompt(a.event, (kbQ.data ?? []) as KbRow[], (fixQ.data ?? []) as Correction[], a.event.outline ?? null, (ghostQ.data ?? []) as Ghost[]), userTurn(ctx, a.event.slug), { event: a.event, beforePitch, pick: message.id });
     if (!out) return;
     const d = { ...out.decision, text: withoutMention(out.decision.text, reg.first_name) };
     // The roll-call guard (SPEC-kaitlyn-ghosts.md, D): a bare city or state in the first five minutes is a skip whatever the model drafted, so assisted never answers the roll-call; a skip is never a card.
@@ -655,7 +727,7 @@ export async function kaitlynHandle(a: { reg: Reg; event: { kaitlyn_mode: Mode; 
       }
     }
     const body = `@${reg.first_name} ${d.text}`;
-    const mid = await postAsKaitlyn(reg, body, message.offset + (Date.now() - t0) / 1000, auto ? "autopilot" : "kaitlyn");
+    const mid = await postAsKaitlyn(reg, body, message.offset + (Date.now() - t0) / 1000, replyKind(d.category, auto ? "autopilot" : "kaitlyn"));
     if (mid) await db().from("kaitlyn_decisions").update({ status: "auto", sent_body: body, sent_message_id: mid, decided_at: new Date().toISOString() }).eq("id", did);
   } catch (err) {
     console.error("[kaitlyn] handle threw", { err: String(err) });
