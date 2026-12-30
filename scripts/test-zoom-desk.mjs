@@ -71,6 +71,7 @@ try {
     for (challengeDay of [1, 2]) {
       await page.goto(local + "/admin/live/challenge?date=2027-01-1" + challengeDay, { waitUntil: "networkidle" });
       const button = page.getByRole("button", { name: "Send booking link · Zoom only" });
+      assert.equal(await page.getByRole("heading", { name: "AI Realtor Challenge" }).count(), 1);
       assert.equal(await page.getByText(/VIP Fixture/).count(), challengeDay === 2 ? 1 : 0);
       assert.equal(await page.locator("input[readonly]").inputValue(), "https://join.bookmoreshowings.com/book/challenge?utm_content=chat&utm_term=d" + challengeDay);
       const message = new Promise(resolve => page.once("dialog", async dialog => {

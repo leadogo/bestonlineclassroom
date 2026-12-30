@@ -172,7 +172,7 @@ test("the Challenge desk confirms each day's booking link once, without any indi
   assert.equal(pitchTag("challenge", flags), null);
   const link = "https://join.bookmoreshowings.com/book/challenge?utm_content=chat";
   assert.deepEqual(controlPitch("challenge", flags), {
-    title: "2-Day Challenge", label: "Send booking link", noun: "Booking", link, chatOnly: false,
+    title: "AI Realtor Challenge", label: "Send booking link", noun: "Booking", link, chatOnly: false,
   });
   for (const [date, term] of [["2027-01-11", "d1"], ["2027-01-12", "d2"]] as const) {
     const f = fixture("challenge");

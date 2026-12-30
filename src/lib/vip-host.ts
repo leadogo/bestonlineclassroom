@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { CHALLENGE_NAME } from "./live-events.ts";
 import { recall, type Env } from "./recall.ts";
 import { escapeMrkdwn, postNotice } from "./slack.ts";
 import { vipSeries, vipZoom, type Meeting } from "./vip-zoom.ts";
@@ -30,7 +31,7 @@ export async function vipHosts(db: SupabaseClient, env: Env = process.env, send 
       if (claim.error) throw Error("VIP bot alert claim failed");
       if (!claim.data.length) return;
       const notice = await notify("C087WRUKNBB", {
-        kind: "alert", headline: "Check Kaitlyn’s Challenge VIP bot in Recall",
+        kind: "alert", headline: `Check Kaitlyn’s ${CHALLENGE_NAME} VIP bot in Recall`,
         note: "Creation unconfirmed for occurrence " + escapeMrkdwn(room.occurrence_id) + ". Automatic joins stopped",
       }).catch(() => null);
       if (!notice?.ok) console.error("[vip] Bot alert unconfirmed", room.occurrence_id);

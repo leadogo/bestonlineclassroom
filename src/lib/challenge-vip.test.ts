@@ -58,8 +58,10 @@ function fixture() {
     notice: async (...[channel, notice]: Parameters<typeof postNotice>) => {
       assert.equal(channel, "C087WRUKNBB");
       assert.doesNotMatch(JSON.stringify(notice), /<!|link_names|@|tk=/);
-      if (notice.kind === "alert") alerts.push(notice.note!);
-      else slack.push(notice.headline);
+      if (notice.kind === "alert") {
+        assert.equal(notice.headline, "AI Realtor Challenge VIP payment needs review");
+        alerts.push(notice.note!);
+      } else slack.push(notice.headline);
       return { ok: true };
     },
     zoom: () => ({
@@ -78,7 +80,7 @@ test("concurrent Whop deliveries, personal access, then one email only after bot
   await Promise.all([run(),run()]);
   await run();
   assert.deepEqual(zoom, ["approve"]);
-  assert.deepEqual(slack, ["VIP · Challenge · $29.97 · Ana"]);
+  assert.deepEqual(slack, ["VIP · AI Realtor Challenge · $29.97 · Ana"]);
   assert.equal(mail.length, 1);
   assert.equal(mail[0].to,row.email);
   assert.equal(mail[0].trackLinks,false);
@@ -121,7 +123,7 @@ test("refund revokes before Zoom cancellation, retries only unfinished work, nev
   assert.equal(mail.length,1);
   assert.deepEqual(zoom, ["approve","cancel"]);
   assert.equal(slack.length,2);
-  assert.match(slack[1], /Refund · VIP/);
+  assert.match(slack[1], /Refund · VIP · AI Realtor Challenge/);
 });
 
 test("uncertain send alerts once per payment, leaves the reservation and unschedules the worker", async () => {
@@ -210,13 +212,17 @@ test("optional guide backfill is separate, idempotent, refund-aware and skipped 
     else process.env.CHALLENGE_GUIDE_URL = previous;
   });
   process.env.CHALLENGE_GUIDE_URL = "http://invalid.example";
-  const old = fixture(), refunded = fixture();
+  const old = fixture(), refunded = fixture(), uncertain = fixture();
+  await uncertain.run();
   await old.run();
   await refunded.run();
   refunded.row.refunded_at = now(-1);
   assert.doesNotMatch(old.mail[0].text,/guide|workshop/i);
   assert.equal(await sendMissingGuide(old.db,id,old.api),"unavailable");
   process.env.CHALLENGE_GUIDE_URL = "https://example.invalid/approved.pdf";
+  uncertain.state.timeout = true;
+  assert.equal(await sendMissingGuide(uncertain.db,id,uncertain.api),"reserved");
+  assert.deepEqual(uncertain.alerts, ["pay_fixture · Check guide delivery"]);
   assert.equal(await sendMissingGuide(refunded.db,id,refunded.api),"skipped");
   await Promise.all([sendMissingGuide(old.db,id,old.api),sendMissingGuide(old.db,id,old.api)]);
   assert.equal(old.mail.length,2);

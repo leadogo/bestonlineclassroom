@@ -134,6 +134,7 @@ test("concurrent cron ticks stop an ambiguous VIP bot once, even if the Slack re
     async (channel, notice) => {
       assert.equal(channel, "C087WRUKNBB");
       assert.equal(notice.kind, "alert");
+      assert.equal(notice.headline, "Check Kaitlyn’s AI Realtor Challenge VIP bot in Recall");
       assert.match(notice.note!, /1234/);
       alerts++;
       throw Error("timeout");

@@ -1,10 +1,15 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { db } from "@/lib/db";
-import { AILG_LIVE, CHALLENGE, KAI_LIVE, liveConfig, liveSession, signupEvent } from "@/lib/live-events";
+import { AILG_LIVE, CHALLENGE, CHALLENGE_NAME, KAI_LIVE, liveConfig, liveSession, signupEvent } from "@/lib/live-events";
 import { nextSessionNote, onJoinHost } from "@/lib/live-links";
 
-export const metadata: Metadata = { robots: { index: false, follow: false } };
+type Props = { searchParams: Promise<{ state?: string; event?: string }> };
+
+export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
+  const { event } = await searchParams;
+  return event === CHALLENGE && onJoinHost(await headers()) ? { title: CHALLENGE_NAME } : {};
+}
 
 const messages = {
   ended: ["This session has ended", "You can register for the next training below."],
@@ -15,7 +20,7 @@ const messages = {
   lookup: ["Find your join link", "Use the private link you saved when you signed up or open your calendar invite."],
 };
 
-export default async function Home({ searchParams }: { searchParams: Promise<{ state?: string; event?: string }> }) {
+export default async function Home({ searchParams }: Props) {
   if (!onJoinHost(await headers())) {
     return (
       <main className="flex min-h-screen items-center justify-center p-6">
@@ -38,7 +43,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
     <main className="grid min-h-dvh place-items-center bg-[#f4f7fb] px-5 py-10 text-[#0b1f33] scheme-light">
       <section className="w-full max-w-md overflow-hidden rounded-2xl border border-[#cbd5e0] bg-white shadow-sm">
         <div className="bg-[#0b1f33] p-6 sm:p-8">
-          <p className="text-sm font-bold tracking-wide text-[#9cc8ee]">{event === CHALLENGE ? "2-Day Challenge" : event === KAI_LIVE ? "Katherine AI Live" : "AI Appointments LIVE Training"}</p>
+          <p className="text-sm font-bold tracking-wide text-[#9cc8ee]">{event === CHALLENGE ? CHALLENGE_NAME : event === KAI_LIVE ? "Katherine AI Live" : "AI Appointments LIVE Training"}</p>
           <h1 className="mt-2 text-3xl leading-tight font-bold text-white">{title}</h1>
         </div>
         <div className="grid gap-5 p-6 sm:p-8">

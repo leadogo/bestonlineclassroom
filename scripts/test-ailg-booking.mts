@@ -77,6 +77,8 @@ try {
     assert.ok(link && !link.includes("PrivateTest"));
     assert.equal(new URL(link).searchParams.get("rid"), "abcdefghjkmn");
     if (challenge) {
+      assert.equal(await page.title(), "Book a call | AI Realtor Challenge");
+      assert.equal(await page.locator("h1").innerText(), "Book your AI Realtor Challenge call");
       assert.equal(new URL(link).searchParams.get("utm_campaign"), "challenge");
       assert.equal(new URL(link).searchParams.get("utm_term"), "d2");
       await page.evaluate(url => window.postMessage({ type: "openInParentTab", url }, "*"), confirmation);

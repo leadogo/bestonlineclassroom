@@ -45,8 +45,8 @@ for (const f of files) {
     console.log("Skipping 060. After deploying the Zoom exclusions, run npm run db:migrate -- --after-live-deploy");
     continue;
   }
-  if (f === "082_ailg_live_registered.sql" && !applied.has("060_live_sessions.sql")) {
-    console.log("Skipping 082 until 060 seeds AILG Live.");
+  if (["082_ailg_live_registered.sql", "083_challenge_labels.sql"].includes(f) && !applied.has("060_live_sessions.sql")) {
+    console.log("Skipping " + f + " until 060 seeds live events.");
     continue;
   }
   let sql = readFileSync(`supabase/migrations/${f}`, "utf8");

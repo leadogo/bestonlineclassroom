@@ -1,4 +1,4 @@
-import { CHALLENGE, KAI_LIVE, type LiveSlug } from "./live-events.ts";
+import { CHALLENGE, CHALLENGE_NAME, KAI_LIVE, type LiveSlug } from "./live-events.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -19,7 +19,7 @@ export function pitchTag(event: LiveSlug, env: Env) {
 // AC pause a confirmed Katherine pitch can post in Zoom without tagging anyone.
 export function controlPitch(event: LiveSlug, env: Env, term?: "d1" | "d2") {
   if (event === CHALLENGE) return {
-    title: "2-Day Challenge", label: "Send booking link", noun: "Booking",
+    title: CHALLENGE_NAME, label: "Send booking link", noun: "Booking",
     link: "https://join.bookmoreshowings.com/book/challenge?utm_content=chat" + (term ? "&utm_term=" + term : ""), chatOnly: false,
   };
   if (event === KAI_LIVE) return {

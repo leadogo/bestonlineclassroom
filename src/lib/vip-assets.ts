@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fastStartItems, withLogo } from "./fast-start.ts";
+import { CHALLENGE_NAME } from "./live-events.ts";
 import { toHtml } from "./reminders.ts";
 import { escapeMrkdwn } from "./slack.ts";
 import { personalZoom } from "./vip-zoom.ts";
@@ -96,5 +97,5 @@ export function vipEmail(row: Access, kind: "welcome" | "recordings", includeGui
 
 export function vipHeadline(row: Pick<Access,"buyer"|"cents">, refund: boolean) {
   const name = row.buyer.trim().split(/\s+/)[0]?.replace(/[^\p{L}'’-]/gu, "").slice(0, 40) || "Buyer";
-  return (refund ? "Refund · " : "") + "VIP · Challenge · " + (row.cents === 0 ? "TEST $0.00" : "$29.97") + " · " + escapeMrkdwn(name);
+  return (refund ? "Refund · " : "") + `VIP · ${CHALLENGE_NAME} · ` + (row.cents === 0 ? "TEST $0.00" : "$29.97") + " · " + escapeMrkdwn(name);
 }

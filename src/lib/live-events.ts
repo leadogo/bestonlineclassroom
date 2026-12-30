@@ -3,6 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 export const AILG_LIVE = "ailg-l";
 export const KAI_LIVE = "kai-live";
 export const CHALLENGE = "challenge";
+// Seeded events and older Zoom directory snapshots still carry the original title.
+export const CHALLENGE_NAME = "AI Realtor Challenge";
 export type LiveSlug = typeof CHALLENGE | typeof AILG_LIVE | typeof KAI_LIVE;
 
 // Webinar IDs and calendar titles live in events (060) and the directory (067).
@@ -54,7 +56,7 @@ export async function liveSession(db: SupabaseClient, {
   if (event === CHALLENGE) {
     const pair = await challengePair(db, date);
     return pair && { eventId: pair.event_id, details: {
-      event, title: pair.title, short_name: pair.short_name, session_date: pair.seat_date,
+      event, title: CHALLENGE_NAME, short_name: CHALLENGE_NAME, session_date: pair.seat_date,
       session_start_iso: new Date(pair.starts_at).toISOString(), session_end_iso: new Date(pair.ends_at).toISOString(),
       ...secondDay(pair),
     } };

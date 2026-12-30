@@ -116,6 +116,8 @@ test("Challenge ICS ends Day 1 at 9 and Day 2 at 8:30 Eastern in EST and EDT", (
   ]) {
     const file = challengeCalendar({ event_id: "challenge", title: "Challenge", short_name: "Challenge",
       seat_date, starts_at, ends_at, day2_start, day2_end }, code);
+    assert.match(file, /SUMMARY:AI Realtor Challenge • Day 1 • AI Appointments/);
+    assert.match(file, /SUMMARY:AI Realtor Challenge • Day 2 • AI Day/);
     assert.deepEqual([...file.matchAll(/^DT(?:START|END):([0-9TZ]+)/gm)].map(m => m[1]), expected.split(" "));
   }
 });

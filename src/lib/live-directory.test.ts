@@ -23,6 +23,7 @@ test("both tabs seed exactly the three live webinars and all 114 On nights from 
     assert.equal(funnels[i + 1].at(-1), "65");
     const rows = sessions.slice(1).filter(r => r[2] === key);
     assert.equal(rows.length, [24, 46, 44][i]);
+    if (slug === "challenge") assert.ok(rows.every(row => row[8] === "AI Realtor Challenge" && row[9] === row[8]));
     rows.forEach(([date, , , session, time, status, webinar, occurrence], j) => {
       assert.ok(sql.includes("('" + slug + "', '" + date + "', '" + occurrence + "')"));
       assert.ok(sql.split("\n").some(line => line.startsWith("  ('" + slug + "',") && line.includes("'" + webinar + "')")));
@@ -66,6 +67,15 @@ test("protected Zoom check uses the actual moved day and opaque ID even after a 
   row[0] = "2027-07-09";
   assert.ok(!matches());
   assert.equal(row[7], "1814914800000");
+});
+
+test("renamed Zoom exports keep every Challenge occurrence and the same directory labels", () => {
+  const current = structuredClone(snapshot);
+  const challenge = current["2-Day Challenge"];
+  delete current["2-Day Challenge"];
+  for (const name of ["AI Realtor Challenge", "AI Realtor Challenge: Day 1 + Day 2"]) {
+    assert.deepEqual(seedDirectory({ ...current, [name]: challenge }).requests, requests);
+  }
 });
 
 test("reject incomplete or duplicate snapshots", () => {

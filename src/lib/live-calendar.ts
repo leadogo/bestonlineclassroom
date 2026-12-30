@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildCalendar, buildInvite, stamp } from "./ics.ts";
-import { liveJoinUrl, type ChallengePair } from "./live-events.ts";
+import { CHALLENGE_NAME, liveJoinUrl, type ChallengePair } from "./live-events.ts";
 
 export const providers = { google: "Google", outlook: "Outlook", apple: "Apple", ics: "ICS" } as const;
 export type Provider = keyof typeof providers;
@@ -54,7 +54,7 @@ export function calendarFile(session: Session, title: string, code: string) {
 export function challengeCalendar(pair: ChallengePair, code: string) {
   return buildCalendar([[pair.starts_at, pair.ends_at], [pair.day2_start, pair.day2_end]].map(([starts_at, ends_at], i) =>
     calendarEntry({ starts_at, ends_at, session_date: pair.seat_date + "-" + (i + 1) },
-      pair.short_name + (i ? " • Day 2 • AI Day" : " • Day 1 • AI Appointments"), code)
+      CHALLENGE_NAME + (i ? " • Day 2 • AI Day" : " • Day 1 • AI Appointments"), code)
   ));
 }
 

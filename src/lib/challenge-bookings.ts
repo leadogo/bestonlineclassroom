@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { challengeDay } from "./challenge-booking.ts";
 import { easternCalendarDate } from "./daily-schedule.ts";
 import { phoneDigits } from "./cta.ts";
-import { CHALLENGE } from "./live-events.ts";
+import { CHALLENGE, CHALLENGE_NAME } from "./live-events.ts";
 import { TOKEN_RE, UUID_RE } from "./registrants.ts";
 
 export type IncomingBooking = {
@@ -55,7 +55,7 @@ export async function challengeBookings(db: SupabaseClient, bookings: IncomingBo
     }, { onConflict: "source,external_id" });
     if (saved.error) throw Error("Challenge booking storage failed");
     results.push({ external_id, session_date, matched: !!seat, status, event_key: CHALLENGE, utm_term: day,
-      label: day === "d2" ? "Challenge · Day 2" : "Challenge · Day 1" });
+      label: CHALLENGE_NAME + (day === "d2" ? " · Day 2" : " · Day 1") });
   }
   return { results, stored: results.length, matched: results.filter(row => row.matched).length };
 }

@@ -111,9 +111,14 @@ async function run(checkPair = false) {
     assert.equal((await call("/admin")).status, 404);
     const calendar = "/calendar" + path;
     if (checkPair) {
+      const challengePending = await call("/?state=pending&event=challenge");
+      assert.ok(challengePending.html.includes("<title>AI Realtor Challenge</title>"));
+      assert.match(challengePending.html, />AI Realtor Challenge<\/p>/);
       assert.equal((await call(challengePath)).location, destination);
       const file = await call("/calendar" + challengePath + "/ics");
       assert.match(file.headers["content-disposition"], /challenge.ics/);
+      assert.match(file.html, /SUMMARY:AI Realtor Challenge • Day 1 • AI Appointments/);
+      assert.match(file.html, /SUMMARY:AI Realtor Challenge • Day 2 • AI Day/);
       assert.equal(file.html.match(/BEGIN:VCALENDAR/g).length, 1);
       assert.equal(file.html.match(/BEGIN:VEVENT/g).length, 2);
       assert.equal(new Set(file.html.match(/UID:.+/g)).size, 2);
