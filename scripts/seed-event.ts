@@ -1,5 +1,6 @@
 // Tonight's event, as the admin UI will one day enter it. Idempotent: re-running updates the same row and keeps
 // whatever the upload script stored for the video. Run: npm run seed -- --event ailg-r
+import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { ENCORE_CHECKOUT } from "../src/lib/recorded-events.ts";
 import { db } from "../src/lib/db.ts";
@@ -16,8 +17,8 @@ const EVENTS: Record<string, Record<string, unknown>> = {
     reminder_rules: [],
     autopilot: "auto",
     katherine_enabled: false,
-    kaitlyn_mode: "assisted",
-    kaitlyn_facts: "Katherine AI Masterclass has no replay. The Get Katherine AI button opens checkout. Use only William’s approved knowledge for current product details. Refer unanswered questions to the team.",
+    kaitlyn_mode: "auto",
+    kaitlyn_facts: readFileSync(new URL("../docs/kaitlyn-kai-r-facts.md", import.meta.url), "utf8"),
     cta_at_seconds: 3711, // First checkout link at 1:12:15, minus 10:24.
     cta_hide_seconds: 5919, // William leaves the link up through his farewell.
     cta_label: "Get Katherine AI",

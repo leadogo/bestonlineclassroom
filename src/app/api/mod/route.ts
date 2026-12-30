@@ -6,7 +6,7 @@ import { forgetEvent, getEvent } from "@/lib/events";
 import { blockAtEdge, edgeConfigured, unblockAtEdge } from "@/lib/edge-block";
 import { forgetBlockedIps } from "@/lib/ip";
 import { toggleReaction } from "@/lib/reactions";
-import { asAutopilot, asMode, KAITLYN, postAsKaitlyn, reactAsKaitlyn, withoutMention } from "@/lib/kaitlyn";
+import { asAutopilot, asMode, KAITLYN, postAsKaitlyn, reactAsKaitlyn, replyKind, withoutMention } from "@/lib/kaitlyn";
 import { CHAT_CHANNEL, INTEL_CHANNEL, postNotice } from "@/lib/slack";
 import { ipSurgeLevel, ipSurgeNotice, learnedNotice } from "@/lib/notices";
 import { chatLink } from "@/lib/recorded-events";
@@ -185,7 +185,7 @@ export async function POST(request: Request) {
       if (!body) return Response.json({ error: "Type the better answer first." }, { status: 422 });
       const msg = await db().from("chat_messages").select("id, author_name, mentions").eq("id", id).eq("event_id", s.event.id).maybeSingle();
       if (msg.data?.author_name !== KAITLYN) return Response.json({ error: "Only Kaitlyn's lines can be fixed." }, { status: 422 });
-      const dec = await db().from("kaitlyn_decisions").select("id, registrant_id, kb_key").eq("sent_message_id", id).maybeSingle();
+      const dec = await db().from("kaitlyn_decisions").select("id, registrant_id, kb_key, category").eq("sent_message_id", id).maybeSingle();
       const rid = String(dec.data?.registrant_id ?? (msg.data.mentions as string[] | null)?.[0] ?? "");
       const reg = rid ? await db().from("registrants").select("id, event_id, session_date, first_name, source").eq("id", rid).maybeSingle() : null;
       if (!reg?.data) return Response.json({ error: "Who was that?" }, { status: 422 });
@@ -194,7 +194,7 @@ export async function POST(request: Request) {
       await db().from("chat_messages").update({ deleted_at: now, updated_at: now }).eq("id", id);
       const offset = Math.max(0, Math.floor((Date.now() - s.session.start.getTime()) / 1000));
       const full = `@${first} ${bare}`;
-      const mid = await postAsKaitlyn({ id: reg.data.id as string, event_id: reg.data.event_id as string, session_date: reg.data.session_date as string, first_name: first, source: String(reg.data.source ?? "") }, full, offset, "text");
+      const mid = await postAsKaitlyn({ id: reg.data.id as string, event_id: reg.data.event_id as string, session_date: reg.data.session_date as string, first_name: first, source: String(reg.data.source ?? "") }, full, offset, replyKind(dec.data?.category, "text"));
       if (!mid) return Response.json({ error: "Could not send." }, { status: 500 });
       if (dec.data) {
         await db().from("kaitlyn_decisions").update({ status: "fixed", improved_text: full, sent_message_id: mid, decided_by: member.id, decided_at: now }).eq("id", dec.data.id);
@@ -215,7 +215,7 @@ export async function POST(request: Request) {
     case "kaitlyn": {
       // A moderator acting on one of Kaitlyn's suggestions: send (as typed or edited), skip, ghost, or apply her reaction.
       const id = Number(b.id);
-      const row = await db().from("kaitlyn_decisions").select("id, message_id, registrant_id, action, text, react, status, kb_key").eq("id", id).eq("event_id", s.event.id).maybeSingle();
+      const row = await db().from("kaitlyn_decisions").select("id, message_id, registrant_id, action, text, react, status, kb_key, category").eq("id", id).eq("event_id", s.event.id).maybeSingle();
       if (!row.data) return Response.json({ error: "Which suggestion?" }, { status: 422 });
       const d = row.data;
       const mark = (patch: object) => db().from("kaitlyn_decisions").update({ decided_by: member.id, decided_at: now, ...patch }).eq("id", id);
@@ -244,7 +244,7 @@ export async function POST(request: Request) {
         if (!reg.data) return Response.json({ error: "Who was that?" }, { status: 422 });
         const offset = Math.max(0, Math.floor((Date.now() - s.session.start.getTime()) / 1000));
         const full = body.startsWith("@") ? body : `@${reg.data.first_name} ${body}`;
-        const mid = await postAsKaitlyn({ id: reg.data.id as string, event_id: reg.data.event_id as string, session_date: reg.data.session_date as string, first_name: reg.data.first_name as string, source: String(reg.data.source ?? "") }, full, offset, "text");
+        const mid = await postAsKaitlyn({ id: reg.data.id as string, event_id: reg.data.event_id as string, session_date: reg.data.session_date as string, first_name: reg.data.first_name as string, source: String(reg.data.source ?? "") }, full, offset, replyKind(d.category, "text"));
         if (!mid) return Response.json({ error: "Could not send." }, { status: 500 });
         await mark({ status: body === String(d.text) ? "sent" : "edited", sent_body: full, sent_message_id: mid });
         // The desk's answer to a question she handed over is kept (William, Oct 28: 25 of 56 open questions had one, thrown
