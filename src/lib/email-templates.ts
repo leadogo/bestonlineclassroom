@@ -100,7 +100,7 @@ See you on the training!
 
 — William Kabrall
 
-Book More Showings — a subsidiary of Leadogo Companies LLC · #2 2207 90b St SW, Edmonton, AB T6X 1V8, Canada · 1309 Coffeen Ave STE 1200, Sheridan, WY 82801, USA`;
+Book More Showings — a subsidiary of Leadogo Companies LLC · 1100 8 Ave SW Ste 222, Calgary, AB T2P 3T8, Canada · 1309 Coffeen Ave STE 1200, Sheridan, WY 82801, USA`;
 
 /**
  * The footer. Jeremy (2026-09-20): keep compliance, one line on why they got this, and the stop link; a 500-word
