@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 type Claim = { id: string; email: string; first_name: string; last_name?: string | null; webinar: string; occurrence: string; retry: boolean; lease: string; recovery_cursor?: string | null };
 type Link = { zoom_registrant_id: string; zoom_join_url: string };
-export type ZoomClient = (claim: Claim, signal: AbortSignal, reserve: () => Promise<boolean>, checkpoint: (cursor: string | null) => Promise<boolean>) => Promise<Link | { retryAt: string } | null>;
+export type ZoomClient = (claim: Claim & { fallbackLastName?: string }, signal: AbortSignal, reserve: () => Promise<boolean>, checkpoint: (cursor: string | null) => Promise<boolean>) => Promise<Link | { retryAt: string } | null>;
 
 export function validZoomUrl(url: unknown): url is string {
   if (typeof url !== "string" || !URL.canParse(url) || /[\s\\]/.test(url)) return false;
@@ -38,7 +38,7 @@ export function zoomAuth(env: Record<string, string | undefined>, send: typeof f
 export function zoomClient(env: Record<string, string | undefined> = process.env, send = fetch): ZoomClient | null {
   const authorize = zoomAuth(env, send);
   if (!authorize) return null;
-  return async ({ webinar, occurrence, email, first_name, last_name, retry, recovery_cursor }, signal, reserve, checkpoint) => {
+  return async ({ webinar, occurrence, email, first_name, last_name, fallbackLastName, retry, recovery_cursor }, signal, reserve, checkpoint) => {
     if (!/^\d+$/.test(webinar) || !/^\d+$/.test(occurrence)) return null;
     const options = await authorize(signal);
     if (!options) return null;
@@ -76,7 +76,7 @@ export function zoomClient(env: Record<string, string | undefined> = process.env
     // Live stores a single name. Only split a supplied full name for Zoom.
     const [given, ...rest] = first_name.trim().split(/\s+/);
     const surname = last_name?.trim();
-    const registrant = { email, first_name: surname ? first_name.trim() : given, last_name: surname || rest.join(" ") || undefined };
+    const registrant = { email, first_name: surname ? first_name.trim() : given, last_name: surname || rest.join(" ") || fallbackLastName };
     const res = await send(endpoint + "?occurrence_ids=" + occurrence, {
       ...options, method: "POST", body: JSON.stringify(registrant),
     });
@@ -93,10 +93,15 @@ export async function tryZoom(db: SupabaseClient, client: ZoomClient | null, id:
   const controller = new AbortController();
   const { signal } = controller;
   async function run(register: ZoomClient) {
-    const lookup = (name: string) => db.rpc(name, { p_id: id }).abortSignal(signal).maybeSingle<Claim>();
+    // Katherine and Challenge require Last Name in Zoom. Use the VIP Guest
+    // fallback only for their outbound requests, including cron and join retries.
+    async function lookup(name: string, fallbackLastName?: string) {
+      const { data, error } = await db.rpc(name, { p_id: id }).abortSignal(signal).maybeSingle<Claim>();
+      return { data: data && { ...data, fallbackLastName }, error };
+    }
     let claim = await lookup("claim_live_zoom");
-    if (!claim.error && !claim.data) claim = await lookup("kai_claim_live_zoom");
-    if (!claim.error && !claim.data) claim = await lookup("challenge_claim_live_zoom");
+    if (!claim.error && !claim.data) claim = await lookup("kai_claim_live_zoom", "Guest");
+    if (!claim.error && !claim.data) claim = await lookup("challenge_claim_live_zoom", "Guest");
     if (claim.error) return "error" as const;
     if (!claim.data) return "empty" as const;
     const { id: seat, lease } = claim.data;
