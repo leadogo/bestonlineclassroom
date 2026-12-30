@@ -17,13 +17,13 @@ test("Apple devices use the native calendar, everything else uses Google", () =>
   assert.equal(isProvider("__proto__"), false);
 });
 
-test("one 75-minute event for the next date across EST, a reseat and EDT", async () => {
+test("calendar follows the scheduled end across EST, a shorter reseat and EDT", async () => {
   const dates = [
-    ["2027-01-05", "2027-01-06T00:00:00Z", "20270106T000000Z", "20270106T011500Z"],
-    ["2027-01-19", "2027-01-20T00:00:00Z", "20270120T000000Z", "20270120T011500Z"],
-    ["2027-03-16", "2027-03-16T23:00:00Z", "20270316T230000Z", "20270317T001500Z"],
+    ["2027-01-05", "2027-01-06T00:00:00Z", "2027-01-06T02:00:00Z", "20270106T000000Z", "20270106T020000Z"],
+    ["2027-01-19", "2027-01-20T00:00:00Z", "2027-01-20T01:40:00Z", "20270120T000000Z", "20270120T014000Z"],
+    ["2027-03-16", "2027-03-16T23:00:00Z", "2027-03-17T01:00:00Z", "20270316T230000Z", "20270317T010000Z"],
   ];
-  const schedule = dates.map(([session_date, starts_at]) => ({ session_date, starts_at }));
+  const schedule = dates.map(([session_date, starts_at, ends_at]) => ({ session_date, starts_at, ends_at }));
   const db = createClient("https://fixture.invalid", "fixture", { global: { fetch: async url => {
     const q = new URL(String(url)).searchParams;
     assert.equal(q.get("event_id"), "eq.live");
@@ -31,22 +31,23 @@ test("one 75-minute event for the next date across EST, a reseat and EDT", async
     assert.equal(q.get("limit"), "1");
     assert.match(q.get("session_date")!, /^gte\./);
     const floor = q.get("session_date")!.slice(4);
-    const cutoff = Date.parse(q.get("starts_at")!.slice(3));
+    assert.equal(q.has("starts_at"), false);
+    assert.equal(q.get("select"), "session_date,starts_at,ends_at");
     const now = Date.parse(q.get("ends_at")!.slice(3));
-    return Response.json(schedule.filter(s => s.session_date >= floor && Date.parse(s.starts_at) > cutoff &&
-      Date.parse(s.starts_at) + 120 * 60_000 > now).slice(0, 1));
+    return Response.json(schedule.filter(s => s.session_date >= floor && Date.parse(s.ends_at) > now).slice(0, 1));
   } } });
   const seat = { event_id: "live", session_date: "2027-01-05" };
   const reseated = await nextCalendarSession(db, { ...seat, session_date: "2027-01-19" }, new Date("2026-12-28"));
   assert.deepEqual(reseated, schedule[1]);
   assert.deepEqual(await nextCalendarSession(db, seat, new Date("2026-12-28")), schedule[0]);
   for (const [index, sessionDate] of schedule.entries()) {
-    const at = (seconds: number) => nextCalendarSession(db, seat, new Date(Date.parse(sessionDate.starts_at) + seconds * 1000));
-    assert.deepEqual(await at(0), sessionDate);
-    const next = await at(75 * 60 - 1);
+    const at = (ms: number) => nextCalendarSession(db, seat, new Date(ms));
+    assert.deepEqual(await at(Date.parse(sessionDate.starts_at)), sessionDate);
+    const endMs = Date.parse(sessionDate.ends_at);
+    const next = await at(endMs - 1);
     assert.deepEqual(next, sessionDate);
-    assert.deepEqual(await at(75 * 60), schedule[index + 1] ?? null);
-    const [, , start, end] = dates[index];
+    assert.deepEqual(await at(endMs), schedule[index + 1] ?? null);
+    const [, , , start, end] = dates[index];
     const file = calendarFile(next, session.short_name, code);
     for (const line of file.split("\r\n")) assert.ok(Buffer.byteLength(line) <= 75);
     const flat = file.replace(/\r\n /g, "");
@@ -65,7 +66,7 @@ test("one 75-minute event for the next date across EST, a reseat and EDT", async
     assert.equal(google.get("location"), link);
     const outlook = new URL(nextCalendarUrl(next, session.short_name, code, "outlook")).searchParams;
     assert.equal(Date.parse(outlook.get("startdt")!), Date.parse(next.starts_at));
-    assert.equal(Date.parse(outlook.get("enddt")!), Date.parse(next.starts_at) + 75 * 60_000);
+    assert.equal(Date.parse(outlook.get("enddt")!), endMs);
     assert.equal(outlook.get("body"), description);
     assert.equal(outlook.get("location"), link);
   }

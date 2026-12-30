@@ -119,6 +119,8 @@ function checkInvite(message: Message, token: string, start: string, end: string
   assert.ok(message.TextBody.includes(link));
   assert.ok(message.TextBody.includes("https://join.bookmoreshowings.com/calendar/" + token));
   assert.ok(message.TextBody.includes("Unsubscribe https://bestonlineclassroom.com/u/" + token));
+  assert.match(message.TextBody, /Block off 2 hours/);
+  assert.doesNotMatch(ics, /just over an hour/);
   assert.match(message.TextBody, /Please reply YES to confirm your seat/);
   assert.match(message.TextBody, /William Kabrall, 1100 8 Ave SW Ste 222, Calgary, AB T2P 3T8/);
   assert.doesNotMatch(message.TextBody + ics, /zoom\.us|%AILGL_|%FIRSTNAME%/);
@@ -133,7 +135,7 @@ test("repeat signup sends one January invite and a retry skips the stamped seat"
   await f.flush();
   await retry();
   assert.equal(f.messages.length, 1);
-  checkInvite(f.messages[0], person.token, "20270106T000000Z", "20270106T011500Z");
+  checkInvite(f.messages[0], person.token, "20270106T000000Z", "20270106T020000Z");
   assert.match(f.messages[0].HtmlBody, /<strong>Your seat is saved for Tuesday, January 5 at 7:00 PM ET \(4 PM Pacific\).<\/strong>/);
   assert.deepEqual([...f.sent], ["seat"]);
 });
@@ -172,7 +174,7 @@ test("team mode sends a March invite to an exact allowed signup", async t => {
   await f.register();
   await f.flush();
   assert.equal(f.messages.length, 1);
-  checkInvite(f.messages[0], person.token, "20270316T230000Z", "20270317T001500Z");
+  checkInvite(f.messages[0], person.token, "20270316T230000Z", "20270317T010000Z");
   assert.match(f.messages[0].TextBody, /Tuesday, March 16/);
   assert.deepEqual([...f.sent], ["seat"]);
 });

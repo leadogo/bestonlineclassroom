@@ -40,9 +40,13 @@ const applied = new Set(((await query("select name from public._migrations")) as
 const files = readdirSync("supabase/migrations").filter((f) => f.endsWith(".sql") && !f.endsWith(".rollback.sql")).sort();
 for (const f of files) {
   if (applied.has(f)) { console.log("skip", f); continue; }
-  // 060 can be skipped, so 061 and later migrations must not depend on its seed data.
+  // Defer data patches that require the optional 060 seed along with it.
   if (f === "060_live_sessions.sql" && !process.argv.includes("--after-live-deploy")) {
     console.log("Skipping 060. After deploying the Zoom exclusions, run npm run db:migrate -- --after-live-deploy");
+    continue;
+  }
+  if (f === "082_ailg_live_registered.sql" && !applied.has("060_live_sessions.sql")) {
+    console.log("Skipping 082 until 060 seeds AILG Live.");
     continue;
   }
   let sql = readFileSync(`supabase/migrations/${f}`, "utf8");

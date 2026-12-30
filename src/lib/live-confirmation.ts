@@ -1,11 +1,12 @@
 import { toHtml } from "./reminders.ts";
 
 // MAR-74 email 1 and Zain's shared footer. The seat date can move off Tuesday.
-export function liveConfirmation(name: string, email: string, start: Date, join: string, calendar: string, unsubscribe: string) {
+export function liveConfirmation(name: string, email: string, start: Date, end: Date, join: string, calendar: string, unsubscribe: string) {
   const day = start.toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric" });
   const time = (timeZone: string) => start.toLocaleTimeString("en-US", { timeZone, hour: "numeric", minute: "2-digit" });
   const east = time("America/New_York");
   const west = time("America/Los_Angeles").replace(":00", "");
+  const minutes = Math.round((end.getTime() - start.getTime()) / 60_000);
   const body = `Hey ${name},
 
 You're in.
@@ -28,7 +29,7 @@ Add it to your calendar right now so you don't forget:
 
 ${calendar}
 
-Block off 75 minutes and bring your questions.
+Block off ${minutes === 120 ? "2 hours" : `${minutes} minutes`} and bring your questions.
 
 I'll send you a reminder before we start.
 

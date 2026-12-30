@@ -89,11 +89,12 @@ export function queueLiveConfirmation(client: SupabaseClient, id: string, token:
       if (!session) return;
       const { short_name, session_start_iso, session_end_iso } = session.details;
       const start = new Date(session_start_iso);
+      const end = new Date(session_end_iso);
       const link = liveJoinUrl(token);
-      const copy = liveConfirmation(p.first_name || "there", p.email, start, link,
+      const copy = liveConfirmation(p.first_name || "there", p.email, start, end, link,
         new URL("/calendar/" + token, link).href, APP + "/u/" + token);
-      const ics = calendarInvite(p, { title: short_name, host_name: p.event.host_name },
-        { date: p.session_date, start, end: new Date(session_end_iso) }, link, REPLY_TO);
+      const ics = calendarInvite(p, { title: short_name, host_name: p.event.host_name, join_mode: "zoom" },
+        { date: p.session_date, start, end }, link, REPLY_TO);
       const sent = await sendEmail({ to: p.email, ...copy, tag: "live-confirmation", trackLinks: false, attachments: [inviteAttachment(ics)] });
       if (!sent.ok) throw Error("send");
       const saved = await client.from("registrants").update({ confirmation_sent_at: new Date().toISOString() })

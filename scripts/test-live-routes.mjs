@@ -263,6 +263,7 @@ async function testRoutes() {
     assert.equal(stored.site_registration_id, id);
     const kit = await access(payment.payment_id);
     assert.equal(kit.status, "active");
+    assert.equal(kit.event, expected === seat ? "ailg-l" : "ailg-r");
     if (expected === seat) {
       assert.deepEqual(kit.recording, { available_at: "2020-07-10T04:00:00.000Z", url: recording });
       upload = { ...past, recording_url: null };
