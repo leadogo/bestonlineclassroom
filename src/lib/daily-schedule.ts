@@ -20,7 +20,7 @@ const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 const runsOn = (s: Schedule, weekday: number) => (s.days && s.days.length ? s.days : ALL_DAYS).includes(weekday);
 
 /** Eastern calendar dates with no training session (William, Dec 2026 holidays). */
-export const BLACKOUT_DATES: readonly string[] = ["2026-12-24", "2026-12-25", "2026-12-31", "2027-01-01"];
+export const BLACKOUT_DATES: readonly string[] = ["2026-12-24", "2026-12-25"];
 const BLACKOUT = new Set(BLACKOUT_DATES);
 const EASTERN = "America/New_York";
 
@@ -127,7 +127,7 @@ export function liveVideoAllowed(now: Date = new Date(), kind?: string | null): 
 /** William's approved holiday wording. `next` is the next valid training session. */
 export function holidayNotice(next: Session, timezone: string): string {
   const day = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "long", month: "long", day: "numeric" }).format(next.start);
-  return `We're off for the holidays — no training session on Dec 24–25 or Dec 31–Jan 1. Our next training session is ${day} at ${eventStartLabel(next.start, timezone)}.`;
+  return `We're off for the holidays — no training session on Dec 24–25. Our next training session is ${day} at ${eventStartLabel(next.start, timezone)}.`;
 }
 
 /**

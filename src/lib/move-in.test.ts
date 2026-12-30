@@ -13,3 +13,12 @@ test("roomDateFor: an old row during a live session is behind and reads tonight;
   const ended = new Date("2026-10-21T02:00:00Z"); // 8 PM Mountain
   assert.deepEqual(roomDateFor(AILG_R, "2026-09-21", ended), { date: "2026-09-21", behind: false });
 });
+
+test("chat and offer clicks can move an old seat into both New Year sessions", () => {
+  const old = "2026-12-22";
+  for (const date of ["2026-12-25", "2026-12-31", "2027-01-01"]) {
+    const now = new Date(date + "T19:10:00-05:00");
+    const behind = date !== "2026-12-25";
+    assert.deepEqual(roomDateFor(AILG_R, old, now), { date: behind ? date : old, behind });
+  }
+});

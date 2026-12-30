@@ -38,6 +38,8 @@ jobs:
       - name: Verify Kaitlyn status and log on mobile and desktop
         timeout-minutes: 2
         run: node scripts/test-zoom-desk.mjs
+      - name: Check recorded holiday sessions against local fixtures
+        run: node --test scripts/test-recorded-holidays.mjs
       - name: Test the live and recorded APIs against local fixtures
         timeout-minutes: 2
         run: node scripts/test-live-routes.mjs
