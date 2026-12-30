@@ -50,7 +50,7 @@ export function liveConsent(body: unknown) {
   };
 }
 
-export async function registerLive(db: SupabaseClient, input: RegisterInput, consent: NonNullable<ReturnType<typeof liveConsent>>, zoom: ZoomClient | null, receivedAt = new Date().toISOString(), defer?: DeferConfirmation) {
+export async function registerLive(db: SupabaseClient, input: RegisterInput, consent: NonNullable<ReturnType<typeof liveConsent>>, zoom: ZoomClient | null, receivedAt = new Date().toISOString(), defer: DeferConfirmation) {
   const event = signupEvent(input.event);
   if (!event) return Response.json({ error: "Unknown event" }, { status: 404 });
   const { data: seat, error } = await db.rpc(event === CHALLENGE ? "challenge_register_live" : event === AILG_LIVE ? "register_live" : "kai_register_live", { p_registration: {
@@ -67,12 +67,14 @@ export async function registerLive(db: SupabaseClient, input: RegisterInput, con
   if (!seat) return Response.json({ error: "No live session" }, { status: 404 });
   const { seat_id: registrant_id, seat_token: token } = seat;
   if (seat.created && event === AILG_LIVE) queueLiveConfirmation(db, registrant_id, token, defer);
-  const prepare = async (id: string, ready: boolean, created: boolean) =>
-    ready || (created && await tryZoom(db, zoom, id) === "ready");
-  const ready = (await Promise.all([
-    prepare(registrant_id, seat.ready, seat.created),
-    event !== CHALLENGE || prepare(seat.day2_id, seat.day2_ready, seat.day2_created),
-  ])).every(Boolean);
+  // The stable join link works while Zoom is pending. Only new seats get a
+  // first attempt here. The lease and retry sweep cover interrupted callbacks.
+  function prepare(id: string, ready: boolean, created: boolean) {
+    if (zoom && created && !ready) defer(async () => { await tryZoom(db, zoom, id, 5000); });
+  }
+  prepare(registrant_id, seat.ready, seat.created);
+  if (event === CHALLENGE) prepare(seat.day2_id, seat.day2_ready, seat.day2_created);
+  const ready = seat.ready && (event !== CHALLENGE || seat.day2_ready);
   return Response.json({
     registrant_id, created: seat.created, token, join_url: liveJoinUrl(token), replay_url: "",
     session_date: seat.seat_date, session_start_iso: new Date(seat.starts_at).toISOString(),

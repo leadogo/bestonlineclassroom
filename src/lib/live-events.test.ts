@@ -7,6 +7,7 @@ import { scoreboard } from "./ad-scoreboard.ts";
 import { AILG_R, nextSession } from "./daily-schedule.ts";
 import { roomEvent } from "./events.ts";
 import { liveSession, saveAnswer, signupEvent } from "./live-events.ts";
+import { joinLive } from "./live-links.ts";
 import { liveConsent, registerLive } from "./live-registration.ts";
 import { joinUrl, parseRegisterBody, replayUrl } from "./registrants.ts";
 import { zoned } from "./tz.ts";
@@ -109,7 +110,12 @@ const seatDetails = { seat_date: sessions[0].session_date, starts_at: sessions[0
   title: event.full_title, short_name: event.short_name };
 const saved = { zoom_join_url: "https://example.zoom.us/w/private", zoom_registrant_id: "private-id" };
 
-test("live registration ignores requested date, stores exact consent and reuses one seat and Zoom registration", async () => {
+test("registration returns pending before a 3s Zoom call, then reuses the saved seat and link", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(sessions[0].starts_at) });
+  const before = process.env;
+  process.env = { ...before, live_confirmation_enabled: "0" };
+  t.after(() => { process.env = before; });
+  const tasks: Array<() => Promise<void>> = [];
   assert.equal(liveConsent({ ...consent, sms_consent: "false" }), null);
   assert.deepEqual(liveConsent(consent), consent);
   const parsed = parseRegisterBody({ ...claim, event: "ailg-l", registration_id: "11111111-1111-4111-8111-111111111111", session_date: "2027-07-01" });
@@ -119,6 +125,11 @@ test("live registration ignores requested date, stores exact consent and reuses 
   const db = dbWith(async (url, init) => {
     const { pathname, searchParams } = new URL(String(url));
     if (pathname.endsWith("/live_sessions")) return Response.json([sessions[0]]);
+    if (pathname.endsWith("/live_link")) {
+      assert.deepEqual(JSON.parse(String(init?.body)), { p_token: seat!.token, p_zoom: true });
+      return Response.json([{ ...sessions[0], seat_id: claim.id, destination: seat!.zoom_join_url ?? null }]);
+    }
+    if (pathname.endsWith("/link_clicks")) return Response.json([]);
     if (pathname.endsWith("/claim_live_zoom")) return Response.json(claim);
     if (pathname.endsWith("/register_live")) {
       const { p_registration: row } = JSON.parse(String(init?.body));
@@ -135,19 +146,36 @@ test("live registration ignores requested date, stores exact consent and reuses 
     Object.assign(seat!, JSON.parse(String(init?.body)));
     return Response.json([{ id: "seat" }]);
   });
-  const fake: ZoomClient = async () => { calls++; return saved; };
-  const first = await (await registerLive(db, parsed.input, consent, fake)).json();
-  const retry = await (await registerLive(db, parsed.input, consent, fake)).json();
+  const fake: ZoomClient = async () => {
+    calls++;
+    await new Promise(resolve => setTimeout(resolve, 3000));
+    return saved;
+  };
+  const signup = () => registerLive(db, parsed.input, consent, fake, undefined, task => tasks.push(task));
+  const start = performance.now();
+  const first = await (await signup()).json();
+  assert.ok(performance.now() - start < 1000);
+  assert.equal(first.zoom, "pending");
+  assert.deepEqual(await (await signup()).json(), { ...first, created: false });
+  assert.equal(calls, 0);
+  assert.equal(tasks.length, 1);
+  const waiting = await joinLive(db, first.token, null);
+  assert.equal(waiting.headers.get("location"), "https://join.bookmoreshowings.com/?state=pending");
+  await tasks.shift()!();
+  const joined = await joinLive(db, first.token, null);
+  assert.equal(joined.status, 302);
+  assert.equal(joined.headers.get("location"), saved.zoom_join_url);
+  const retry = await (await signup()).json();
+  assert.equal(tasks.length, 0);
   assert.equal(calls, 1);
   assert.equal(first.created, true);
-  assert.deepEqual(retry, { ...first, created: false });
+  assert.deepEqual(retry, { ...first, created: false, zoom: "ready" });
   assert.deepEqual(liveConsent(seat), consent);
   assert.doesNotMatch(JSON.stringify(first), /consent_|2001:db8|Mozilla/);
   assert.equal(seat?.zoom_join_url, saved.zoom_join_url);
   assert.equal(first.join_url, "https://join.bookmoreshowings.com/" + first.token);
   assert.equal(first.session_date, "2027-01-05");
   assert.equal(first.replay_url, "");
-  assert.equal(first.zoom, "ready");
   assert.doesNotMatch(JSON.stringify(first), /private|zoom\.us|@|Jordan/);
 });
 
@@ -241,9 +269,12 @@ test("Zoom failure returns a pending seat and the retry worker can finish it", a
     persisted = true;
     return Response.json([{ id: claim.id }]);
   });
-  const response = await registerLive(db, parsed.input, consent, async () => { throw Error("fake outage"); });
+  const tasks: Array<() => Promise<void>> = [];
+  const response = await registerLive(db, parsed.input, consent, async () => { throw Error("fake outage"); }, undefined, task => tasks.push(task));
   assert.equal(response.status, 200);
   assert.equal((await response.json()).zoom, "pending");
+  assert.deepEqual(claims, []);
+  await Promise.all(tasks.map(task => task()));
   assert.equal(persisted, false);
   assert.equal(await tryZoom(db, async job => job.retry ? saved : null, null), "ready");
   assert.deepEqual(claims, [claim.id, null]);
@@ -365,8 +396,12 @@ test("Katherine signup uses its own seat and Zoom occurrence without queuing AIL
     assert.equal(row.occurrence, "1799280000000");
     return saved;
   };
-  const response = await registerLive(db, parsed.input, consent, zoom, undefined, () => assert.fail("queued AILG confirmation"));
-  assert.equal((await response.json()).zoom, "ready");
+  const tasks: Array<() => Promise<void>> = [];
+  const response = await registerLive(db, parsed.input, consent, zoom, undefined, task => tasks.push(task));
+  assert.equal((await response.json()).zoom, "pending");
+  assert.deepEqual(calls, ["kai_register_live"]);
+  assert.equal(tasks.length, 1);
+  await tasks[0]();
   assert.deepEqual(calls, ["kai_register_live", "claim_live_zoom", "kai_claim_live_zoom", "registrants"]);
 });
 
@@ -391,10 +426,14 @@ test("Challenge prepares both Zoom occurrences and queues no confirmation", asyn
     return Response.json([{ id: "saved" }]);
   });
   const jobs: string[] = [];
+  const tasks: Array<() => Promise<void>> = [];
   const response = await registerLive(db, parsed.input, consent, async row => {
     jobs.push(row.occurrence);
     return saved;
-  }, undefined, () => assert.fail("queued mail"));
-  assert.equal((await response.json()).zoom, "ready");
+  }, undefined, task => tasks.push(task));
+  assert.equal((await response.json()).zoom, "pending");
+  assert.deepEqual(jobs, []);
+  assert.equal(tasks.length, 2);
+  await Promise.all(tasks.map(task => task()));
   assert.deepEqual(jobs.sort(), ["1799712000000", "1799798400000"]);
 });
