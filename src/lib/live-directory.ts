@@ -1,162 +1,157 @@
+import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { INTEL_CHANNEL, postNotice } from "./slack.ts";
-import { partsInTz, zoned } from "./tz.ts";
 import { zoomAuth } from "./zoom-registration.ts";
+import { googleAccess, names, readSheet, type Env, type Status } from "./funnel-sheet.ts";
+import { liveCalendar } from "./funnel-calendar.ts";
 
-const slugs = new Map([["ailg_live", "ailg-l"], ["kai_live", "kai-live"], ["challenge", "challenge"]]);
-const zone = "America/New_York";
-type Env = Record<string, string | undefined>;
-type Row = Record<string, string>;
-type Window = { start: number; end: number };
+type Session = {
+  slug: string; date: string; status: Status; session: string | null; start: string;
+  occurrence: string; occupied: boolean; calendar_id: string | null;
+};
+type Snapshot = {
+  webinars: Record<string, string>; sessions: Session[]; days: string[]; recorded_seats: string[];
+};
 
-function records(values: string[][], required: string): Row[] {
-  const [header, ...rows] = values;
-  if (!rows.length || new Set(header).size !== header.length || required.split(" ").some(h => !header.includes(h))) {
-    throw Error("Invalid directory headers");
-  }
-  return rows.map(row => Object.fromEntries(header.map((key, i) => [key, (row[i] ?? "").trim()])));
-}
-
-async function readSheet(env: Env, send: typeof fetch, signal: AbortSignal) {
-  const { DIRECTORY_SHEET_ID: id, DIRECTORY_CLIENT_ID: client_id, DIRECTORY_CLIENT_SECRET: client_secret,
-    DIRECTORY_REFRESH_TOKEN: refresh_token } = env;
-  if (!id || !/^[\w-]+$/.test(id) || !client_id || !client_secret || !refresh_token) throw Error("Missing Sheets configuration");
-  const opts = { signal, cache: "no-store", redirect: "error" } as const;
-  const auth = await send("https://oauth2.googleapis.com/token", {
-    ...opts, method: "POST", body: new URLSearchParams({ grant_type: "refresh_token", client_id, client_secret, refresh_token }),
-  });
-  const token = auth.ok && (await auth.json()).access_token;
-  if (!token) throw Error("Google authentication failed");
-  async function get(path: string) {
-    const response = await send("https://sheets.googleapis.com/v4/spreadsheets/" + id + path,
-      { ...opts, headers: { authorization: "Bearer " + token } });
-    if (!response.ok) throw Error("Cannot read directory");
-    return response.json();
-  }
-  if ((await get("?fields=properties(title)")).properties.title !== "Funnel Directory") throw Error("Directory renamed");
-  const { valueRanges } = await get("/values:batchGet?ranges=Sessions!A:S&ranges=Funnels!A:J");
-  const sessions = records(valueRanges[0].values, "date day funnel session start_et status zoom_webinar_id zoom_occurrence_id title short_name landing_url thankyou_url join_path bridge_offer booking_url presenter ad_campaign_prefix notes zoom_check");
-  const funnels = records(valueRanges[1].values, "funnel offer price whop_product booking_page deck_link ac_automation_id tag_prefix meta_naming_prefix pitch_offset_min");
-  return { sessions, funnels };
-}
-
-// Use the classroom's allowlist, never choose the webinar or join URL from an editable cell.
-async function zoomWindows(db: SupabaseClient, env: Env, send: typeof fetch, signal: AbortSignal) {
-  const { data, error } = await db.from("events").select("slug,zoom_webinar_id")
-    .eq("join_mode", "zoom").in("slug", [...slugs.values()]).abortSignal(signal);
-  const authorize = zoomAuth(env, send);
-  if (error || data?.length !== 3 || !authorize) throw Error("Missing webinar configuration");
-  const options = await authorize(signal);
+async function zoomWindows(webinars: Snapshot["webinars"], env: Env, send: typeof fetch, signal: AbortSignal) {
+  const options = await zoomAuth(env, send)?.(signal);
   if (!options) throw Error("Zoom authentication failed");
-  const windows = new Map<string, Window>();
-  for (const { slug, zoom_webinar_id: id } of data) {
+  const windows = new Map<string, { occurrence: string; minutes: number }>();
+  for (const slug of new Set(Object.values(names).map(n => n.slug))) {
+    const id = webinars[slug];
     if (!/^\d+$/.test(id)) throw Error("Invalid webinar ID");
-    const response = await send("https://api.zoom.us/v2/webinars/" + id, options);
+    const response = await send("https://api.zoom.us/v2/webinars/" + id, { ...options, method: "GET" });
     if (!response.ok) throw Error("Cannot read webinar");
     const webinar = await response.json();
     if (String(webinar.id) !== id || !Array.isArray(webinar.occurrences)) throw Error("Incomplete webinar");
     for (const item of webinar.occurrences) {
       if (item.status === "deleted") continue;
-      const key = [slug, id, item.occurrence_id].join("/");
       const start = Date.parse(item.start_time);
-      const duration = item.duration ?? webinar.duration;
-      if (!Number.isFinite(start) || !Number.isInteger(duration) || duration <= 0 || windows.has(key)) {
-        throw Error("Ambiguous Zoom window");
-      }
-      windows.set(key, { start, end: start + duration * 60_000 });
+      const key = slug + "/" + start;
+      const minutes = item.duration ?? webinar.duration;
+      if (!Number.isFinite(start) || !/^\d+$/.test(item.occurrence_id) || !Number.isInteger(minutes) ||
+          minutes <= 0 || windows.has(key)) throw Error("Ambiguous Zoom window");
+      windows.set(key, { occurrence: String(item.occurrence_id), minutes });
     }
   }
   return windows;
 }
 
-function prepare(rows: Row[], settings: Row[], windows: Map<string, Window>, now: number) {
-  const funnels = settings.map(row => {
-    const slug = slugs.get(row.funnel);
-    const pitch = row.pitch_offset_min || "65";
-    if (!slug || !/^\d{1,3}$/.test(pitch) || Number(pitch) > 120) throw Error("Invalid funnel");
-    return { ...row, slug, pitch_offset_min: Number(pitch) };
-  });
-  if (funnels.length !== 3 || new Set(funnels.map(f => f.slug)).size !== 3) throw Error("Incomplete funnels");
-  const skipped: number[] = [], drift: number[] = [];
-  const keys = new Set<string>(), dates = new Set<string>();
-  const sessions: Row[] = [];
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(now);
-  for (const [i, row] of rows.entries()) {
-    if (!row.date) { skipped.push(i + 2); continue; }
-    if (!/^\d{4}-\d\d-\d\d$/.test(row.date)) throw Error("Invalid date");
-    // Ignore historical rows before checking their other cells or claiming duplicate keys.
-    const rollover = row.date === "2028-01-01" && row.status === "Moved";
-    if (row.date < today || (!row.date.startsWith("2027-") && !rollover)) continue;
-    const slug = slugs.get(row.funnel);
-    if (!slug) { skipped.push(i + 2); continue; }
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(row.start_et)) throw Error("Invalid time");
-    const [year, month, day] = row.date.split("-").map(Number);
-    const [hour, minute] = row.start_et.split(":").map(Number);
-    const advertised = zoned(year, month, day, hour, minute, zone);
-    if (+advertised <= now) continue;
-    if (!["On", "Moved", "Vacation"].includes(row.status) ||
-        !(slug === "challenge" ? ["d1", "d2"].includes(row.session) : !row.session)) throw Error("Invalid session");
-    const local = partsInTz(advertised, zone);
-    if (local.month !== month || local.day !== day || local.hour !== hour || local.minute !== minute) throw Error("Invalid ET date");
-    const key = [slug, row.zoom_webinar_id, row.zoom_occurrence_id].join("/");
-    const date = slug + "/" + row.date;
-    if (keys.has(key) || dates.has(date)) throw Error("Duplicate date or occurrence");
-    keys.add(key);
-    dates.add(date);
-    const zoom = windows.get(key);
-    if (!zoom) throw Error("Missing Zoom occurrence");
-    const minutes = (zoom.end - zoom.start) / 60_000;
-    const durationOK = slug !== "challenge" || minutes === (row.session === "d2" ? 90 : 120);
-    const match = zoom.start === +advertised && durationOK;
-    if (!match || row.zoom_check !== "OK") drift.push(i + 2);
-    sessions.push({ ...row, slug, day: advertised.toLocaleDateString("en-US", { timeZone: zone, weekday: "long" }),
-      zoom_starts_at: new Date(zoom.start).toISOString(), zoom_ends_at: new Date(zoom.end).toISOString(),
-      zoom_check: match ? "OK" : "Zoom says " + new Date(zoom.start).toLocaleString("en-US", { timeZone: zone }) + " ET" + (durationOK ? "" : ", " + minutes + " min") });
+function prepare(sheet: Awaited<ReturnType<typeof readSheet>>, state: Snapshot,
+  windows: Awaited<ReturnType<typeof zoomWindows>>, calendar: Awaited<ReturnType<typeof liveCalendar>>) {
+  const sessions = new Map(state.sessions.map(row => [row.slug + "/" + row.date, row]));
+  const held: string[] = [], blocked: string[] = [];
+  const unsafe = new Set<string>();
+  const missing = new Set<string>();
+  const updates = [];
+  const diff: string[] = [];
+  for (const [key, night] of sheet.nights) {
+    const { slug, session } = names[night.title];
+    const row = sessions.get(key);
+    const zoom = windows.get(slug + "/" + night.start);
+    const label = night.title + " " + night.date;
+    // Vacation placeholders often have no occurrence or DB row. They cannot open a date.
+    if (!row && night.status === "Vacation") continue;
+    let problem;
+    if (!zoom) problem = "no Zoom occurrence";
+    else if (!row || row.session !== session || Date.parse(row.start) !== night.start || zoom.occurrence !== row.occurrence) {
+      problem = "no matching Classroom occurrence";
+    } else if (slug === "challenge" && zoom.minutes !== (session === "d2" ? 90 : 120)) problem = "wrong Zoom duration";
+    if (problem) {
+      held.push(problem + " for " + label);
+      unsafe.add(key);
+      missing.add(slug);
+    }
   }
-  return { sessions, funnels, skipped, drift };
+  for (const [key, row] of sessions) {
+    const night = sheet.nights.get(key);
+    // An unmatched replacement must never close the original date.
+    if (unsafe.has(key) || (!night && missing.has(row.slug))) continue;
+    const status = night?.status ?? "Vacation";
+    if (row.status !== status) {
+      diff.push(key + " " + row.status + " → " + status);
+      if (status === "Vacation" && row.occupied) blocked.push("registrants on " + key);
+    }
+    const calendar_id = calendar.plan(key, night && status !== "Vacation" ? night : null);
+    if (status !== row.status || calendar_id !== row.calendar_id) {
+      updates.push({ slug: row.slug, date: row.date, occurrence: row.occurrence, previous: row.status,
+        previous_id: row.calendar_id, status, calendar_id });
+    }
+  }
+  const days = [];
+  const off = new Set(state.days);
+  for (const [date, closed] of sheet.days) {
+    if (off.has(date) === closed) continue;
+    diff.push("AILG-R " + date + (closed ? " On → Off" : " Off → On"));
+    if (closed && state.recorded_seats.includes(date)) blocked.push("registrants on " + date);
+    days.push({ date, closed });
+  }
+  if (diff.length > 5) blocked.push("more than 5 schedule changes");
+  return { updates, days, diff, held, blocked };
 }
 
-// One claim per incident across cron instances. A failed post can be retried.
-async function alert(db: SupabaseClient, issue: string, note: string | null) {
+async function alert(db: SupabaseClient, note: string | null) {
   const table = () => db.from("live_directory_alerts");
+  const issue = "sync";
   if (!note) return table().delete().eq("issue", issue);
   const claim = await table().upsert({ issue }, { ignoreDuplicates: true, onConflict: "issue" }).select("issue");
-  if (claim.error || !claim.data.length) return;
-  const sent = await postNotice(INTEL_CHANNEL, { kind: "alert", headline: "Check Funnel Directory", note: note.slice(0, 390) });
+  if (!claim.error && !claim.data.length) return;
+  const sent = await postNotice(INTEL_CHANNEL, { kind: "alert", headline: "Check Funnel Calendar", note: note.slice(0, 390) });
   if (!sent.ok) await table().delete().eq("issue", issue);
 }
 
-export async function syncDirectory(db: SupabaseClient, env: Env = process.env, send = fetch, now = Date.now()) {
-  const signal = AbortSignal.timeout(35_000);
-  let stage = "Sheets";
+export async function syncDirectory(db: SupabaseClient, env: Env = process.env, send = fetch, now = Date.now(), dry = false) {
+  const signal = AbortSignal.timeout(43_000);
+  const run = randomUUID();
+  let locked = false;
+  let stage = "configuration", seen = 0;
+  const report = (ok: boolean, changed: number, held: string[], diff: string[] = [], calendar: string[] = []) => {
+    console.info("[funnel-calendar]", { dry, stage, seen, changed, held: held.length, calendar: calendar.length });
+    return { ok, dry, stage, seen, changed, held, diff, calendar };
+  };
+  const { DIRECTORY_SHEET_ID: id, LIVE_CALENDAR_ID: target } = env;
+  if (!id || !target || !env.DIRECTORY_REFRESH_TOKEN || !env.DIRECTORY_CLIENT_ID || !env.DIRECTORY_CLIENT_SECRET) {
+    return report(false, 0, ["not configured"]);
+  }
   try {
-    const sheet = await readSheet(env, send, signal);
-    stage = "Zoom";
-    const windows = await zoomWindows(db, env, send, signal);
-    stage = "validation";
-    const { sessions, funnels, skipped, drift } = prepare(sheet.sessions, sheet.funnels, windows, now);
+    stage = "Sheets";
+    const headers = await googleAccess(env, send, signal);
+    const sheet = await readSheet(id, headers, send, signal, now);
+    seen = sheet.seen;
     stage = "database";
-    let updated = 0;
-    const occupied: string[] = [];
-    while (sessions.length) {
-      const result = await db.rpc("sync_live_directory", { p_sessions: sessions, p_funnels: funnels }).abortSignal(signal);
-      if (!result.error) { updated = result.data; break; }
-      // A rejected call rolls back in full. Retry only after removing the exact
-      // occupied Vacation row. Any other error leaves the last good cache intact.
-      const { code, details } = result.error;
-      const index = sessions.findIndex(s => s.status === "Vacation" && s.zoom_webinar_id + "/" + s.zoom_occurrence_id === details);
-      if (code !== "P5401" || index < 0) throw Error("Directory transaction failed");
-      const [blocked] = sessions.splice(index, 1);
-      occupied.push(blocked.slug + " " + blocked.date);
+    if (!dry) {
+      const lock = await db.rpc("claim_funnel_sync", { p_run: run }).abortSignal(signal);
+      if (lock.error) throw Error();
+      if (!lock.data) return report(false, 0, ["sync in progress"]);
+      locked = true;
     }
-    await alert(db, "sync", null);
-    await alert(db, "vacation", occupied.length
-      ? "Vacation rejected for sessions with registrants. Resolve seats first. " + occupied.join(", ") : null);
-    await alert(db, "rows", skipped.length || drift.length
-      ? `Skipped rows ${skipped.join(", ") || "none"}. Zoom mismatch rows ${drift.join(", ") || "none"}. Check the dates and IDs.` : null);
-    return { ok: true, updated, skipped, drift, ...(occupied.length ? { occupied } : {}) };
+    const snapshot = await db.rpc("funnel_snapshot", {}, { get: true }).abortSignal(signal);
+    if (snapshot.error || !snapshot.data?.sessions?.length) throw Error();
+    const state: Snapshot = snapshot.data;
+    stage = "Zoom";
+    const windows = await zoomWindows(state.webinars, env, send, signal);
+    stage = "Calendar";
+    const calendar = await liveCalendar(target, headers, send, signal);
+    stage = "validation";
+    const { updates, days, diff, held, blocked } = prepare(sheet, state, windows, calendar);
+    const actions = calendar.changes.map(c => c.action + " " + c.key);
+    const issues = [...blocked, ...held];
+    if (!dry && !blocked.length && (updates.length || days.length || actions.length)) {
+      stage = "Calendar";
+      await calendar.apply(async () => {
+        stage = "database";
+        const result = await db.rpc("sync_live_directory", { p_run: run, p_changes: updates, p_days: days }).abortSignal(signal);
+        if (result.error) throw Error();
+      });
+    }
+    if (!dry) await alert(db, issues.join(", ") || null);
+    stage = blocked.length ? "blocked" : "complete";
+    return report(!issues.length, dry || blocked.length ? 0 : diff.length, issues, diff, actions);
   } catch {
-    await alert(db, "sync", `Sync failed at ${stage}. The classroom retains the last good schedule.`);
-    return { ok: false, stage };
+    const note = "Sync failed at " + stage + ". Check the schedule and Live Events calendar.";
+    if (!dry) await alert(db, note);
+    return report(false, 0, [note]);
+  } finally {
+    if (locked) await db.from("funnel_sync_lock").delete().eq("run", run);
   }
 }

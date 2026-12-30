@@ -472,3 +472,9 @@ sql -c "update live_sessions set session=null,directory=null where event_id=(sel
 apply_migration 083_challenge_labels.sql
 sql -f supabase/tests/083_challenge_labels.sql
 [[ $(session_windows) == "$before_083_windows" ]]
+
+apply_migration 084_funnel_calendar.sql
+sql -f supabase/tests/084_funnel_calendar.sql
+sql -1 -f supabase/migrations/084_funnel_calendar.rollback.sql
+apply_migration 084_funnel_calendar.sql
+sql -f supabase/tests/084_funnel_calendar.sql

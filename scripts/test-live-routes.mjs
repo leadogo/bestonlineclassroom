@@ -328,7 +328,10 @@ async function testRoutes() {
     await call("webhooks/recall", { event: "participant_events.chat_message" }, 503);
     assert.equal(JSON.parse(await call("cron/kaitlyn-zoom")).checked, 0);
     await call("cron/live-directory", null, 503);
-    assert.deepEqual(requests, ["live_sessions", "live_directory_alerts"]);
+    await call("cron/live-directory?now=1", {}, 401, false);
+    await call("cron/live-directory", {}, 400);
+    await call("cron/live-directory?now=1&dry=1", {}, 503);
+    assert.deepEqual(requests, ["live_sessions"]);
     {
       const challengeSignup = { ...signup, event: "challenge", registration_id: challengeRid };
       const challengeNext = "live/next?event=challenge";

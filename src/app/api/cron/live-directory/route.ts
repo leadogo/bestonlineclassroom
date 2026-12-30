@@ -8,6 +8,15 @@ export async function GET(request: Request) {
   if (!bearerOk(request.headers.get("authorization"), process.env.CRON_SECRET ?? "")) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const result = await syncDirectory(db());
+  const query = new URL(request.url).searchParams;
+  if (request.method === "POST" && query.get("now") !== "1") {
+    return Response.json({ error: "Expected now=1" }, { status: 400 });
+  }
+  if (query.has("dry") && query.get("dry") !== "1") {
+    return Response.json({ error: "Expected dry=1" }, { status: 400 });
+  }
+  const result = await syncDirectory(db(), process.env, fetch, Date.now(), query.has("dry"));
   return Response.json(result, { status: result.ok ? 200 : 503 });
 }
+
+export const POST = GET;
