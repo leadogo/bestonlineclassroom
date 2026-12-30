@@ -46,12 +46,12 @@ function prepare(sheet: Awaited<ReturnType<typeof readSheet>>, state: Snapshot,
   const updates = [];
   const diff: string[] = [];
   for (const [key, night] of sheet.nights) {
+    // Closures only need the occupancy guard below, even if Zoom removed the occurrence.
+    if (night.status === "Vacation") continue;
     const { slug, session } = names[night.title];
     const row = sessions.get(key);
     const zoom = windows.get(slug + "/" + night.start);
     const label = night.title + " " + night.date;
-    // Vacation placeholders often have no occurrence or DB row. They cannot open a date.
-    if (!row && night.status === "Vacation") continue;
     let problem;
     if (!zoom) problem = "no Zoom occurrence";
     else if (!row || row.session !== session || Date.parse(row.start) !== night.start || zoom.occurrence !== row.occurrence) {
@@ -86,7 +86,7 @@ function prepare(sheet: Awaited<ReturnType<typeof readSheet>>, state: Snapshot,
     if (closed && state.recorded_seats.includes(date)) blocked.push("registrants on " + date);
     days.push({ date, closed });
   }
-  if (diff.length + held.length > 5) blocked.push("more than 5 schedule changes");
+  if (diff.length > 5) blocked.push("more than 5 schedule changes");
   return { updates, days, diff, held, blocked };
 }
 

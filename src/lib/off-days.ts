@@ -7,7 +7,7 @@ export const offDays = cache(async (): Promise<readonly string[]> => {
   try {
     const { data, error } = await db().from("ailgr_off_days").select("date").order("date")
       .abortSignal(AbortSignal.timeout(1500));
-    if (!error && data?.length && data.every(row => /^\d{4}-\d\d-\d\d$/.test(row.date))) {
+    if (!error && data && data.every(row => /^\d{4}-\d\d-\d\d$/.test(row.date))) {
       return data.map(row => row.date);
     }
   } catch {

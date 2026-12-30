@@ -258,3 +258,67 @@ test("a manual event in Live Events stays untouched, a concurrent run cannot ins
   assert.equal(f.entries.get(manual.id), manual);
   assert.equal(f.entries.size, 114);
 });
+
+test("sheet text dates and annotated statuses normalize without relaxing date or status validation", async t => {
+  const { f, run } = fixture(t);
+  f.live[1][0] = "Tue, Jan 5, 2027";
+  f.live[1][5] = "on (confirmed)";
+  f.live[2][0] = "Jan 19, 2027";
+  f.daily[1][0] = "Dec 24, 2027";
+  const skipped = f.live.find(row => row[0] === "2027-03-03")!;
+  skipped[5] = "Skipped (day after Hawaii; promo would run on vacation)";
+  assert.equal((await run()).ok, true);
+  assert.equal(f.state.sessions.find(s => s.date === "2027-03-03")?.status, "Vacation");
+  assert.deepEqual(f.state.days, ["2027-12-24", "2027-12-25"]);
+  skipped[5] = "Skippped";
+  assert.equal((await run()).stage, "Sheets");
+  skipped[5] = "Onward";
+  assert.equal((await run()).stage, "Sheets");
+  skipped[5] = "On";
+  skipped[0] = "Feb 29, 2027";
+  assert.equal((await run()).stage, "Sheets");
+});
+
+test("Vacation and Skipped close without a Zoom match, but an occupied closure still blocks everything", async t => {
+  const { f, run } = fixture(t);
+  await run();
+  f.zoom.splice(0, 2);
+  f.live[1][5] = "Vacation";
+  f.live[2][5] = "SKIPPED (away)";
+  f.state.sessions[0].occupied = true;
+  assert.equal((await run()).stage, "blocked");
+  assert.equal(f.entries.size, 114);
+  f.state.sessions[0].occupied = false;
+  const result = await run();
+  assert.deepEqual(result.held, []);
+  assert.equal(result.changed, 2);
+  assert.equal(f.entries.size, 112);
+  assert.ok(f.state.sessions.slice(0, 2).every(s => s.status === "Vacation"));
+});
+
+test("unmatched nights do not consume the five-change allowance", async t => {
+  const { f, run } = fixture(t);
+  for (const row of f.live.slice(1, 4)) row[5] = "Vacation";
+  f.live.push(["2027-04-14", "", "AILG Live", "", "", "On"]);
+  const result = await run();
+  assert.deepEqual(result.held, ["no Zoom occurrence for AILG Live 2027-04-14"]);
+  assert.equal(result.changed, 5);
+  assert.deepEqual(f.state.days, ["2027-12-24", "2027-12-25"]);
+});
+
+test("cleared cells inside either tab abort before changes, trailing blank rows are harmless", async t => {
+  const { f, run } = fixture(t);
+  const original = f.live[2];
+  f.live[2] = [];
+  assert.equal((await run()).stage, "Sheets");
+  f.live[2] = original;
+  const daily = f.daily[2];
+  f.daily[2] = [" ", ""];
+  assert.equal((await run()).stage, "Sheets");
+  assert.equal(f.entries.size, 0);
+  assert.equal(f.state.sessions[1].status, "On");
+  assert.deepEqual(f.state.days, []);
+  f.daily[2] = daily;
+  f.live.push([], [" "]);
+  assert.equal((await run()).ok, true);
+});

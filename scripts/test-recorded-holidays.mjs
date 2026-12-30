@@ -57,12 +57,16 @@ test("recorded holiday dates agree across signup, room, playback and the push gu
     method: body ? "POST" : "GET", body: JSON.stringify(body),
   });
   t.mock.timers.enable({ apis: ["Date"] });
+  const fallback = ["2026-12-24", "2026-12-25"];
   for (days of [[], null]) {
-    assert.deepEqual(await (await call("/api/ailgr/off-days")).json(), { dates: ["2026-12-24", "2026-12-25"] });
+    const response = await call("/api/ailgr/off-days");
+    assert.match(response.headers.get("cache-control"), /s-maxage=30/);
+    assert.deepEqual(await response.json(), { dates: days ?? fallback });
   }
   const synced = ["2027-12-24", "2027-12-25"];
   for (const [day, date, guard, stored = []] of [
-    ["2026-12-25", "2026-12-26", "blackout"],
+    ["2026-12-25", "2026-12-26", "blackout", fallback],
+    ["2026-12-25", "2026-12-25", "not a push day"],
     ["2026-12-31", "2026-12-31", undefined],
     ["2027-01-01", "2027-01-01", "not a push day"],
     ["2027-12-24", "2027-12-26", "blackout", synced],
@@ -70,7 +74,7 @@ test("recorded holiday dates agree across signup, room, playback and the push gu
     ["2027-12-31", "2027-12-31", "not a push day", synced],
   ]) {
     days = stored;
-    if (days.length) assert.deepEqual(await (await call("/api/ailgr/off-days")).json(), { dates: synced });
+    assert.deepEqual(await (await call("/api/ailgr/off-days")).json(), { dates: stored });
     seat.session_date = "2026-12-22";
     t.mock.timers.setTime(Date.parse(day + "T10:00:00-05:00"));
     const registration = await call("/api/register", { event: event.slug, first_name: "Fixture", email: "fixture@example.invalid" });
@@ -101,7 +105,7 @@ test("recorded holiday dates agree across signup, room, playback and the push gu
       const page = await call(path);
       assert.equal(page.status, 200);
       const html = await page.text();
-      if (holiday && stored.length) assert.match(html, /no training session today.*Sunday, December 26/);
+      if (holiday && stored === synced) assert.match(html, /no training session today.*Sunday, December 26/);
       else if (holiday) assert.match(html, /no training session on Dec 24–25\. Our next training session is Saturday, December 26/);
       else {
         assert.doesNotMatch(html, /off for the holidays|no training session today/);

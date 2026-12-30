@@ -13,10 +13,18 @@ export type Night = { title: Title; date: string; status: Status; start: number 
 export type Env = Record<string, string | undefined>;
 type Cells = (string | number | boolean)[][];
 
+const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
 // UNFORMATTED_VALUE returns real Sheets dates as serial days, independent of locale.
 function dateOf(value: unknown) {
-  const date = typeof value === "number" && Number.isInteger(value)
+  let date = typeof value === "number" && Number.isInteger(value)
     ? new Date((value - 25569) * 86400000).toISOString().slice(0, 10) : String(value).trim();
+  // Parse text as calendar dates without using the server's local timezone.
+  const text = /^(?:(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat),\s+)?([a-z]{3})\s+(\d{1,2}),\s+(202[67])$/i.exec(date);
+  if (text) {
+    const month = months.indexOf(text[1].toLowerCase()) + 1;
+    date = `${text[3]}-${String(month).padStart(2, "0")}-${text[2].padStart(2, "0")}`;
+  }
   if (!/^202[67]-\d\d-\d\d$/.test(date) || new Date(date).toISOString().slice(0, 10) !== date) {
     throw Error("Invalid date");
   }
@@ -27,7 +35,10 @@ function rows(values: Cells, headers: Record<string, number | null>) {
   const start = values.findIndex(row => Object.entries(headers).every(([key, index]) =>
     index == null ? row.includes(key) : row[index] === key));
   if (start < 0) throw Error("Missing header");
-  const rows = values.slice(start + 1).filter(row => row.some(cell => String(cell).trim()));
+  // Keep gaps inside the block. A cleared row must fail date validation, since
+  // dropping it here would turn a blank row into a deliberate removal.
+  const rows = values.slice(start + 1);
+  while (rows.length && rows[rows.length - 1].every(cell => !String(cell).trim())) rows.pop();
   if (!rows.length) throw Error("Empty tab");
   return { header: values[start], rows };
 }
@@ -55,13 +66,14 @@ export function parseSheet(live: Cells, daily: Cells, now: number) {
     const start = +zoned(year, month, day, 19, 0, zone);
     if (start <= now) continue;
     const title = String(row[2]).trim() as Title;
-    const status = String(row[5]).trim();
-    if (year !== 2027 || !Object.hasOwn(names, title) || !["On", "Vacation", "Moved", "Skipped"].includes(status)) {
+    const word = /^(On|Vacation|Moved|Skipped)\b/i.exec(String(row[5]).trim())?.[1].toLowerCase();
+    if (year !== 2027 || !Object.hasOwn(names, title) || !word) {
       throw Error("Invalid live event");
     }
     const key = names[title].slug + "/" + date;
     if (nights.has(key)) throw Error("Duplicate live event");
-    nights.set(key, { date, title, start, status: status === "Skipped" ? "Vacation" : status as Status });
+    const status = word === "on" ? "On" : word === "moved" ? "Moved" : "Vacation";
+    nights.set(key, { date, title, start, status });
   }
   if (!nights.size) throw Error("No upcoming live events");
   return { nights, days, seen: events.rows.length + days.size };
