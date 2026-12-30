@@ -84,7 +84,13 @@ export async function joinLive(db: SupabaseClient, code: string, zoom: ZoomClien
   if (!seat) return joinMessage("next", event);
   if (!seat.destination) {
     const result = await tryZoom(db, zoom, seat.seat_id, 5000);
-    if (result !== "ready") return joinMessage("pending", event);
+    if (result === "empty" && zoom && !original.ended) {
+      // Signup's after() callback may hold the lease. Give it one chance to
+      // commit, then read the seat again without another Zoom attempt.
+      await new Promise(resolve => setTimeout(resolve, 500));
+    } else if (result !== "ready") {
+      return joinMessage("pending", event);
+    }
     // Recheck access and read the committed URL, never the provider response.
     seat = original.ended ? await reseat() : await linkSeat(db, code, true);
     if (!seat) return joinMessage("invalid");

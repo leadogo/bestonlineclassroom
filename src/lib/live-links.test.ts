@@ -89,6 +89,37 @@ test("the early join note uses the Eastern session day and 15-minute window acro
     "Your next session is Tuesday, March 16 at 7:00 PM ET. Open this link again from 6:45 PM ET.");
 });
 
+for (const finished of [true, false]) {
+  test(`an empty Zoom claim rechecks the current seat once while signup ${finished ? "finishes" : "is still pending"}`, async t => {
+    const token = "abcdefghjkmn";
+    const target = "https://us06web.zoom.us/w/saved";
+    let destination: string | null = null;
+    let reads = 0, claims = 0, clicks = 0;
+    const db = createClient("https://fixture.invalid", "fixture", { global: { fetch: async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("/live_link")) {
+        assert.deepEqual(JSON.parse(String(init?.body)), { p_token: token, p_zoom: true });
+        reads++;
+        return Response.json([{ seat_id: "new", ends_at: new Date(Date.now() + 60_000).toISOString(), destination }]);
+      }
+      if (path.endsWith("/claim_live_zoom")) {
+        claims++;
+        if (finished) setTimeout(() => { destination = target; }, 50);
+        return Response.json([]);
+      }
+      if (path.endsWith("/kai_claim_live_zoom") || path.endsWith("/challenge_claim_live_zoom")) return Response.json([]);
+      assert.ok(path.endsWith("/link_clicks"));
+      clicks++;
+      return Response.json([]);
+    } } });
+    const zoom = t.mock.fn(async () => null);
+    const response = await joinLive(db, token, zoom);
+    assert.equal(response.status, finished ? 302 : 303);
+    assert.equal(response.headers.get("location"), finished ? target : "https://join.bookmoreshowings.com/?state=pending");
+    assert.deepEqual([reads, claims, zoom.mock.callCount(), clicks], [2, 1, 0, Number(finished)]);
+  });
+}
+
 test("a current pending seat respects the daily Zoom reset and any later provider retry time", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-19T20:00:00Z") });
   const warnings = t.mock.method(console, "warn", () => {});
