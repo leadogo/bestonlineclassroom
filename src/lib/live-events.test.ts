@@ -373,6 +373,24 @@ test("only the three supported live slugs are accepted without configuration", (
   for (const slug of ["ailg-r", "kai-r", "unknown", "constructor", null]) assert.equal(signupEvent(slug), null);
 });
 
+function captureZoom() {
+  const requests: { url: string; body?: unknown }[] = [];
+  const zoom = zoomClient({ ZOOM_ACCOUNT_ID: "test", ZOOM_CLIENT_ID: "test", ZOOM_CLIENT_SECRET: "test" }, async (url, init) => {
+    if (String(url).endsWith("/oauth/token")) return Response.json({ access_token: "test" });
+    if (init?.method !== "POST") {
+      requests.push({ url: String(url) });
+      return Response.json({ registrants: [] });
+    }
+    requests.push({ url: String(url), body: JSON.parse(String(init.body)) });
+    return Response.json({ registrant_id: saved.zoom_registrant_id, join_url: saved.zoom_join_url });
+  })!;
+  return { zoom, requests };
+}
+
+const singleName = { email: claim.email, first_name: claim.first_name };
+const kaiEndpoint = "https://api.zoom.us/v2/webinars/81730470332/registrants";
+const kaiPost = { url: kaiEndpoint + "?occurrence_ids=1799280000000", body: { ...singleName, last_name: "Guest" } };
+
 test("Katherine signup uses its own seat and Zoom occurrence without queuing AILG mail", async t => {
   const parsed = parseRegisterBody({ ...claim, event: "kai-live" });
   assert.ok(parsed.ok);
@@ -383,6 +401,7 @@ test("Katherine signup uses its own seat and Zoom occurrence without queuing AIL
     if (name === "kai_register_live") return Response.json([{ ...seatDetails, seat_id: "kai", seat_token: "abcdefghjkm2", created: true }]);
     if (name === "claim_live_zoom") return Response.json([]);
     if (name === "kai_claim_live_zoom") return Response.json([{ ...claim, id: "kai", webinar: "81730470332", occurrence: "1799280000000" }]);
+    if (name === "reserve_zoom_post") return Response.json(true);
     assert.equal(init?.method, "PATCH");
     return Response.json([{ id: "kai" }]);
   });
@@ -391,18 +410,15 @@ test("Katherine signup uses its own seat and Zoom occurrence without queuing AIL
   t.after(() => { process.env = before; });
   delete process.env.kai_live_enabled;
   process.env.live_confirmation_enabled = "1";
-  const zoom: ZoomClient = async row => {
-    assert.equal(row.webinar, "81730470332");
-    assert.equal(row.occurrence, "1799280000000");
-    return saved;
-  };
+  const { zoom, requests } = captureZoom();
   const tasks: Array<() => Promise<void>> = [];
   const response = await registerLive(db, parsed.input, consent, zoom, undefined, task => tasks.push(task));
   assert.equal((await response.json()).zoom, "pending");
   assert.deepEqual(calls, ["kai_register_live"]);
   assert.equal(tasks.length, 1);
   await tasks[0]();
-  assert.deepEqual(calls, ["kai_register_live", "claim_live_zoom", "kai_claim_live_zoom", "registrants"]);
+  assert.deepEqual(calls, ["kai_register_live", "claim_live_zoom", "kai_claim_live_zoom", "reserve_zoom_post", "registrants"]);
+  assert.deepEqual(requests, [kaiPost]);
 });
 
 test("Challenge prepares both Zoom occurrences and queues no confirmation", async t => {
@@ -422,18 +438,59 @@ test("Challenge prepares both Zoom occurrences and queues no confirmation", asyn
       const id = JSON.parse(String(init?.body)).p_id;
       return Response.json([{ ...claim, id, webinar: "85742914769", occurrence: id === "one" ? "1799712000000" : "1799798400000" }]);
     }
+    if (name === "reserve_zoom_post") return Response.json(true);
     assert.equal(init?.method, "PATCH");
     return Response.json([{ id: "saved" }]);
   });
-  const jobs: string[] = [];
+  const { zoom, requests } = captureZoom();
   const tasks: Array<() => Promise<void>> = [];
-  const response = await registerLive(db, parsed.input, consent, async row => {
-    jobs.push(row.occurrence);
-    return saved;
-  }, undefined, task => tasks.push(task));
+  const response = await registerLive(db, parsed.input, consent, zoom, undefined, task => tasks.push(task));
   assert.equal((await response.json()).zoom, "pending");
-  assert.deepEqual(jobs, []);
+  assert.equal(requests.length, 0);
   assert.equal(tasks.length, 2);
   await Promise.all(tasks.map(task => task()));
-  assert.deepEqual(jobs.sort(), ["1799712000000", "1799798400000"]);
+  assert.deepEqual(requests.sort((a, b) => a.url.localeCompare(b.url)), ["1799712000000", "1799798400000"].map(id => ({
+    url: "https://api.zoom.us/v2/webinars/85742914769/registrants?occurrence_ids=" + id,
+    body: { ...singleName, last_name: "Guest" },
+  })));
+});
+
+for (const caller of ["cron", "join"] as const) {
+  test(`Katherine ${caller} checks for an existing registrant before retrying a single name`, async () => {
+    const { zoom, requests } = captureZoom();
+    let destination: string | null = null;
+    const db = dbWith(async (url, init) => {
+      const name = new URL(String(url)).pathname.split("/").at(-1);
+      if (name === "live_link" || name === "claim_live_zoom") return Response.json([]);
+      if (name === "kai_live_link") return Response.json([{ seat_id: claim.id, ends_at: "2099-01-07T02:00Z", destination }]);
+      if (name === "kai_claim_live_zoom") {
+        assert.deepEqual(JSON.parse(String(init?.body)), { p_id: caller === "cron" ? null : claim.id });
+        return Response.json([{ ...claim, webinar: "81730470332", occurrence: "1799280000000", retry: true }]);
+      }
+      if (name === "reserve_zoom_post") return Response.json(true);
+      if (name === "link_clicks") return Response.json([]);
+      assert.equal(name, "registrants");
+      destination = JSON.parse(String(init?.body)).zoom_join_url;
+      return Response.json([{ id: claim.id }]);
+    });
+    if (caller === "cron") assert.equal(await tryZoom(db, zoom, null), "ready");
+    else assert.equal((await joinLive(db, "abcdefghjkm2", zoom)).headers.get("location"), saved.zoom_join_url);
+    assert.equal(destination, saved.zoom_join_url);
+    assert.deepEqual(requests, [{ url: kaiEndpoint + "?occurrence_id=1799280000000&status=approved&page_size=300" }, kaiPost]);
+  });
+}
+
+test("AILG still omits a missing surname and Katherine keeps a supplied full name", async () => {
+  for (const kai of [false, true]) {
+    const { zoom, requests } = captureZoom();
+    const db = dbWith(async url => {
+      const name = new URL(String(url)).pathname.split("/").at(-1);
+      if (name === "claim_live_zoom") return Response.json(kai ? [] : [claim]);
+      if (name === "kai_claim_live_zoom") return Response.json([{ ...claim, first_name: "Jordan de la Cruz" }]);
+      if (name === "reserve_zoom_post") return Response.json(true);
+      return Response.json([{ id: claim.id }]);
+    });
+    assert.equal(await tryZoom(db, zoom, claim.id), "ready");
+    assert.deepEqual(requests[0].body, kai ? { ...singleName, last_name: "de la Cruz" } : singleName);
+  }
 });
