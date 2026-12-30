@@ -79,17 +79,18 @@ test("edges: the push window is 17:47–17:55 ET; a cap of 0 invites nobody; two
   assert.deepEqual(r.graduate, ["b"]);
 });
 
-test("Thu Dec 24 and Thu Dec 31 2026 are push days that the holiday blackout must skip", () => {
+test("only Dec 24–25 trigger the blackout, and the Mon–Thu push cadence still applies", () => {
   assert.equal(isPushDay("2026-12-24"), true);
   assert.equal(isPushDay("2026-12-31"), true);
   assert.notEqual(groupFor("2026-12-24"), null, "without the blackout skip this Thursday would push");
   assert.notEqual(groupFor("2026-12-31"), null);
   assert.equal(isBlackoutDate("2026-12-24"), true);
-  assert.equal(isBlackoutDate("2026-12-31"), true);
+  assert.equal(isBlackoutDate("2026-12-31"), false);
   assert.equal(isBlackoutDate("2026-12-17"), false, "the Thursday before is a normal push day");
   assert.equal(isPushDay("2026-12-25"), false);
   assert.equal(isBlackoutDate("2026-12-25"), true);
-  assert.equal(isBlackoutDate("2027-01-01"), true);
+  assert.equal(isBlackoutDate("2027-01-01"), false);
+  assert.equal(groupFor("2027-01-01"), null, "Friday has no scheduled push group");
 });
 
 test("a push is judged on clicks and unsubscribes: under 5% clicked or over 2.5% unsubscribed trips; small pushes never", () => {

@@ -34,6 +34,15 @@ test("existing empty-day encores open normally while outreach and forced seek st
   assert.equal(preview.props.cta?.href, `${checkout}&session_start=${preview.props.startsAt}`);
 });
 
+test("kai-r follows the shared recorded holiday dates and stays excluded from outreach", () => {
+  for (const date of ["2026-12-25", "2026-12-31", "2027-01-01"]) {
+    const room = buildRoom(event, { ...reg, session_date: date }, {}, new Date(date + "T19:05:00-05:00"));
+    assert.equal(room.kind, date === "2026-12-25" ? "holiday" : "room");
+    if (room.kind === "room") assert.equal(room.props.state, "live");
+    assert.equal(allowsRecordedOutreach(event), false);
+  }
+});
+
 test("kai-r checkout uses the scheduled start in milliseconds even for a late arrival", () => {
   const sessionStart = Date.parse("2027-01-08T00:00:00Z");
   const incoming = { src: "live", session_start: "99", utm_source: "ad" };

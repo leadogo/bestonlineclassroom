@@ -40,10 +40,18 @@ test("on a blackout Eastern date the room is closed before rejoin, so session_da
   assert.equal(ownNight.kind, "holiday", "a registrant dated Christmas Eve still sees the holiday notice, not the room");
   const preview = buildRoom(event, reg("2026-12-24"), { at: "30", key: "nope" }, mt(2026, 12, 25, 12, 0), { team: true });
   assert.equal(preview.kind, "holiday", "preview does not play the recording on a holiday");
-  const newYear = buildRoom(event, reg("2026-12-30"), {}, mt(2026, 12, 31, 18, 0));
-  assert.equal(newYear.kind, "holiday");
-  if (newYear.kind === "holiday") assert.equal(newYear.next.date, "2027-01-02");
   const after = buildRoom(event, reg("2026-12-24"), {}, mt(2026, 12, 26, 17, 30));
   assert.equal(after.kind, "room", "the next valid night the old link can rejoin");
   if (after.kind === "room") assert.equal(after.rejoinDate, "2026-12-26");
+});
+
+test("personal links rejoin the recorded room on Dec 31 and Jan 1", () => {
+  const eastern = { ...event, timezone: "America/New_York", start_time: "19:00:00" };
+  for (const date of ["2026-12-31", "2027-01-01"]) {
+    const room = buildRoom(eastern, reg("2026-12-30"), {}, new Date(date + "T19:10:00-05:00"));
+    assert.equal(room.kind, "room");
+    assert.equal(room.props.state, "live");
+    assert.equal(room.props.sessionDate, date);
+    assert.equal(room.rejoinDate, date);
+  }
 });
