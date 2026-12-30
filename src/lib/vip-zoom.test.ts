@@ -10,7 +10,7 @@ const person = { zoom_id: null, buyer: "Ana Jones", email: "ana@example.invalid"
 const url = "https://us02web.zoom.us/j/" + room.meeting_id + "?tk=personal";
 const winter = "2027-01-13T01:30:00Z", summer = "2027-03-24T00:30:00Z";
 
-function fixture() {
+function fixture(duration?: number, minutes = 30) {
   const state = { scope: ["meeting:read:meeting:admin","meeting:write:registrant:admin","meeting:update:registrant_status:admin",
     "meeting:read:list_registrants:admin","meeting:read:registrant:admin"].join(" "),
     starts: [winter, summer], settings: { ...vipSeries.settings }, status: "", email: person.email, join: url, writes: [] as string[], bots: 0 };
@@ -29,8 +29,8 @@ function fixture() {
     assert.ok(u.pathname.startsWith(path));
     const part = u.pathname.slice(path.length);
     const record = { id: "person", email: state.email, status: state.status, join_url: state.join };
-    if (!part) return Response.json({ ...vipSeries, settings: state.settings, id: Number(room.meeting_id),
-      occurrences: state.starts.map((start_time,i) => ({ start_time, status: "available", duration: 30, occurrence_id: String(1234+i) })) });
+    if (!part) return Response.json({ ...vipSeries, duration, settings: state.settings, id: Number(room.meeting_id),
+      occurrences: state.starts.map((start_time,i) => ({ start_time, status: "available", duration: minutes, occurrence_id: String(1234+i) })) });
     if (part === "/registrants/person") return Response.json(record);
     if (init?.method === "POST") {
       assert.equal(u.searchParams.get("occurrence_ids"), room.occurrence_id);
@@ -56,6 +56,13 @@ function fixture() {
   };
   return { state, send, api: vipZoom(env,send) };
 }
+
+test("recurring Zoom can omit series duration but the selected occurrence must last 30 minutes", async () => {
+  assert.deepEqual(await fixture().api.occurrence(winter), room);
+  assert.deepEqual(await fixture(30).api.occurrence(winter), room);
+  await assert.rejects(fixture(60).api.occurrence(winter), /Unsafe VIP meeting/);
+  await assert.rejects(fixture(undefined, 60).api.occurrence(winter), /Missing VIP occurrence/);
+});
 
 test("manual, waiting room, one device and exact Eastern Day 2 time across DST", async () => {
   const { api, state } = fixture();
