@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { guard, parseDecision, postsItself, replyKind, SHAPES, systemPrompt, userTurn } from "./kaitlyn.ts";
+import { CATEGORIES, guard, parseDecision, postsItself, replyKind, SHAPES, systemPrompt, userTurn } from "./kaitlyn.ts";
 
 const facts = readFileSync(new URL("../../docs/kaitlyn-kai-r-facts.md", import.meta.url), "utf8");
 const encore = { slug: "kai-r", kaitlyn_facts: facts };
@@ -57,8 +57,41 @@ test("kai-r checks full money tokens against this event's facts, including extra
   assert.equal(parseDecision({ ...price, sure: false }, { event: encore, beforePitch: true }).action, "ask_william");
 });
 
-test("bare numbers in prices and product claims need facts, market counts still come from the directory", () => {
+test("each encore price must match its own billing unit, even in mixed replies", () => {
+  for (const text of [
+    "$1,497 a month", "it's $1,497 for a year", "$249 for 6 months", "$249 one time",
+    "12¢ a minute", "18¢ per call", "$2.50 per minute",
+    "$1,497/mo", "$1,497 per minute", "$1,497 a call", "$1,497 annually",
+    "$249", "18¢", "12¢", "$25", "$2.50", "$25 per call", "$249/mo plus $25 a year",
+    "18¢ a minute and 12¢ a minute", "$54/mo", "54¢ per minute",
+  ]) {
+    assert.equal(guard(text, false, encore), "a price", text);
+    assert.equal(parseDecision({ ...price, text }, { event: encore, beforePitch: true }).action, "ask_william", text);
+    assert.equal(parseDecision({ ...price, text, action: "ghost" }, { event: encore }).text, "", text);
+  }
+  for (const text of [
+    "$1,497", "$1,497 for 6 months, then $249 a month", "$249 per month", "$249 monthly",
+    "18¢ for each minute", "18¢/min", "18¢ per minute", "12¢ a call", "12¢ per answered call",
+    "$25/mo per extra teammate and $2.50 per month for another number",
+  ]) assert.equal(guard(text, true, encore), null, text);
+});
+
+test("encore rejects sales calls at any minute but allows setup and onboarding", () => {
+  for (const text of ["hop on a quick call with the team", "book a spot", "a setup call and a free consult"]) {
+    for (const early of [true, false]) assert.equal(guard(text, early, encore), "a sales call", text);
+  }
+  for (const text of ["book a setup call after checkout", "your onboarding call with the team", "she calls your leads"]) {
+    assert.equal(guard(text, true, encore), null, text);
+  }
+});
+
+test("all non-market categories check figures, except the outline minute itself", () => {
   const result = (text: string, category: string) => parseDecision({ ...price, text, category }, { event: encore }).action;
+  for (const category of [...CATEGORIES, "checkout"]) {
+    if (category !== "market") assert.equal(result("35 languages", category), "ask_william", category);
+  }
+  assert.equal(result("he covers that around minute 35", "other"), "reply");
+  assert.equal(result("he covers 35 languages around minute 35", "other"), "ask_william");
   assert.equal(result("it's 997", "price"), "ask_william");
   assert.equal(result("she speaks 31 languages", "product"), "ask_william");
   assert.equal(result("over 1,500 appointments for more than 360 agents", "product"), "reply");

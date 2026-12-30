@@ -248,43 +248,66 @@ export function marketLine(body: string, markets: MarketCount[]): string | null 
   return "directory has no market by that name (none there yet)";
 }
 
-// Match complete amounts including the unit. Counts, durations and the bonus limit
-// never authorize prices. Keep unrecognized amounts for the shared reject check.
+// Keep each amount paired with its own rate. The six-month price and the two
+// worked example totals can stand alone, but cannot become recurring rates.
 const MONEY = /\$\d+(?:,\d{3})*(?:\.\d+)?(?![\w]|[.,]\d)|(?<![\d.,])\d+(?:\.\d+)?¢/g;
 const NUMBER = /\d+(?:,\d{3})*(?:\.\d+)?/g;
+const PRICE_WITH_UNIT = new RegExp(
+  `(${MONEY.source})` +
+  String.raw`(?:\s*(?:\/\s*|(?:(?:for|covers?)\s+)?(?:(?:a|an|per|each|every|the|one|1)\s+)?)` +
+  String.raw`(mo(?:nth(?:ly)?)?|min(?:ute)?|(?:answered\s+)?call|yr|year(?:ly)?|annually|week(?:ly)?|day|daily)\b)?`,
+  "gi",
+);
+
 function withoutFactPrices(text: string, facts: string | null) {
   const allowed = new Set(facts?.match(MONEY));
-  return text.replace(MONEY, amount => allowed.has(amount) ? "" : amount);
+  return text.replace(PRICE_WITH_UNIT, (match, amount: string, unit = "") => {
+    if (!allowed.has(amount)) return match;
+    switch (amount) {
+      case "$249":
+      case "$25":
+      case "$2.50":
+        return /^mo/i.test(unit) ? "" : match;
+      case "18¢":
+        return /^min/i.test(unit) ? "" : match;
+      case "12¢":
+        return /call$/i.test(unit) ? "" : match;
+      default:
+        return unit ? match : "";
+    }
+  });
 }
 
-// For prices and product claims, also catch bare figures ("it's 997").
-// Market counts and chapter minutes have their own sources.
+// Only the outline reference itself is exempt. Check other figures on the same line.
 function unsupportedFigure(text: string, facts: string | null) {
   const claims = (facts ?? "").replace(MONEY, "").replace(/Never say [^.]+/gi, "");
   const allowed = new Set(claims.match(NUMBER));
-  return text.match(NUMBER)?.some(n => !allowed.has(n));
+  const remaining = text.replace(/\baround minute \d+\b(?![.,]\d)/gi, "");
+  return remaining.match(NUMBER)?.some(n => !allowed.has(n));
 }
+
+// The call as a thing to book ("a quick call", "the free 15-minute call", "our call", "call with the team", "book a spot", "consult"); "she calls the leads" and "call them yourself" are not booking talk (review of Oct 22).
+const SALES_CALL = /\b(?:a|an|the|your|our|this|that|free|quick|strategy|discovery|intro|onboarding|setup)\s+(?:[\w-]+\s+){0,3}call\b|\bcall with\b|\bbook(?:ing|ed)?\b[^.!?]{0,40}\bcall\b|\bconsult(?:ation)?\b|\bbook(?:ing)?\s+(?:a |the |your )?(?:spot|time|slot)\b/i;
 
 /** What a reply may never contain, whatever the model wrote; the reply becomes ask_william with the draft kept. `beforePitch`: nobody is sent to the call before booking opens (SPEC-friday-unattended.md, C). */
 export function guard(text: string, beforePitch = false, event?: Offer, category?: Category): string | null {
   const checkout = event?.slug === KAI_R;
-  if (checkout) {
-    beforePitch = false;
-    // Setup is booked after purchase. Sales calls and consults are never the checkout path.
-    if (/\bconsult(?:ation)?\b|\b(?:book|schedule|jump on|set up)\b[^.!?]{0,40}\bcall\b|\b(?:pricing|price|cost)\b[^.!?]{0,40}\bon (?:the|a) call\b/i.test(text)
-      && !/\b(?:setup|onboarding) call\b/i.test(text)) return "a sales call";
-  }
-  // The call as a thing to book ("a quick call", "the free 15-minute call", "our call", "call with the team", "book a spot", "consult"); "she calls the leads" and "call them yourself" are not booking talk (review of Oct 22).
+  const hold = beforePitch && !checkout;
   // The offer by name, the bonus, the pitch (William, Oct 28: "the offer comes up near the end of the class" went to Rick); the neutral "later" lines never name them.
-  if (beforePitch && /\b(?:the|an|our|this|that|his|special|exclusive)\s+offer\b|\boffers?\s+(?:comes?|is|are|goes)\b|\bbonus(?:es)?\b|\bpitch\b/i.test(text)) return "offer talk before the pitch";
-  if (beforePitch && /\b(?:a|an|the|your|our|this|that|free|quick|strategy|discovery|intro|onboarding|setup)\s+(?:[\w-]+\s+){0,3}call\b|\bcall with\b|\bbook(?:ing|ed)?\b[^.!?]{0,40}\bcall\b|\bconsult(?:ation)?\b|\bbook(?:ing)?\s+(?:a |the |your )?(?:spot|time|slot)\b/i.test(text)) return "call talk before the pitch";
+  if (hold && /\b(?:the|an|our|this|that|his|special|exclusive)\s+offer\b|\boffers?\s+(?:comes?|is|are|goes)\b|\bbonus(?:es)?\b|\bpitch\b/i.test(text)) return "offer talk before the pitch";
+  if (hold && SALES_CALL.test(text)) return "call talk before the pitch";
   // The two AILG exceptions never extend the encore allowlist.
   const t = checkout ? withoutFactPrices(text, event.kaitlyn_facts)
     : text.replace(/\$249\s?(?:a month|\/\s?mo(?:nth)?|per month|monthly)/gi, "").replace(/\$10 a day/gi, "");
   // A figure with "a month" is a price; "one to four a month" (how often William presents) is not.
   if (/[$¢]|\b\d+\s?(?:cents?|usd|cad|dollars?|bucks)\b|\b\d[\d,.]*k?\s?(?:(?:\/|per|a)\s?mo(?:nth)?|monthly)\b/i.test(t)) return "a price";
   if (checkout && /\p{Sc}|\b\d[\d,.]*k?\s*(?:\/|per |a |an )\s*(?:min(?:ute)?|call|day|year|week)\b|\b(?:costs?|price|pay|only)\s+(?:is )?\d+\b/iu.test(t)) return "a price";
-  if (checkout && (category === "price" || category === "product" || category === "checkout") && unsupportedFigure(t, event.kaitlyn_facts)) return "an unapproved figure";
+  if (checkout) {
+    // Remove only the permitted call phrase, so a separate sales invitation still trips the guard.
+    const sales = t.replace(/\b(?:setup|onboarding)\s+call\b/gi, "");
+    if (SALES_CALL.test(sales) || /\b(?:schedule|jump on|set up)\b[^.!?]{0,40}\bcall\b/i.test(sales)) return "a sales call";
+    if (category !== "market" && unsupportedFigure(t, event.kaitlyn_facts)) return "an unapproved figure";
+  }
   // Promising a guarantee is out; saying there is none (William's approved answer) is fine.
   const claim = checkout ? t.replace(/\bno money[ -]back guarantee\b/gi, "") : t;
   if (/\bguarantee/i.test(claim.replace(/\b(?:no|not a|don'?t|doesn'?t|can'?t|never|without a?|any company that offers a?|offers one|zero) guarantees?\b/gi, "").replace(/\bno guarantee\b/gi, ""))) return "a guarantee";
