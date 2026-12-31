@@ -66,7 +66,7 @@ async function report(db: SupabaseClient, session_key: string, slot: Slot) {
   if (error) throw error;
 
   const failure = await checkCheckout();
-  const posted = await postNotice(sales, checkoutNotice(slot, failure));
+  const posted = await postNotice(sales, checkoutNotice(slot, failure), { persona: "katherine" });
   const result = await db.from("katherine_checkout_checks")
     .update({ failure, posted_at: posted.ok ? new Date().toISOString() : null }).match(key);
   if (result.error || !posted.ok) throw Error("Check delivery needs review");

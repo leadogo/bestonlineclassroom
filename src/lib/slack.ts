@@ -1,5 +1,5 @@
 // Every post reaches Slack through bms-dashboard's persona bridge (POST /api/internal/persona-post, Bearer
-// LARRY_BRIDGE_SECRET), as Brandon. Since Oct 26 2026 (SPEC-slack-notifications in leadogo-app) a post is sent as SLOTS
+// LARRY_BRIDGE_SECRET), as Brandon by default. Since Oct 26 2026 (SPEC-slack-notifications in leadogo-app) a post is sent as SLOTS
 // (`notice`: kind · headline · ask · numbers · note · detail) and the bridge renders them on the one schema every repo
 // shares; `text` stays only for the chat relay, which reads as a transcript. Best-effort: never throws, never blocks a
 // viewer. `renderNotice` / `noticeIssues` mirror the bridge's renderer and lint for dry runs and the tests.
@@ -71,7 +71,7 @@ export function slackConfigured(): boolean {
   return Boolean(base && secret && CHAT_CHANNEL);
 }
 
-type PostOptions = { threadTs?: string | null; ts?: string | null; fetch?: typeof fetch };
+type PostOptions = { persona?: "katherine"; threadTs?: string | null; ts?: string | null; fetch?: typeof fetch };
 export type PostResult = { ok: boolean; ts?: string; error?: string };
 
 /** The chat relay's transcript line, posted as is (the one post that is deliberately not a notice). */
@@ -93,7 +93,7 @@ async function send(channel: string, body: { text: string } | { notice: Notice }
     const res = await (opts.fetch ?? fetch)(`${base.replace(/\/$/, "")}/api/internal/persona-post`, {
       method: "POST",
       headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
-      body: JSON.stringify({ persona, channel, ...body, strict: true, ...(opts.threadTs ? { thread_ts: opts.threadTs } : {}), ...(opts.ts ? { ts: opts.ts } : {}) }),
+      body: JSON.stringify({ persona: opts.persona ?? persona, channel, ...body, strict: true, ...(opts.threadTs ? { thread_ts: opts.threadTs } : {}), ...(opts.ts ? { ts: opts.ts } : {}) }),
       signal: AbortSignal.timeout(8000),
     });
     const j = (await res.json().catch(() => null)) as { ok?: boolean; ts?: string; error?: string } | null;

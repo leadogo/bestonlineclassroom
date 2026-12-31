@@ -13,7 +13,7 @@ const at = (minutes: number) => start - minutes * minute;
 function fixture(t: TestContext) {
   Object.assign(process.env, { REGISTER_SECRET: "register", BMS_OPS_URL: "https://bridge.invalid", LARRY_BRIDGE_SECRET: "mock" });
   const claims = new Set<string>();
-  const posts: { channel: string; notice: Notice }[] = [];
+  const posts: { channel: string; persona: string; strict: boolean; notice: Notice }[] = [];
   const requests: string[] = [];
   const f = { location: target, buy: 307, page: 200, plan: 200, onSale: true, delivered: true };
   const db = createClient("https://db.invalid", "fake", { global: { fetch: async (url, init) => {
@@ -74,6 +74,8 @@ test("only On kai-live checks at T-60 and T-5, once per session and slot across 
   ]);
   for (const p of posts) {
     assert.equal(p.channel, "C06GMSENYRY");
+    assert.equal(p.persona, "katherine");
+    assert.equal(p.strict, true);
     assert.equal(renderNotice(p.notice).split("\n").length, 1);
   }
 });
@@ -93,6 +95,8 @@ test("failed page and paused plan both alert Main. TEST runs once independently 
   ]);
   for (const p of posts) {
     assert.equal(p.channel, "C06GMSENYRY");
+    assert.equal(p.persona, "katherine");
+    assert.equal(p.strict, true);
     assert.equal(p.notice.note, "Main: point katherine_buy_target at the backup link.");
     assert.deepEqual(noticeIssues(p.notice), []);
   }
