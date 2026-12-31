@@ -30,7 +30,7 @@ function fixture() {
   const registered = "4";
   const contacts = seats.map(() => new Set([registered]));
   const state = {
-    session, event, seats, contacts,
+    session, event, seats, contacts, createdTags: [] as string[], failedTagSearch: "",
     snapshot: null as null | { review: ReturnType<typeof attendanceReview> & { release?: { by: string; at: string; manual: boolean; offer: string } }; notified_at: string | null },
     presses: [] as string[], failPress: false, releases: 0, tagIds: new Map<string, string>(), liveReads: 0, reports: 0, acWrites: 0, acReads: 0,
     vacation: false, empty: false, failSecond: false, rejoin: false, room: false, failRemoval: false, forbidden: false,
@@ -134,8 +134,18 @@ function fixture() {
     if (url.host === "ac.invalid") {
       if (!init?.method || init.method === "GET") state.acReads++;
       if (path === "/api/3/contacts") return json({ contacts: [{ id: q.get("email")![0] }] });
+      if (path === "/api/3/tags" && init?.method === "POST") {
+        const { tag, tagType } = JSON.parse(String(init.body)).tag;
+        assert.equal(tagType, "contact");
+        state.acWrites++;
+        state.createdTags.push(tag);
+        const id = String(300 + state.createdTags.length);
+        state.tagIds.set(tag, id);
+        return json({ tag: { id, tag } });
+      }
       if (path === "/api/3/tags" && state.tagIds.size) {
         const tag = q.get("search")!;
+        if (state.failedTagSearch === tag) return new Response(null, { status: 503 });
         const id = state.tagIds.get(tag);
         return json({ tags: id ? [{ tag, id }] : [] });
       }
@@ -491,17 +501,26 @@ test("Katherine pushes reviewed KAIL outcomes and dated history with an empty ev
   assert.deepEqual(plan.map(p => "live" in p && p.live.history), expected);
   assert.ok(plan.every(p => "live" in p && p.live.names.registered === "kail_registered"));
   f.tagIds.set("kail_registered", "4");
-  for (const tag of new Set(expected.flat())) f.tagIds.set(tag, String(f.tagIds.size + 100));
+  f.tagIds.set("kail_attended", "515");
+  f.tagIds.set("kail_leftearly", "519");
+  f.tagIds.set("kail_stayed", "521");
 
   process.env.live_outcomes_enabled = "0";
   assert.equal((await pushOutcomeTags()).sent, 0);
   assert.equal(f.acReads + f.acWrites, 0);
   process.env.live_outcomes_enabled = "1";
+  f.failedTagSearch = "kail_2027-01-06_noshow";
+  assert.equal((await pushOutcomeTags()).failed, 1);
+  assert.deepEqual(f.createdTags, ["kail_2027-01-06_leftearly", "kail_2027-01-06_attended", "kail_2027-01-06_stayed"]);
+  f.failedTagSearch = "";
+  assert.equal((await pushOutcomeTags()).failed, 1); // missing rolling tag stays owed
   f.tagIds.set("kail_noshow", "447");
   assert.equal((await pushOutcomeTags()).failed, 1);
   assert.deepEqual([...f.contacts[2]], ["4"]);
-  f.tagIds.set("kail_noshow", "200");
+  f.tagIds.set("kail_noshow", "517");
   assert.equal((await pushOutcomeTags()).sent, 1);
+  assert.deepEqual(f.createdTags, ["kail_2027-01-06_leftearly", "kail_2027-01-06_attended",
+    "kail_2027-01-06_stayed", "kail_2027-01-06_noshow"]);
   assert.deepEqual(f.seats.map(s => s.outcome_tags.map(t => t.tag)), expected);
   assert.deepEqual(f.contacts, expected.map((tags, i) =>
     new Set([...(i === 1 ? ["4"] : []), ...tags.map(tag => f.tagIds.get(tag))])));

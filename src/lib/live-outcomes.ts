@@ -176,8 +176,13 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
   return { planned, waiting, emptyReports, invalidRows };
 }
 
-// Main provisions the tags. Never create a tag on a search miss or use
-// the recording's missed-tag automation. Resolve each name once per push.
+// Only dated Katherine history is created on first write. Rolling tags and
+// other live funnels require exact, pre-provisioned names.
+function datedKailOutcome(p: LivePlan, name: string) {
+  return p.live.slug === KAI_LIVE && /^\d{4}-\d{2}-\d{2}$/.test(p.session_date) &&
+    ["attended", "leftearly", "stayed", "noshow"].some(outcome => name === `kail_${p.session_date}_${outcome}`);
+}
+
 export async function pushLiveOutcome(p: LivePlan, cid: string, ids: Map<string, string>) {
   const names = p.live.names;
   const history = p.live.history;
@@ -185,7 +190,15 @@ export async function pushLiveOutcome(p: LivePlan, cid: string, ids: Map<string,
   for (const name of required) {
     if (ids.has(name)) continue;
     const result = await acApi<{ tags: { id: string; tag: string }[] }>("/tags?search=" + encodeURIComponent(name) + "&limit=100");
-    const id = result?.tags.find(t => t.tag === name)?.id;
+    if (!result) return false;
+    const match = result.tags.find(t => t.tag === name);
+    let id = match?.id;
+    if (!match && history && datedKailOutcome(p, name)) {
+      const created = await acApi<{ tag: { id: string } }>("/tags", {
+        method: "POST", body: JSON.stringify({ tag: { tag: name, tagType: "contact", description: "bestonlineclassroom" } }),
+      });
+      id = created?.tag.id;
+    }
     if (!id || String(id) === "447") return false;
     ids.set(name, String(id));
   }
