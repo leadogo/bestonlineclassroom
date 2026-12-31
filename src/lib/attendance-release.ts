@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Review } from "./attendance-review.ts";
 import { challengeSessionDay } from "./challenge-booking.ts";
+import { KAI_LIVE, liveConfig } from "./live-events.ts";
 import { db, pageAll } from "./db.ts";
 import { zoned } from "./tz.ts";
 
@@ -19,7 +20,7 @@ type Admin = { id: string; role: string } | null;
 
 function prefix(s: Session) {
   if (s.event.slug === "ailg-l") return "ailgl";
-  if (s.event.slug === "kai-live") return "kail";
+  if (s.event.slug === KAI_LIVE) return liveConfig[KAI_LIVE].ac.tags;
   if (s.event.slug === "challenge") {
     const day = challengeSessionDay(s.session_date, s.session);
     return day && "chal_" + day;
@@ -42,6 +43,7 @@ export function attendanceTags(funnel: string, date: string, row: Row, offer: st
   // The first dated tag is the single follow-up branch for this session.
   const outcomes = row.no_show ? ["noshow"] : row.left_early ? ["leftearly"] : [];
   if (row.attended) outcomes.push("attended");
+  if (funnel === liveConfig[KAI_LIVE].ac.tags && row.attended && !row.left_early) outcomes.push("stayed");
   const names = outcomes.flatMap(o => [funnel + "_" + date + "_" + o, funnel + "_" + o]);
   if (funnel === "ailgl" && offer && atOffer(row.intervals, Date.parse(offer))) names.push("ailgl_stayed_offer");
   return names;

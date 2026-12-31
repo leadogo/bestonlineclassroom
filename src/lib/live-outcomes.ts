@@ -1,6 +1,7 @@
 import { acApi, addTag, contactTagIds, removeContactTag } from "./activecampaign.ts";
 import { attendanceTags, reviewedFunnels, sessionReview } from "./attendance-release.ts";
 import { db, pageAll } from "./db.ts";
+import { KAI_LIVE, liveConfig } from "./live-events.ts";
 import { tagsFor, type TagNames } from "./outcomes.ts";
 import { zoomReport, type Participant } from "./zoom-report.ts";
 
@@ -113,7 +114,10 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
       });
       if (!owed.length) continue;
       waiting += owed.length;
-      if (!validNames(snapshot ? [event.tags?.registered] : keys.map(key => event.tags?.[key]))) {
+      // The Katherine event seeded in 060 has empty tags. Use FREA's exact
+      // registration name even if an unrelated mapping exists on the row.
+      const registrationTag = event.slug === KAI_LIVE ? liveConfig[KAI_LIVE].ac.tags + "_registered" : event.tags?.registered;
+      if (!validNames(snapshot ? [registrationTag] : keys.map(key => event.tags?.[key]))) {
         console.error("[live-outcomes] missing or unsafe tags", context);
         continue;
       }
@@ -127,7 +131,7 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
         for (const seat of owed) {
           const names = history.get(seat.id)!;
           planned.push({ registrant_id: seat.id, email: seat.email, first_name: seat.first_name ?? "", tag: names[0],
-            session_date, end: true, live: { slug: event.slug, names: { registered: event.tags.registered },
+            session_date, end: true, live: { slug: event.slug, names: { registered: registrationTag },
               history: names, keepRegistered: registered.has(seat.email.toLowerCase()) } });
           waiting--;
         }
@@ -172,8 +176,13 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
   return { planned, waiting, emptyReports, invalidRows };
 }
 
-// Main provisions the tags. Never create a tag on a search miss or use
-// the recording's missed-tag automation. Resolve each name once per push.
+// Only dated Katherine history is created on first write. Rolling tags and
+// other live funnels require exact, pre-provisioned names.
+function datedKailOutcome(p: LivePlan, name: string) {
+  return p.live.slug === KAI_LIVE && /^\d{4}-\d{2}-\d{2}$/.test(p.session_date) &&
+    ["attended", "leftearly", "stayed", "noshow"].some(outcome => name === `kail_${p.session_date}_${outcome}`);
+}
+
 export async function pushLiveOutcome(p: LivePlan, cid: string, ids: Map<string, string>) {
   const names = p.live.names;
   const history = p.live.history;
@@ -181,7 +190,15 @@ export async function pushLiveOutcome(p: LivePlan, cid: string, ids: Map<string,
   for (const name of required) {
     if (ids.has(name)) continue;
     const result = await acApi<{ tags: { id: string; tag: string }[] }>("/tags?search=" + encodeURIComponent(name) + "&limit=100");
-    const id = result?.tags.find(t => t.tag === name)?.id;
+    if (!result) return false;
+    const match = result.tags.find(t => t.tag === name);
+    let id = match?.id;
+    if (!match && history && datedKailOutcome(p, name)) {
+      const created = await acApi<{ tag: { id: string } }>("/tags", {
+        method: "POST", body: JSON.stringify({ tag: { tag: name, tagType: "contact", description: "bestonlineclassroom" } }),
+      });
+      id = created?.tag.id;
+    }
     if (!id || String(id) === "447") return false;
     ids.set(name, String(id));
   }

@@ -123,10 +123,11 @@ export async function pushOutcomeTags(opts: { budgetMs?: number } = {}): Promise
   let sent = 0, failed = 0;
   for (let i = 0; i < plan.length && withinBudget(t0, Date.now(), opts.budgetMs); i++) {
     const p = plan[i];
-    // Keep the review preview available but hold even contact creation until MAR-76.
-    if ("live" in p && (p.live.slug === KAI_LIVE || p.live.slug === CHALLENGE)) {
-      const { fields, tags } = liveConfig[p.live.slug].ac;
-      if (!fields || !tags) continue;
+    // Challenge stays preview-only. Only reviewed Katherine history may reach AC.
+    if ("live" in p && p.live.slug === CHALLENGE) continue;
+    if ("live" in p && p.live.slug === KAI_LIVE) {
+      const prefix = liveConfig[KAI_LIVE].ac.tags + "_";
+      if (!p.live.history?.length || !p.live.history.every(tag => tag.startsWith(prefix))) continue;
     }
     try {
       let cid = cids.get(p.email);
