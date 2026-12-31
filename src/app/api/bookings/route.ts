@@ -27,10 +27,12 @@ export async function POST(request: Request) {
   } catch {
     return Response.json({ error: "Invalid request." }, { status: 400 });
   }
-  if (b.event === CHALLENGE || b.event === AILG_LIVE) {
+  // Leadogo also uses ailg-live for the same Zoom funnel.
+  const slug = b.event === "ailg-live" ? AILG_LIVE : b.event;
+  if (slug === CHALLENGE || slug === AILG_LIVE) {
     if (!Array.isArray(b.bookings)) return Response.json({ error: "Invalid bookings." }, { status: 400 });
     try {
-      const result = await liveBookings(db(), b.bookings.slice(0, 500), b.event);
+      const result = await liveBookings(db(), b.bookings.slice(0, 500), slug);
       if (result?.stored) after(() => syncBookings(db(), 180_000));
       return result ? Response.json(result) : Response.json({ error: "Unknown event" }, { status: 404 });
     } catch {

@@ -102,7 +102,7 @@ const fixture = http.createServer(async (request, response) => {
       assert.equal(q.get("on_conflict"), "source,external_id");
       if (row.event_id === "live") {
         assert.equal(row.call_time, "2027-01-07T17:00:00.000Z");
-        assert.equal(row.event_slug, "demo");
+        assert.equal(row.event_slug, "iclosed-41272 (AILG)");
         assert.equal(row.registrant_id, seat.id);
         return send([]);
       }
@@ -344,10 +344,12 @@ async function testRoutes() {
     }
     await call("bookings", { event: "kai-live", bookings: [] }, 404);
     const booking = { external_id: "live", email: person.email, booked_at: "2027-01-06T01:30:00Z",
-      call_time: "2027-01-07T12:00:00-05:00", event_slug: "demo" };
-    const imported = JSON.parse(await call("bookings", { event: "ailg-l", bookings: [booking] }));
-    assert.equal(imported.matched, 1);
-    assert.equal(imported.results[0].event_key, "ailg-l");
+      call_time: "2027-01-07T12:00:00-05:00", event_slug: "iclosed-41272 (AILG)" };
+    for (const event of ["ailg-l", "ailg-live"]) {
+      const imported = JSON.parse(await call("bookings", { event, bookings: [booking] }));
+      assert.equal(imported.matched, 1);
+      assert.equal(imported.results[0].event_key, "ailg-l");
+    }
     for (const day of [1, 2]) {
       const entry = { external_id: "call-" + day, email: person.email, booked_at: "2027-01-13T01:00:00Z", utm_term: "d" + day };
       const result = JSON.parse(await call("bookings", { event: "challenge", bookings: [entry] }));

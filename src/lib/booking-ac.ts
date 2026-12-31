@@ -15,7 +15,10 @@ export type CallDetails = { call_time?: string | null; call_end?: string | null;
 export function callDetails(input: CallDetails) {
   const start = Date.parse(input.call_time ?? "");
   const slug = typeof input.event_slug === "string" ? input.event_slug.trim() : "";
-  if (!Number.isFinite(start) || !slug || !/^[a-z0-9_-]{1,200}$/i.test(slug)) return {};
+  // Leadogo sends the stable numeric calendar ID plus its optional display label.
+  // Preserve legacy slugs and pass the whole source through to CALL_SOURCE (96).
+  if (!Number.isFinite(start) || !slug || slug.length > 200) return {};
+  if (!/^[a-z0-9_-]+$/i.test(slug) && !/^iclosed-[1-9]\d* \([^\p{Cc}\p{Zl}\p{Zp}]+\)$/u.test(slug)) return {};
   const end = Date.parse(input.call_end ?? "");
   return { call_time: new Date(start).toISOString(), event_slug: slug, call_end: end > start ? new Date(end).toISOString() : null };
 }

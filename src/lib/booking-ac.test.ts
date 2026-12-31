@@ -115,3 +115,16 @@ test("the worker records the next transition against the claimed revision and le
   await syncBookings(db, 15000);
   assert.deepEqual(writes, [["eq.1", "eq." + job.lease_until, { phase: "done", due_at: iso(end), lease_until: null }]]);
 });
+
+test("Leadogo calendar ID and optional funnel label reach CALL_SOURCE unchanged", async t => {
+  const f = fixture(t);
+  for (const event_slug of ["iclosed-41272", "iclosed-41272 (AILG)", "iclosed-46057 (AILG-R)", "iclosed-81234 (Challenge Day 2)"]) {
+    const details = callDetails({ call_time: job.call_time, event_slug });
+    assert.equal(details.event_slug, event_slug);
+    await applyBooking({ ...job, ...details }, start - 1000);
+    assert.equal(f.fields.get("96"), event_slug);
+  }
+  for (const event_slug of ["other (AILG)", "iclosed-12 (bad\nlabel)", "iclosed-12 (" + "x".repeat(200) + ")"]) {
+    assert.deepEqual(callDetails({ call_time: job.call_time, event_slug }), {});
+  }
+});
