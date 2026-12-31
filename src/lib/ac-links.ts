@@ -59,7 +59,7 @@ export function linkSources(full: boolean, since: string): string[] {
 
 export type SweepResult = { scanned: number; pending: number; written: number; created: number; failed: number; truncated: boolean; sample: string[]; /** full (every contact) or the days of the incremental window */ scope: string };
 
-async function allPages<T>(path: string, pick: (page: unknown) => T[]): Promise<T[]> {
+export async function allPages<T>(path: string, pick: (page: unknown) => T[]): Promise<T[]> {
   const out: T[] = [];
   for (let off = 0; ; off += 100) {
     const page = await acApi<unknown>(`${path}${path.includes("?") ? "&" : "?"}limit=100&offset=${off}`);
@@ -80,9 +80,10 @@ const dayIso = (d: Date, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZ
  * contact whose join field is not a personal link; the writes go newest first until the budget is spent, each with one
  * read of the contact's own field values (the replay field's id), a room row when the email has none, and both links.
  */
+export const LINK_BUDGET_MS = 240_000;
 export async function sweepLinks(opts: { apply: boolean; budgetMs?: number; eventSlug?: string; now?: Date; full?: boolean; sinceDays?: number }): Promise<SweepResult> {
   const t0 = Date.now();
-  const budget = opts.budgetMs ?? 240_000;
+  const budget = opts.budgetMs ?? LINK_BUDGET_MS;
   const now = opts.now ?? new Date();
   if (opts.eventSlug === KAI_R) throw new Error("The encore does not use the AILG link sweep");
   const ev = await db().from("events").select("id, timezone").not("slug", "in", LIVE_SLUG_FILTER).eq("slug", opts.eventSlug ?? "ailg-r").maybeSingle();

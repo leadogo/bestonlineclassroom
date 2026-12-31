@@ -38,11 +38,11 @@ export function upcomingEvents(rows: Night[], now: number) {
   });
 }
 
-export async function readUpcoming(db: SupabaseClient, now = Date.now()) {
+export async function readUpcoming(db: SupabaseClient, now = Date.now(), onlyOn = false) {
   const { data, error } = await db.from("live_sessions")
     .select("session_date, session, starts_at, ends_at, status, event:events!inner(slug)")
     .eq("event.join_mode", "zoom").in("event.slug", [AILG_LIVE, KAI_LIVE, CHALLENGE])
-    .in("status", ["On", "Moved"])
+    .in("status", onlyOn ? ["On"] : ["On", "Moved"])
     .gte("starts_at", new Date(now - 48 * 3600_000).toISOString())
     .order("starts_at").limit(400).returns<Night[]>();
   if (error || !data) throw Error("Schedule unavailable");

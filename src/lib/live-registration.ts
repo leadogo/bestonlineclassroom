@@ -68,19 +68,9 @@ export async function registerLive(db: SupabaseClient, input: RegisterInput, con
   if (error) return Response.json({ error: "Could not register" }, { status: 500 });
   if (!seat) return Response.json({ error: "No live session" }, { status: 404 });
   const { seat_id: registrant_id, seat_token: token } = seat;
-  if (seat.created && event === AILG_LIVE) {
-    queueLiveConfirmation(db, registrant_id, token, defer);
-    if (activeCampaignConfigured() && input.email && !isTestIdentity(input.email)) {
-      defer(() => tagLiveRegistration(input.email));
-    }
-  }
-  // The stable join link works while Zoom is pending. Only new seats get a
-  // first attempt here. The lease and retry sweep cover interrupted callbacks.
-  function prepare(id: string, ready: boolean, created: boolean) {
-    if (zoom && created && !ready) defer(async () => { await tryZoom(db, zoom, id, 5000); });
-  }
-  prepare(registrant_id, seat.ready, seat.created);
-  if (event === CHALLENGE) prepare(seat.day2_id, seat.day2_ready, seat.day2_created);
+  dispatchSeats(db, event, input.email, [seat, ...(event === CHALLENGE ? [{
+    seat_id: seat.day2_id, ready: seat.day2_ready, created: seat.day2_created, seat_token: "",
+  }] : [])], zoom, defer);
   const ready = seat.ready && (event !== CHALLENGE || seat.day2_ready);
   return Response.json({
     registrant_id, created: seat.created, token, join_url: liveJoinUrl(token),
@@ -92,4 +82,37 @@ export async function registerLive(db: SupabaseClient, input: RegisterInput, con
       : { title: seat.title, short_name: seat.short_name }),
     zoom: ready ? "ready" : "pending",
   }, { headers: { "cache-control": "no-store" } });
+}
+
+type SavedSeat = { seat_id: string; seat_token: string; ready: boolean; created: boolean };
+
+// Both form and invitation registrations use the same once-per-insert rules.
+function dispatchSeats(db: SupabaseClient, event: string, email: string, seats: SavedSeat[],
+  zoom: ZoomClient | null, defer: DeferConfirmation) {
+  const [seat] = seats;
+  const { seat_id: registrant_id, seat_token: token } = seat;
+  if (seat.created && event === AILG_LIVE) {
+    queueLiveConfirmation(db, registrant_id, token, defer);
+    if (activeCampaignConfigured() && email && !isTestIdentity(email)) {
+      defer(() => tagLiveRegistration(email));
+    }
+  }
+  // The stable join link works while Zoom is pending. Only new seats get a
+  // first attempt here. The lease and retry sweep cover interrupted callbacks.
+  function prepare(id: string, ready: boolean, created: boolean) {
+    if (zoom && created && !ready) defer(async () => { await tryZoom(db, zoom, id, 5000); });
+  }
+  for (const row of seats) prepare(row.seat_id, row.ready, row.created);
+}
+
+export async function registerInvitedLive(db: SupabaseClient, link: { code: string; kind: string; email: string },
+  zoom: ZoomClient | null, defer: DeferConfirmation) {
+  const event = signupEvent(link.kind);
+  if (!event) return null;
+  const { data, error } = await db.rpc("register_invited_live", {
+    p_code: link.code, p_hash: emailHash(link.email), p_tokens: [newToken(), newToken()],
+  }).order("night").returns<SavedSeat[]>();
+  if (error || !Array.isArray(data) || data.length !== (event === CHALLENGE ? 2 : 1)) return null;
+  dispatchSeats(db, event, link.email, data, zoom, defer);
+  return liveJoinUrl(data[0].seat_token);
 }

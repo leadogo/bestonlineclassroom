@@ -49,4 +49,43 @@ begin
   update invitation_links set expires_at=now();
   assert not exists(select from resolve_invitation('aB23z9','b'));
 end $$;
+do $$
+declare
+  slug_name text;
+  eid uuid;
+  d date;
+  seat record;
+  link text;
+  tokens text[];
+  n int;
+begin
+  assert not has_function_privilege('anon','register_invited_live(text,text,text[])','execute');
+  foreach slug_name in array array['ailg-l','kai-live','challenge'] loop
+    eid := (select e.id from events e where e.slug=slug_name);
+    d := case slug_name when 'ailg-l' then '2027-01-05'::date when 'kai-live' then '2027-01-06'::date else '2027-01-11'::date end;
+    link := case slug_name when 'ailg-l' then 'cX9898' when 'kai-live' then 'dX9898' else 'eX9898' end;
+    tokens := array[link||'abcdef',link||'abcdeg'];
+    update live_sessions set starts_at=now()+interval '2 days'+(session_date-d)*interval '1 day',
+      ends_at=now()+interval '2 days 2 hours'+(session_date-d)*interval '1 day',status='On'
+      where event_id=eid and session_date between d and d+1;
+    insert into invitation_links(code,kind,email,first_name,phone,scope,expires_at)
+      values(link,slug_name,'live@example.invalid','Test','',d::text,now()+interval '2 days');
+    update live_sessions set status='Moved' where event_id=eid and session_date=d;
+    assert not exists(select from register_invited_live(link,'fixture',tokens));
+    update live_sessions set status='On' where event_id=eid and session_date=d;
+    if slug_name='challenge' then
+      update live_sessions set status='Vacation' where event_id=eid and session_date=d+1;
+      assert not exists(select from register_invited_live(link,'fixture',tokens));
+      update live_sessions set status='On' where event_id=eid and session_date=d+1;
+    end if;
+    select count(*) into n from register_invited_live(link,'fixture',tokens) where created;
+    assert n=case when slug_name='challenge' then 2 else 1 end;
+    assert (select count(*) from registrants where event_id=eid and email='live@example.invalid'
+      and not silent and not sms_consent and zoom_retry_at is not null)=n;
+    update registrants set sms_consent=true, consent_text='Earlier form' where event_id=eid and email='live@example.invalid';
+    assert not exists(select from register_invited_live(link,'fixture',tokens) where created);
+    assert (select count(*) from registrants where event_id=eid and email='live@example.invalid'
+      and sms_consent and consent_text='Earlier form')=n;
+  end loop;
+end $$;
 rollback;

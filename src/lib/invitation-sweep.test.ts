@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+Object.assign(process.env, {
+  SUPABASE_URL: "https://db.invalid", SUPABASE_SERVICE_ROLE_KEY: "fixture",
+  ACTIVECAMPAIGN_API_URL: "https://ac.invalid", ACTIVECAMPAIGN_API_KEY: "fixture",
+  silent_recording_registration_enabled: "1", next_event_links_enabled: "1", CRON_SECRET: "fixture",
+});
+delete process.env.SILENT_RECORDING_ONLY_EMAIL;
+const { afterSignup, syncResume, openInvitation } = await import("./invitations.ts");
+const { sweepInvitations } = await import("./invitation-sweep.ts");
+const { GET } = await import("../app/api/cron/next-event-links/route.ts");
+const person = { email: "seat@example.invalid", first_name: "Mira", phone: "" };
+const now = new Date("2027-01-01T12:30:00Z");
+
+test("the paced AC client sees only seat fields, resume writes and NEXT pairs. Dry runs make no writes", async t => {
+  let clock = now.getTime();
+  t.mock.method(Date, "now", () => clock += 250);
+  const forbidden = {
+    email: t.mock.fn(), sms: t.mock.fn(), slack: t.mock.fn(), hyros: t.mock.fn(), pixel: t.mock.fn(),
+    capi: t.mock.fn(), zoom: t.mock.fn(), kaitlyn: t.mock.fn(), tags: t.mock.fn(), other: t.mock.fn(),
+  };
+  const reservations: string[] = [];
+  const writes: { field: string; value: string }[][] = [];
+  const changes: string[] = [];
+  let offset = 1379;
+  let issued: import("./invitations.ts").Invitation[] = [];
+  let checkpoint = false;
+  let conflict = true;
+  const sources = new Set<string>();
+  const night = (slug: string, day: number, session?: string) => ({
+    status: "On", session, event: { slug }, session_date: "2027-01-" + day,
+    starts_at: "2027-01-" + (day + 1) + "T00:00Z", ends_at: "2027-01-" + (day + 1) + "T02:00Z",
+  });
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const query = url.searchParams;
+    const path = url.pathname;
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    if (init?.method && init.method !== "GET") changes.push(path);
+    if (url.host === "db.invalid") {
+      if (path.endsWith("/events")) return Response.json([{ slug: query.get("slug")?.slice(3), timezone: "America/New_York", start_time: "19:00", video_seconds: 8386 }]);
+      if (path.endsWith("/ailgr_off_days")) return Response.json([]);
+      if (path.endsWith("/recording_seat")) {
+        assert.equal(body.p_token, null);
+        assert.equal(body.p_person.email, person.email);
+        reservations.push(body.p_slug);
+        return Response.json(null);
+      }
+      if (path.endsWith("/registrant_outcomes")) {
+        assert.equal(query.get("left_early"), "eq.true");
+        return Response.json([{ registrant_id: "id", session_date: "2027-01-01", live_max_offset: offset, video_seconds: 8386 }]);
+      }
+      if (path.endsWith("/registrants")) {
+        assert.equal(query.get("silent"), "eq.false");
+        assert.equal(query.get("event.slug"), "eq.ailg-r");
+        return Response.json([{ token: "abcdefghjkmn" }]);
+      }
+      if (path.endsWith("/save_invitations")) {
+        if (conflict) {
+          conflict = false;
+          return Response.json({ code: "23505" }, { status: 409 });
+        }
+        issued = body.p_links;
+        return Response.json(issued);
+      }
+      if (path.endsWith("/invitation_sweep")) {
+        if (init?.method === "POST") checkpoint = body.complete;
+        return Response.json([]);
+      }
+      if (path.endsWith("/live_sessions")) {
+        assert.equal(query.get("status"), "in.(On)");
+        return Response.json([night("challenge", 11, "d1"), night("challenge", 12, "d2"),
+          night("ailg-l", 12), night("kai-live", 13), night("ailg-l", 19)]);
+      }
+    }
+    if (url.host === "ac.invalid") {
+      if (path.endsWith("/tags") && init?.method !== "POST") {
+        return Response.json({ tags: [{ tag: "challenge_registered", id: "777" }, { tag: "unrelated", id: "999" }] });
+      }
+      if (path.endsWith("/contacts")) {
+        sources.add(query.get("tagid") ?? query.get("listid")!);
+        return Response.json({ contacts: [{ ...person, id: "5" }, { email: "a-test-sample@thefuturerealestateagent.com", id: "8" }] });
+      }
+      if (path.endsWith("/contact/sync") || path.endsWith("/contacts/5")) {
+        assert.deepEqual(Object.keys(body.contact).sort(), path.endsWith("/sync") ? ["email", "fieldValues"] : ["fieldValues"]);
+        writes.push(body.contact.fieldValues);
+        return Response.json({ contact: { id: "5" } });
+      }
+    }
+    const key = Object.keys(forbidden).find(k => url.href.toLowerCase().includes(k)) as keyof typeof forbidden;
+    (forbidden[key] ?? forbidden.other)();
+    throw Error("Unexpected request");
+  });
+
+  await afterSignup(person);
+  assert.deepEqual(reservations.sort(), ["ailg-r", "kai-r"]);
+  assert.deepEqual(writes[0].map(f => f.field), ["122", "123"]);
+  assert.equal(writes.length, 1);
+  await syncResume("5", person.email, "Mira", "event");
+  assert.equal(writes[1][0].field, "124");
+  assert.equal(await openInvitation(issued[0]), "https://www.bestonlineclassroom.com/replay/abcdefghjkmn?resume=1320");
+  offset = 0;
+  await syncResume("5", person.email, "Mira", "event");
+  assert.deepEqual(writes[2], [{ field: "124", value: "" }]);
+
+  changes.length = 0;
+  const dry = await sweepInvitations({ apply: false, now, backfill: true });
+  assert.deepEqual(dry, { scanned: 1, pending: 1, written: 0, failed: 0, truncated: false });
+  assert.ok(["304", "4740", "4743", "4744", "777"].every(id => sources.has(id)));
+  assert.equal(sources.has("999"), false);
+  const url = "https://server.invalid/api/cron/next-event-links";
+  assert.equal((await GET(new Request(url))).status, 401);
+  const headers = { authorization: "Bearer fixture" };
+  const cron = await GET(new Request(url + "?dry=1", { headers }));
+  assert.equal(cron.status, 200);
+  assert.equal((await cron.json()).written, 0);
+  assert.equal(changes.length, 0);
+  assert.equal((await sweepInvitations({ apply: false, now, budgetMs: 0 })).truncated, true);
+
+  const result = await sweepInvitations({ apply: true, now });
+  assert.equal(result.written, 1);
+  assert.ok(checkpoint);
+  assert.deepEqual(writes[3].map(f => f.field).sort(), ["125", "126", "127", "128", "129", "130"]);
+  assert.deepEqual(writes[3].filter(f => Number(f.field) >= 128).map(f => f.value), ["January 12", "January 13", "January 11"]);
+  assert.equal(changes.some(p => p.includes("register") || p.includes("recording_seat")), false);
+  for (const f of writes.flat()) {
+    assert.ok(Number(f.field) >= 122 && Number(f.field) <= 130);
+    if (f.value && Number(f.field) <= 127) assert.match(f.value, /^https:\/\/www\.bestonlineclassroom\.com\/j\/[a-zA-Z0-9]{6}$/);
+  }
+  for (const [name, mock] of Object.entries(forbidden)) assert.equal(mock.mock.callCount(), 0, name);
+});

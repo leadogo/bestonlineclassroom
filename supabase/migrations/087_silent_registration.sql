@@ -110,3 +110,67 @@ revoke all on invitation_links,invitation_attempts from anon,authenticated,publi
 grant all on invitation_links,invitation_attempts to service_role;
 revoke all on function save_invitations(jsonb),resolve_invitation(text,text) from public,anon,authenticated;
 grant execute on function save_invitations(jsonb),resolve_invitation(text,text) to service_role;
+
+-- A click is a real request for the advertised date, never new SMS consent.
+-- Avoid the form RPCs' consent upsert on conflicts. Lock both Challenge nights
+-- before making either seat. Existing seats and original receipts are retained.
+create function register_invited_live(p_code text, p_hash text, p_tokens text[])
+returns table(seat_id uuid,seat_token text,ready boolean,created boolean,night int)
+language plpgsql security invoker set search_path = public, pg_temp as $$
+declare
+  link invitation_links%rowtype;
+  occurrence live_sessions%rowtype;
+  saved registrants%rowtype;
+  nights int;
+begin
+  select * into link from invitation_links where code=p_code and expires_at>now()
+    and kind in ('ailg-l','kai-live','challenge') for share;
+  if not found then return; end if;
+  select s.* into occurrence from live_sessions s join events e on e.id=s.event_id
+    where e.slug=link.kind and e.join_mode='zoom' and s.status='On'
+      and s.session_date=link.scope::date and s.starts_at=link.expires_at and s.starts_at>now()
+    for share of s;
+  if not found then return; end if;
+  nights := 1;
+  if link.kind='challenge' then
+    if occurrence.session is distinct from 'd1' or extract(isodow from occurrence.session_date)<>1 then return; end if;
+    perform 1 from live_sessions b where b.event_id=occurrence.event_id
+      and b.session_date=occurrence.session_date+1 and b.session='d2'
+      and b.status='On' and b.starts_at>occurrence.ends_at for share;
+    if not found then return; end if;
+    nights := 2;
+  end if;
+  for i in 1..nights loop
+    insert into registrants(event_id,session_date,token,first_name,email,email_hash,phone,source,
+      attribution,sms_consent,zoom_retry_at)
+    values(occurrence.event_id,occurrence.session_date+(i-1),p_tokens[i],link.first_name,link.email,
+      p_hash,nullif(link.phone,''),'email','{"src":"one-tap"}',false,now())
+    on conflict(event_id,session_date,email) where email is not null do nothing
+    returning * into saved;
+    created := found;
+    if not created then
+      select * into strict saved from registrants where event_id=occurrence.event_id
+        and session_date=occurrence.session_date+(i-1) and email=link.email for share;
+    end if;
+    if saved.blocked_at is not null then raise exception 'Seat unavailable'; end if;
+    seat_id := saved.id;
+    seat_token := saved.token;
+    ready := saved.zoom_join_url is not null;
+    night := i;
+    return next;
+  end loop;
+end $$;
+revoke all on function register_invited_live(text,text,text[]) from public,anon,authenticated;
+grant execute on function register_invited_live(text,text,text[]) to service_role;
+
+-- Position of the daily sweep. A bounded invocation can resume mid-list.
+create table invitation_sweep (
+  id boolean primary key default true check (id),
+  day date not null,
+  source text not null,
+  position int not null,
+  complete boolean not null
+);
+alter table invitation_sweep enable row level security;
+revoke all on invitation_sweep from public,anon,authenticated;
+grant all on invitation_sweep to service_role;
