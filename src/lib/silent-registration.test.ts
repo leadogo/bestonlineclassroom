@@ -66,3 +66,10 @@ test("a seat tap at 7 Eastern stays tonight through the video, then skips blacko
     }
   }
 });
+
+import { resumePosition } from "./invitations.ts";
+
+test("replay starts on the last tracked minute with no placeholder for unknown offsets", () => {
+  assert.equal(resumePosition(1379, 8386), 1320);
+  for (const x of [null, "", 0, -1, 33, 8386, "NaN", Infinity]) assert.equal(resumePosition(x, 8386), 0);
+});

@@ -1,3 +1,4 @@
+import { syncResume } from "./invitations.ts";
 import { hasReplay } from "./recorded-events.ts";
 import { planLiveOutcomes, pushLiveOutcome } from "./live-outcomes.ts";
 import { allowsRecordedOutreach } from "./events.ts";
@@ -54,7 +55,7 @@ export function missedOwed(lastSentAt: string | undefined, sessionDate: string, 
 }
 export const SESSION_END_KEYS = ["attended", "missed", "left_early", "stayed_40min", "saw_offer_no_click"] as const;
 
-export type Planned = { registrant_id: string; email: string; first_name: string; tag: string; session_date: string; end: boolean; /** the `missed` tag: the repeat-miss rule decides what happens (SPEC-bookings-recovery.md M2) */ missed?: boolean; /** the `registered` tag: the links ride with it (SPEC-friday-unattended.md, E1) */ registered?: boolean };
+export type Planned = { resumeEventId?: string; registrant_id: string; email: string; first_name: string; tag: string; session_date: string; end: boolean; /** the `missed` tag: the repeat-miss rule decides what happens (SPEC-bookings-recovery.md M2) */ missed?: boolean; /** the `registered` tag: the links ride with it (SPEC-friday-unattended.md, E1) */ registered?: boolean };
 
 /** Newest session first, session-end tags before the rest; the given order otherwise (sort is stable). */
 export function orderTags(items: Planned[]): Planned[] {
@@ -90,7 +91,8 @@ export async function planOutcomeTags(now = Date.now()): Promise<Planned[]> {
       for (const tag of tagsFor(r as unknown as Outcome, names, over)) {
         const missed = tag === names.missed;
         if (missed ? !missedOwed(lastMissed.get(r.registrant_id as string), r.session_date as string, today) : have.has(`${r.registrant_id}:${tag}`)) continue;
-        out.push({ registrant_id: r.registrant_id as string, email: r.email as string, first_name: String(r.first_name ?? ""), tag, session_date: r.session_date as string, end: endNames.has(tag), registered: hasReplay(e.slug) && tag === names.registered, ...(missed ? { missed: true } : {}) });
+        const resume = e.slug === "ailg-r" && tag === names.left_early && tag === "ailgr_leftearly";
+        out.push({ ...(resume && { resumeEventId: e.id }), registrant_id: r.registrant_id as string, email: r.email as string, first_name: String(r.first_name ?? ""), tag, session_date: r.session_date as string, end: endNames.has(tag), registered: hasReplay(e.slug) && tag === names.registered, ...(missed ? { missed: true } : {}) });
       }
     }
   }
@@ -148,6 +150,7 @@ export async function pushOutcomeTags(opts: { budgetMs?: number } = {}): Promise
         if (r !== "skip") sent += 1;
         continue;
       }
+      if (cid && tid && p.resumeEventId) await syncResume(cid, p.email, p.first_name, p.resumeEventId);
       if (cid && tid && (await addTag(cid, tid))) {
         await db().from("outcome_tags").insert({ registrant_id: p.registrant_id, tag: p.tag });
         sent += 1;

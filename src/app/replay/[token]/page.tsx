@@ -1,3 +1,4 @@
+import { resumePosition } from "@/lib/invitations";
 import { AILG_LIVE } from "@/lib/live-events";
 import { liveReplay } from "@/lib/live-replay";
 import { hasReplay } from "@/lib/recorded-events";
@@ -143,5 +144,6 @@ export default async function ReplayPage({ params, searchParams }: { params: Pro
 
   after(() => logClick({ path: "replay", outcome: "replay", token, registrantId: r.id, eventId: r.event_id, sessionDate: r.session_date, userAgent: ua, bot }));
   const chapters = (Array.isArray(e.chapters) ? e.chapters : []).filter((c) => typeof c?.at === "number" && typeof c?.label === "string").sort((a, b) => a.at - b.at);
-  return <ReplayView token={r.token} firstName={r.first_name} title={e.title} logoUrl={e.logo_url} seconds={e.video_seconds ?? 0} cta={cta} chapters={chapters} params={p} expiresAt={expiresAt} serverNow={now.getTime()} copy={replayCopy(e.replay_copy)} />;
+  const startAt = e.slug === "ailg-r" && typeof sp.resume === "string" ? resumePosition(sp.resume, e.video_seconds ?? 0) : 0;
+  return <ReplayView startAt={startAt} token={r.token} firstName={r.first_name} title={e.title} logoUrl={e.logo_url} seconds={e.video_seconds ?? 0} cta={cta} chapters={chapters} params={p} expiresAt={expiresAt} serverNow={now.getTime()} copy={replayCopy(e.replay_copy)} />;
 }

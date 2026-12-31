@@ -2,7 +2,7 @@ import { randomInt } from "node:crypto";
 import { activeCampaignConfigured, writeInvitationFields, type InvitationField } from "./activecampaign.ts";
 import { db } from "./db.ts";
 import { liveConfig, signupEvent } from "./live-events.ts";
-import { emailHash, isUniqueViolation, joinUrl, TOKEN_RE } from "./registrants.ts";
+import { emailHash, isUniqueViolation, joinUrl, replayUrl, TOKEN_RE } from "./registrants.ts";
 import { invitationsEnabled, recordingSeat, reserveRecordings, type Person, type Recording } from "./silent-registration.ts";
 
 const events = ["ailg-r", "kai-r", "ailg-l", "kai-live", "challenge"] as const;
@@ -71,10 +71,44 @@ export async function resolveInvitation(code: string, ip: string | null) {
   return !error && data && invitationsEnabled(data.email) ? data : null;
 }
 
+export function resumePosition(raw: unknown, length: number) {
+  const seconds = Number(raw);
+  return Number.isSafeInteger(seconds) && seconds >= 60 && seconds < length ? Math.floor(seconds / 60) * 60 : 0;
+}
+
+// Set the field before the tag that starts the follow-up. Use the most recent
+// qualifying session even if the worker is retrying an older tag.
+export async function syncResume(cid: string, email: string, first_name: string, eventId: string) {
+  if (!invitationsEnabled(email)) return;
+  const { data, error } = await db().from("registrant_outcomes")
+    .select("registrant_id,session_date,live_max_offset,video_seconds")
+    .eq("event_id", eventId).eq("email", email).eq("left_early", true).neq("source", "test")
+    .order("session_date", { ascending: false }).limit(1).maybeSingle();
+  if (error) throw Error("Resume position unavailable");
+  const position = resumePosition(data?.live_max_offset, data?.video_seconds);
+  let value = "";
+  if (data && position) {
+    const [link] = await issueLinks({ email, first_name, phone: "" }, [{
+      kind: "resume", scope: data.registrant_id + "/" + data.session_date, resume_seconds: position,
+      expires_at: new Date(Date.now() + 30 * 86400000).toISOString(),
+    }]);
+    value = invitationUrl(link.code);
+  }
+  // Clear a stale value when the current position is unknown.
+  await writeInvitationFields({ id: cid }, [{ field: "124", value }]);
+}
+
 export async function openInvitation(link: Invitation, activate = recordingSeat) {
   if (link.kind === "ailg-r" || link.kind === "kai-r") {
     const token = await activate(link, link.kind, true);
     if (token && TOKEN_RE.test(token)) return joinUrl(token, BASE);
+  }
+  if (link.kind === "resume" && link.resume_seconds) {
+    const [id, date] = link.scope.split("/");
+    const { data } = await db().from("registrants").select("token,event:events!inner(slug)")
+      .eq("id", id).eq("email", link.email).eq("session_date", date).eq("silent", false)
+      .eq("event.slug", "ailg-r").maybeSingle();
+    if (data && TOKEN_RE.test(data.token)) return replayUrl(data.token, BASE) + "?resume=" + link.resume_seconds;
   }
   return signupUrl(link.code);
 }

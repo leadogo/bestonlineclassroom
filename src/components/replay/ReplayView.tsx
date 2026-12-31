@@ -53,7 +53,7 @@ function CtaButton({ cta, size = "lg", onClick }: { cta: Cta; size?: "lg" | "sm"
   );
 }
 
-export function ReplayView({ token, firstName, title, logoUrl, seconds, cta: ctaIn, chapters, params, expiresAt, serverNow, copy, liveSignup }: { liveSignup?: string; token: string; firstName: string; title: string; logoUrl: string | null; seconds: number; cta: Cta | null; chapters: Chapter[]; params: Record<string, string>; expiresAt: number | null; serverNow: number; copy: ReplayCopy }) {
+export function ReplayView({ startAt = 0, token, firstName, title, logoUrl, seconds, cta: ctaIn, chapters, params, expiresAt, serverNow, copy, liveSignup }: { startAt?: number; liveSignup?: string; token: string; firstName: string; title: string; logoUrl: string | null; seconds: number; cta: Cta | null; chapters: Chapter[]; params: Record<string, string>; expiresAt: number | null; serverNow: number; copy: ReplayCopy }) {
   const REPLAY_COPY = copy;
   const cta = ctaIn ? { ...ctaIn, label: REPLAY_COPY.ctaLabel || ctaIn.label } : null;
   const player = useRef<ReplayPlayerHandle>(null);
@@ -65,7 +65,7 @@ export function ReplayView({ token, firstName, title, logoUrl, seconds, cta: cta
   const key = `bc-replay-${token}`;
   const saved = useClientValue(() => savedPosition(key, seconds), null);
   const [resumeDismissed, setResumeDismissed] = useState(false);
-  const resumeAt = resumeDismissed ? null : saved;
+  const resumeAt = startAt || resumeDismissed ? null : saved;
 
   useEffect(() => {
     skew.current = serverNow - Date.now();
@@ -155,7 +155,7 @@ export function ReplayView({ token, firstName, title, logoUrl, seconds, cta: cta
       </header>
 
       <div className="relative -mx-4 overflow-hidden sm:mx-0 sm:rounded-xl sm:ring-1 sm:ring-line">
-        <ReplayPlayer ref={player} token={token} seconds={seconds} chapters={chapters} logoUrl={logoUrl} onTime={onTime} />
+        <ReplayPlayer startAt={startAt} ref={player} token={token} seconds={seconds} chapters={chapters} logoUrl={logoUrl} onTime={onTime} />
         {resumeAt !== null && (
           <div className="absolute inset-x-0 top-0 flex flex-wrap items-center justify-between gap-2 bg-room/90 px-4 py-2 text-sm">
             <span>You were at {clock(resumeAt)}.</span>
