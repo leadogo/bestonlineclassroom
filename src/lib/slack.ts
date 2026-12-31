@@ -71,6 +71,7 @@ export function slackConfigured(): boolean {
   return Boolean(base && secret && CHAT_CHANNEL);
 }
 
+type PostOptions = { threadTs?: string | null; ts?: string | null; fetch?: typeof fetch };
 export type PostResult = { ok: boolean; ts?: string; error?: string };
 
 /** The chat relay's transcript line, posted as is (the one post that is deliberately not a notice). */
@@ -80,16 +81,16 @@ export async function postToChatChannel(text: string): Promise<PostResult> {
 }
 
 /** A post on the schema; `ts` edits that post in place instead of posting again, `threadTs` replies in a thread. */
-export async function postNotice(channel: string, notice: Notice, opts: { threadTs?: string | null; ts?: string | null } = {}): Promise<PostResult> {
+export async function postNotice(channel: string, notice: Notice, opts: PostOptions = {}): Promise<PostResult> {
   const { base, secret } = bridge();
   if (!base || !secret || !channel) return { ok: false, error: "not_configured" };
   return send(channel, { notice }, opts);
 }
 
-async function send(channel: string, body: { text: string } | { notice: Notice }, opts: { threadTs?: string | null; ts?: string | null }): Promise<PostResult> {
+async function send(channel: string, body: { text: string } | { notice: Notice }, opts: PostOptions): Promise<PostResult> {
   const { base, secret, persona } = bridge();
   try {
-    const res = await fetch(`${base.replace(/\/$/, "")}/api/internal/persona-post`, {
+    const res = await (opts.fetch ?? fetch)(`${base.replace(/\/$/, "")}/api/internal/persona-post`, {
       method: "POST",
       headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
       body: JSON.stringify({ persona, channel, ...body, strict: true, ...(opts.threadTs ? { thread_ts: opts.threadTs } : {}), ...(opts.ts ? { ts: opts.ts } : {}) }),
