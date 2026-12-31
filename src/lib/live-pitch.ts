@@ -6,6 +6,10 @@ function checkoutUrl(raw?: string) {
   if (!raw || !/^https:\/\/[^/]/i.test(raw) || /[\s\\]|ailg/i.test(raw) || !URL.canParse(raw)) return null;
   const url = new URL(raw);
   if (url.username || url.password || /\/book(?:\/|$)/i.test(url.pathname)) return null;
+  // Route the existing live pitch through Main's failover link, keeping its campaign.
+  if (url.origin === "https://thefuturerealestateagent.com" && ["/katherine/checkout", "/katherine/checkout/"].includes(url.pathname)) {
+    url.pathname = "/katherine/buy";
+  }
   return url.href;
 }
 

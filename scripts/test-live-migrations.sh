@@ -484,3 +484,9 @@ sql -f supabase/tests/085_booking_ac.sql
 sql -1 -f supabase/migrations/085_booking_ac.rollback.sql
 apply_migration 085_booking_ac.sql
 sql -f supabase/tests/085_booking_ac.sql
+
+apply_migration 086_katherine_checkout.sql
+sql -f supabase/tests/086_katherine_checkout.sql
+sql -1 -f supabase/migrations/086_katherine_checkout.rollback.sql
+apply_migration 086_katherine_checkout.sql
+sql -f supabase/tests/086_katherine_checkout.sql

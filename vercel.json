@@ -3,6 +3,10 @@
   "framework": "nextjs",
   "crons": [
     {
+      "path": "/api/cron/katherine-checkout",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/cron/challenge-vip",
       "schedule": "* * * * *"
     },
