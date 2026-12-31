@@ -107,12 +107,14 @@ export async function contactId(email: string, client?: AcClient): Promise<strin
   return hit?.id ?? null;
 }
 
-/** AC matches phone prefixes. Only one complete, unambiguous number can identify a buyer. */
+/** AC search also matches other fields. Require one result with the exact phone digits. */
 export async function contactIdByPhone(phone: string, client: AcClient): Promise<string | null> {
-  const { body } = await apiRaw<{ contacts: { id: string; phone: string }[] }>(`/contacts?phone=${encodeURIComponent(phone)}`, {}, client);
+  const digits = phone.replace(/\D/g, "");
+  if (!digits) return null;
+  const { body } = await apiRaw<{ contacts: { id: string; phone: string }[] }>(`/contacts?search=${encodeURIComponent(phone)}`, {}, client);
   if (!Array.isArray(body?.contacts)) throw Error("AC phone lookup failed");
   const [hit] = body.contacts;
-  return body.contacts.length === 1 && hit.phone?.replace(/\D/g, "") === phone.replace(/\D/g, "") ? hit.id : null;
+  return body.contacts.length === 1 && hit.phone?.replace(/\D/g, "") === digits ? hit.id : null;
 }
 
 /** true when the tag is on the contact afterwards (already there counts). */

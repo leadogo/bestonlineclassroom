@@ -19,7 +19,7 @@ function readRow(board: Board, row: Row) {
   if (board.id === "18443509224") {
     const flag = row.column_values.find(c => c.id === testColumn);
     if (!flag) throw Error("Missing TEST record column");
-    if (/test/i.test(row.name) || flag.checked || flag.text === "v") return null;
+    if (/\btest\b/i.test(row.name) || flag.checked || flag.text === "v") return null;
   }
   const column = row.column_values.find(c => c.id === board.email);
   const raw = board.tag === "kai_buyer" ? column?.display_value : column?.email ?? column?.text;
@@ -79,8 +79,8 @@ function counts() {
 }
 type Counts = Record<Tag, ReturnType<typeof counts>>;
 
-function summary(result: Counts, missing: string[], partial: boolean): Notice {
-  const headline = partial ? "Nightly client tag sync stopped early" : "Nightly client tags";
+function summary(result: Counts, missing: string[], reason?: string): Notice {
+  const headline = reason ? "Nightly client tag sync stopped early — " + reason : "Nightly client tags";
   const numbers = (Object.keys(tags) as Tag[]).map(tag => {
     const n = result[tag];
     return `${tag} — ${n.seen} seen, ${n.tagged} newly tagged, ${n.already} already, ${n.notInAC} not in AC`;
@@ -111,15 +111,28 @@ async function members(tag: Tag, client: AcClient) {
 }
 
 export async function syncClientTags(env: Record<string, string | undefined>, send: typeof fetch, dry: boolean) {
+  const result = { client_bms: counts(), kai_buyer: counts() };
+  async function notify(reason?: string, missing: string[] = []) {
+    if (dry || !(reason || result.client_bms.tagged || result.kai_buyer.tagged || missing.length)) return true;
+    const posted = await postNotice(INTEL_CHANNEL, summary(result, missing, reason), { fetch: send });
+    return posted.ok;
+  }
+
   const token = env.MONDAY_API_TOKEN?.trim();
-  if (!token) return { ok: false, reason: "monday_token_missing" };
   const base = env.ACTIVECAMPAIGN_API_URL?.replace(/\/$/, "");
   const key = env.ACTIVECAMPAIGN_API_KEY;
-  if (!base || !key) return { ok: false, reason: "ac_config_missing" };
+  if (!token || !base || !key) {
+    const reason = !token ? "monday_token_missing" : "ac_config_missing";
+    await notify(reason);
+    return { ok: false, reason };
+  }
   const client = { base, key, send, interval: 251 };
-  const result = { client_bms: counts(), kai_buyer: counts() };
   const directory = await readMonday(token, send, dry).catch(() => null);
-  if (!directory) return { ok: false, dry, reason: "monday_read_failed" };
+  if (!directory) {
+    const reason = "monday_read_failed";
+    await notify(reason);
+    return { ok: false, dry, reason };
+  }
   const { emails, missing } = directory;
   let reason: string | undefined;
   try {
@@ -153,10 +166,7 @@ export async function syncClientTags(env: Record<string, string | undefined>, se
   } catch {
     reason = "ac_sync_failed";
   }
-  if (!dry && (result.client_bms.tagged || result.kai_buyer.tagged || missing.length)) {
-    const posted = await postNotice(INTEL_CHANNEL, summary(result, missing, Boolean(reason)), { fetch: send });
-    if (!posted.ok) reason ??= "slack_failed";
-  }
+  if (!await notify(reason, missing)) reason ??= "slack_failed";
   const report = { dry, counts: result, noEmail: missing.length };
   return reason ? { ok: false, reason, ...report } : { ok: true, ...report };
 }

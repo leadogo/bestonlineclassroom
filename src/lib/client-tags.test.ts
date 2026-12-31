@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { GET, POST } from "../app/api/cron/client-tags/route.ts";
+import { contactIdByPhone } from "./activecampaign.ts";
 import { syncClientTags } from "./client-tags.ts";
 import { INTEL_CHANNEL, noticeIssues, renderNotice, type Notice } from "./slack.ts";
 
@@ -66,9 +67,9 @@ function fixture() {
     if (url.pathname === "/api/3/contacts" && method === "GET") {
       if (params.has("tagid")) return Response.json({ contacts: params.get("tagid") === "505"
         ? [{ id: "3", email: "known@example.org" }] : [] });
-      if (params.has("phone")) {
-        assert.equal(params.get("phone"), phone);
-        return Response.json({ contacts: [{ id: "2", phone }] });
+      if (params.has("search")) {
+        assert.equal(params.get("search"), phone);
+        return Response.json({ contacts: [{ id: "2", phone: "1 (202) 555-0101" }] });
       }
       const email = params.get("email");
       return Response.json({ contacts: email === "buyer@example.org" ? [{ id: "1", email }] : [] });
@@ -96,9 +97,9 @@ test("nightly sync pages all boards, skips tests, dedupes per tag, handles phone
   assert.deepEqual(f.writes, [{ contact: "1", tag: "505" }, { contact: "2", tag: "505" }, { contact: "1", tag: "506" }]);
   const ac = f.calls.filter(c => c.url.host === "ac.invalid");
   assert.deepEqual(ac.flatMap(c => c.url.searchParams.getAll("email")), ["buyer@example.org", "old@example.org", "missing@example.org"]);
-  const phone = ac.findIndex(c => c.url.searchParams.has("phone"));
+  const phone = ac.findIndex(c => c.url.searchParams.has("search"));
   assert.equal(ac[phone - 1].url.searchParams.get("email"), "old@example.org");
-  assert.equal(ac.filter(c => c.url.searchParams.has("phone")).length, 1);
+  assert.equal(ac.filter(c => c.url.searchParams.has("search")).length, 1);
   for (let i = 4; i < ac.length; i++) assert.ok(ac[i].time - ac[i - 4].time >= 1000);
   assert.equal(f.calls.some(c => c.method === "DELETE"), false);
   assert.equal(ac.some(c => c.method === "POST" && c.url.pathname !== "/api/3/contactTags"), false);
@@ -126,7 +127,7 @@ test("dry=1 returns counts with zero POSTs or DELETEs, including on the manual r
   assert.ok(f.calls.every(call => call.method === "GET"));
 });
 
-test("cron bearer, parameters, missing Monday token fail before any fetch", async t => {
+test("invalid cron requests make no calls and a missing Monday token only alerts Slack", async t => {
   const f = fixture();
   t.mock.method(globalThis, "fetch", f.send);
   assert.equal((await GET(new Request(request().url))).status, 401);
@@ -134,15 +135,17 @@ test("cron bearer, parameters, missing Monday token fail before any fetch", asyn
   assert.equal((await GET(request("?dry=0"))).status, 400);
   assert.equal((await GET(request("?unexpected=1"))).status, 400);
   assert.equal((await POST(request("", "POST"))).status, 400);
+  assert.equal(f.calls.length, 0);
   delete process.env.MONDAY_API_TOKEN;
   t.after(() => { process.env.MONDAY_API_TOKEN = env.MONDAY_API_TOKEN; });
   const response = await POST(request("?now=1", "POST"));
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { ok: false, reason: "monday_token_missing" });
-  assert.equal(f.calls.length, 0);
+  assert.deepEqual(f.calls.map(c => c.url.host), ["bridge.invalid"]);
+  assertStopped(f.notices, "monday_token_missing");
 });
 
-test("quiet when unchanged, posts missing names alone, and rejects partial GraphQL data before AC", async () => {
+test("quiet when unchanged, posts missing names alone", async () => {
   const f = fixture();
   for (const items of [f.first, f.old, f.kai]) items.length = 0;
   f.next.splice(0, 1);
@@ -152,8 +155,71 @@ test("quiet when unchanged, posts missing names alone, and rejects partial Graph
   assert.equal((await syncClientTags(env, f.send, false)).ok, true);
   assert.equal(f.notices.length, 1);
   assert.match(renderNotice(f.notices[0].notice), /No address/);
-  const failed = await syncClientTags(env, async () => Response.json({ errors: [{}], data: { boards: [] } }), false);
+  assert.deepEqual(f.writes, []);
+});
+
+function assertStopped(notices: { channel: string; notice: Notice }[], reason: string) {
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].channel, INTEL_CHANNEL);
+  const { notice } = notices[0];
+  assert.deepEqual(noticeIssues(notice), []);
+  const text = renderNotice(notice);
+  assert.match(text, /stopped early/);
+  assert.ok(text.includes(reason));
+}
+
+test("early failures report the reason once, even before any rows, and dry failures stay quiet", async () => {
+  for (const [config, reason] of [
+    [{ ...env, ACTIVECAMPAIGN_API_KEY: "" }, "ac_config_missing"],
+    [env, "monday_read_failed"],
+  ] as const) {
+    const f = fixture();
+    const send: typeof fetch = async (input, init) => new URL(String(input)).host === "api.monday.com"
+      ? Response.json({ errors: [{}], data: { boards: [] } }) : f.send(input, init);
+    assert.equal((await syncClientTags(config, send, true)).reason, reason);
+    assert.equal(f.calls.length, 0);
+    assert.equal((await syncClientTags(config, send, false)).reason, reason);
+    assert.deepEqual(f.calls.map(c => c.url.host), ["bridge.invalid"]);
+    assertStopped(f.notices, reason);
+  }
+});
+
+test("TEST is a case-insensitive whole word, including next to punctuation", async () => {
+  const f = fixture();
+  for (const items of [f.first, f.next, f.old, f.kai]) items.length = 0;
+  for (const name of ["Celeste", "Contessa", "Testa", "Contest", "Test", "Client (tEsT)", "TEST-only"]) {
+    f.first.push(row(name, ""));
+  }
+  const result = await syncClientTags(env, f.send, false);
+  assert.equal(result.ok, true);
+  assert.equal(f.notices.length, 1);
+  assert.equal(f.notices[0].notice.note, "Monday rows without a valid email — Celeste, Contessa, Testa, Contest");
+});
+
+test("phone search accepts only a single exact match after normalizing digits", async () => {
+  const phone = "+1 202 555 0101";
+  const match = { id: "7", phone: "1 (202) 555-0101" };
+  for (const [contacts, expected] of [
+    [[match], "7"], [[match, { ...match, id: "8" }], null], [[{ id: "9", phone: "2025550101" }], null], [[], null],
+  ] as const) {
+    const send: typeof fetch = async input => {
+      const url = new URL(String(input));
+      assert.equal(url.pathname, "/api/3/contacts");
+      assert.deepEqual([...url.searchParams], [["search", phone]]);
+      return Response.json({ contacts });
+    };
+    assert.equal(await contactIdByPhone(phone, { base: "https://ac.invalid", key: "fixture", interval: 251, send }), expected);
+  }
+});
+
+test("a rejected Monday token alerts Slack without AC calls or leaking upstream errors", async () => {
+  const f = fixture();
+  const failed = await syncClientTags(env, async (input, init) => new URL(String(input)).host === "api.monday.com"
+    ? new Response("private error", { status: 401 }) : f.send(input, init), false);
   assert.equal(failed.reason, "monday_read_failed");
+  assertStopped(f.notices, "monday_read_failed");
+  assert.doesNotMatch(renderNotice(f.notices[0].notice), /private error/);
+  assert.deepEqual(f.calls.map(c => c.url.host), ["bridge.invalid"]);
   assert.deepEqual(f.writes, []);
 });
 
@@ -168,9 +234,10 @@ test("429 backs off, retries once and never falls through to phone on lookup fai
     return new Response(null, { status: 429 });
   }, false);
   assert.equal(result.reason, "ac_sync_failed");
+  assertStopped(f.notices, "ac_sync_failed");
   assert.equal(attempts.length, 2);
   assert.ok(attempts[1] - attempts[0] >= 1490);
-  assert.ok(f.calls.every(c => !c.url.searchParams.has("phone")));
+  assert.ok(f.calls.every(c => !c.url.searchParams.has("search")));
   assert.deepEqual(f.writes, []);
 });
 
@@ -187,7 +254,7 @@ test("AC membership pages to the end and a prefix phone match cannot tag another
       if (offsets.length === 1) return Response.json({ contacts: Array.from({ length: 100 }, (_, i) =>
         ({ id: String(i + 5), email: i + "@example.org" })) });
     }
-    if (params.has("phone")) return Response.json({ contacts: [{ id: "4", phone: "+120255501011" }] });
+    if (params.has("search")) return Response.json({ contacts: [{ id: "4", phone: "+120255501011" }] });
     return f.send(input, init);
   }, false);
   assert.equal(result.ok, true);
