@@ -11,9 +11,10 @@ export type Recording = typeof recordings[number];
 export type Person = Pick<RegisterInput, "first_name" | "email" | "phone">;
 
 export function invitationsEnabled(email: string, env = process.env) {
-  if (env.silent_recording_registration_enabled !== "1" || !normalizeEmail(email) || isTestIdentity(email)) return false;
+  const address = normalizeEmail(email);
+  if (env.silent_recording_registration_enabled !== "1" || !address || isTestIdentity(address)) return false;
   const only = env.SILENT_RECORDING_ONLY_EMAIL?.trim().toLowerCase();
-  return !only || email === only;
+  return !only || address === only;
 }
 
 export async function recordingSeat(person: Person, slug: Recording, activate: boolean,

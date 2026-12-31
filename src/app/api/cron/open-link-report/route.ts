@@ -18,7 +18,7 @@ const BASELINE_NIGHTS = 7;
 /** Tonight's Skool broadcast, scored from the room's own tables (SPEC-show-rate-recovery.md W4). */
 async function scoreBroadcast(eventId: string, date: string, ctaAt: number): Promise<BroadcastResult> {
   const cards = await db().from("link_clicks").select("id", { count: "exact", head: true }).eq("event_id", eventId).eq("path", "w").eq("outcome", "prompt").eq("src", "skool").eq("session_date", date);
-  const regs = await db().from("registrants").select("id").eq("event_id", eventId).eq("source", "skool").eq("session_date", date);
+  const regs = await db().from("registrants").select("id").eq("silent", false).eq("event_id", eventId).eq("source", "skool").eq("session_date", date);
   const ids = (regs.data ?? []).map((r) => r.id as string);
   let joined = 0, atPitch = 0, booked = 0;
   if (ids.length) {
@@ -34,7 +34,7 @@ async function scoreBroadcast(eventId: string, date: string, ctaAt: number): Pro
 
 async function funnel(eventId: string, from: string, to: string): Promise<Funnel> {
   const cards = await db().from("link_clicks").select("id", { count: "exact", head: true }).eq("event_id", eventId).eq("path", "w").eq("outcome", "prompt").gte("session_date", from).lte("session_date", to);
-  const submitted = await db().from("registrants").select("id", { count: "exact", head: true }).eq("event_id", eventId).in("source", GUEST_SOURCES).gte("session_date", from).lte("session_date", to);
+  const submitted = await db().from("registrants").select("id", { count: "exact", head: true }).eq("silent", false).eq("event_id", eventId).in("source", GUEST_SOURCES).gte("session_date", from).lte("session_date", to);
   const joined = await db().from("attendance").select("id, registrant:registrants!inner(event_id, source)", { count: "exact", head: true }).eq("kind", "live").gte("session_date", from).lte("session_date", to).eq("registrant.event_id", eventId).in("registrant.source", GUEST_SOURCES);
   return { cards: cards.count ?? 0, submitted: submitted.count ?? 0, joined: joined.count ?? 0 };
 }
@@ -63,7 +63,7 @@ export async function GET(request: Request) {
     const openLink = e.open_link_field === "email" && e.open_link_email_since
       ? { title: e.title, date: today, tonight: await funnel(e.id, today, today), baseline: await funnel(e.id, shiftDay(e.open_link_email_since, -BASELINE_NIGHTS), shiftDay(e.open_link_email_since, -1)), nights: BASELINE_NIGHTS }
       : null;
-    const walled = await db().from("registrants").select("id", { count: "exact", head: true }).eq("event_id", e.id).eq("session_date", today).eq("block_reason", "client");
+    const walled = await db().from("registrants").select("id", { count: "exact", head: true }).eq("silent", false).eq("event_id", e.id).eq("session_date", today).eq("block_reason", "client");
     const hits = await db().from("link_clicks").select("id", { count: "exact", head: true }).eq("event_id", e.id).eq("session_date", today).eq("outcome", "walled");
     const joins = await loadJoinSources(e.id, today, e.cta_at_seconds ?? 4500);
     const posted = await db().from("skool_broadcasts").select("id, weekday, title").eq("group_slug", SKOOL_GROUP).eq("broadcast_date", today).eq("status", "posted").maybeSingle();

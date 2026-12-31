@@ -70,6 +70,8 @@ export async function allPages<T>(path: string, pick: (page: unknown) => T[]): P
   }
 }
 
+export const LINK_BUDGET_MS = 240_000;
+
 const dayIso = (d: Date, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(d);
 
 /**
@@ -80,7 +82,6 @@ const dayIso = (d: Date, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZ
  * contact whose join field is not a personal link; the writes go newest first until the budget is spent, each with one
  * read of the contact's own field values (the replay field's id), a room row when the email has none, and both links.
  */
-export const LINK_BUDGET_MS = 240_000;
 export async function sweepLinks(opts: { apply: boolean; budgetMs?: number; eventSlug?: string; now?: Date; full?: boolean; sinceDays?: number }): Promise<SweepResult> {
   const t0 = Date.now();
   const budget = opts.budgetMs ?? LINK_BUDGET_MS;

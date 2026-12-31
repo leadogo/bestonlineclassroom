@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reserveRecordings } from "./silent-registration.ts";
+import { invitationsEnabled, reserveRecordings } from "./silent-registration.ts";
+import { resumePosition, newCode, openInvitation, seatFields, signupUrl, SHORT_CODE, type Invitation } from "./invitations.ts";
+import { currentOrNextSession, AILG_R } from "./daily-schedule.ts";
+import { TOKEN_RE } from "./registrants.ts";
 
 const person = { email: "person@example.invalid", first_name: "Person", phone: "" };
 
@@ -19,13 +22,10 @@ test("silent reservations are opt-in, restricted to the pilot if set, never live
   await reserveRecordings({ ...person, email: "a-test-sample@thefuturerealestateagent.com" }, reserve);
   assert.equal(reserve.mock.callCount(), 0);
   process.env[pilot] = person.email.toUpperCase();
+  assert.ok(invitationsEnabled("  " + person.email.toUpperCase() + " "));
   await reserveRecordings(person, reserve);
   assert.deepEqual(reserve.mock.calls.map(c => c.arguments), [[person, "ailg-r", false], [person, "kai-r", false]]);
 });
-
-import { newCode, openInvitation, seatFields, signupUrl, SHORT_CODE, type Invitation } from "./invitations.ts";
-import { currentOrNextSession, AILG_R } from "./daily-schedule.ts";
-import { TOKEN_RE } from "./registrants.ts";
 
 test("short links use only the two seat fields and cannot collide with room tokens", async () => {
   const links = (["ailg-r", "kai-r"] as const).map(kind => ({
@@ -66,8 +66,6 @@ test("a seat tap at 7 Eastern stays tonight through the video, then skips blacko
     }
   }
 });
-
-import { resumePosition } from "./invitations.ts";
 
 test("replay starts on the last tracked minute with no placeholder for unknown offsets", () => {
   assert.equal(resumePosition(1379, 8386), 1320);
