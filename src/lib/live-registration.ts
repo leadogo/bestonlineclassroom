@@ -4,6 +4,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { AILG_LIVE, CHALLENGE, CHALLENGE_NAME, secondDay, liveJoinUrl, signupEvent } from "./live-events.ts";
 import { emailHash, isTestIdentity, newToken, replayUrl, type RegisterInput } from "./registrants.ts";
 import { tryZoom, type ZoomClient } from "./zoom-registration.ts";
+import { activeCampaignConfigured } from "./activecampaign.ts";
+import { tagLiveRegistration } from "./live-window.ts";
 
 function consentTime(value: string) {
   if (!/^(?!0000)\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:0\d|1[0-4]):\d{2})$/.test(value) ||
@@ -66,7 +68,12 @@ export async function registerLive(db: SupabaseClient, input: RegisterInput, con
   if (error) return Response.json({ error: "Could not register" }, { status: 500 });
   if (!seat) return Response.json({ error: "No live session" }, { status: 404 });
   const { seat_id: registrant_id, seat_token: token } = seat;
-  if (seat.created && event === AILG_LIVE) queueLiveConfirmation(db, registrant_id, token, defer);
+  if (seat.created && event === AILG_LIVE) {
+    queueLiveConfirmation(db, registrant_id, token, defer);
+    if (activeCampaignConfigured() && input.email && !isTestIdentity(input.email)) {
+      defer(() => tagLiveRegistration(input.email));
+    }
+  }
   // The stable join link works while Zoom is pending. Only new seats get a
   // first attempt here. The lease and retry sweep cover interrupted callbacks.
   function prepare(id: string, ready: boolean, created: boolean) {

@@ -45,6 +45,7 @@ const started = Date.now();
 let lastAnswer;
 let noDates = false;
 const requests = [];
+const windowWrites = [];
 const payments = new Map();
 const recording = "https://fixture.public.blob.vercel-storage.com/videos/ailg-l/fixture.mp4";
 const past = { ends_at: "2020-07-10T01:00:00Z", recording_url: recording };
@@ -60,6 +61,8 @@ let includeEncore = false;
 const fixture = http.createServer(async (request, response) => {
   const { pathname, searchParams: q } = new URL(request.url, "http://localhost");
   const table = pathname.split("/").at(-1);
+  // With AC configured the booking fixtures also check for background jobs.
+  if (table === "claim_booking_ac") return response.end("[]");
   requests.push(table);
   const send = value => {
     response.setHeader("Content-Type", "application/json");
@@ -72,6 +75,14 @@ const fixture = http.createServer(async (request, response) => {
     return response.end();
   }
   switch (table) {
+    case "contacts":
+      assert.equal(request.method, "GET");
+      assert.equal(q.get("email"), person.email);
+      return send({ contacts: [{ id: "101", email: person.email }] });
+    case "contactTags":
+      assert.equal(request.method, "POST");
+      windowWrites.push(JSON.parse(text));
+      return send({ contactTag: { id: "102" } });
     case "purchases": {
       if (request.method === "POST") {
         const row = JSON.parse(text);
@@ -251,6 +262,7 @@ async function testRoutes() {
     env: {
       PATH: process.env.PATH, NEXT_TELEMETRY_DISABLED: "1", REGISTER_SECRET: "fixture", PREVIEW_KEY: "test-room", CRON_SECRET: "fixture",
       SUPABASE_URL: "http://127.0.0.1:" + fixture.address().port, SUPABASE_SERVICE_ROLE_KEY: "fixture",
+      ACTIVECAMPAIGN_API_URL: "http://127.0.0.1:" + fixture.address().port, ACTIVECAMPAIGN_API_KEY: "fixture",
       FAST_START_SECRET: "fixture", VIP_WELCOME_ON: "0", ZOOM_ACCOUNT_ID: "", ZOOM_CLIENT_ID: "", ZOOM_CLIENT_SECRET: "",
     },
     stdio: "ignore",
@@ -432,6 +444,8 @@ async function testRoutes() {
       assert.equal(first.session_date, session_date);
       assert.deepEqual(JSON.parse(await call("register", signup)), { ...first, created: false });
       assert.deepEqual(JSON.parse(await call("register", { ...signup, registration_id: alias })), { ...first, created: false });
+      for (let i = 0; !windowWrites.length && i < 50; i++) await delay(50);
+      assert.deepEqual(windowWrites, [{ contactTag: { contact: "101", tag: "525" } }]);
       await checkPayment(alias, seat);
       await checkPayment(rid, seat);
       const live = JSON.parse(await call(status + rid));
@@ -525,6 +539,7 @@ async function testRoutes() {
       assert.deepEqual(result[field], [], name);
       assert.deepEqual(requests, name === "reminders" ? ["ailgr_off_days", "events"] : ["events"], name);
     }
+    assert.equal(windowWrites.length, 1);
     console.log("Live and recorded APIs passed without rollout flags");
   } finally {
     child.kill();
