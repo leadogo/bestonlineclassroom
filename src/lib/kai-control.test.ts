@@ -174,3 +174,14 @@ test("Katherine rejoin verifies the personal URL in the configured field only", 
   assert.equal(await send(seat, async () => true), "tagged");
   assert.deepEqual(writes, [{ contactTag: { contact: "1", tag: "7" } }]);
 });
+
+test("Katherine's existing checkout becomes the same /buy link in the display, confirmation and Zoom post", async () => {
+  const env = { ...paused, KAI_CHECKOUT_URL: "https://thefuturerealestateagent.com/katherine/checkout?utm_content=chat" };
+  const buy = "https://thefuturerealestateagent.com/katherine/buy?utm_content=chat";
+  assert.equal(controlPitch("kai-live", env).link, buy);
+  const f = fixture();
+  const key = (await f.read(env))!.view.keys!.booking;
+  assert.equal(await f.press(key, { ...env, KAI_CHECKOUT_URL: buy }), "Posted in Zoom chat.");
+  assert.deepEqual(f.chats, ["Here’s the Katherine AI checkout link: " + buy]);
+  assert.deepEqual(f.tags, []);
+});
