@@ -198,3 +198,15 @@ export async function setLinks(email: string, token: string): Promise<boolean> {
   }
   return ok;
 }
+
+// A partial update. No lists, tags, other fields or contact profile changes.
+export type InvitationField = { field: "122" | "123" | "124" | "125" | "126" | "127" | "128" | "129" | "130"; value: string };
+export async function writeInvitationFields(target: { email: string } | { id: string }, fieldValues: InvitationField[]) {
+  if (!fieldValues.length) return;
+  const byId = "id" in target;
+  const result = await acApi<{ contact: { id: string } }>(byId ? "/contacts/" + target.id : "/contact/sync", {
+    method: byId ? "PUT" : "POST",
+    body: JSON.stringify({ contact: { ...(!byId && target), fieldValues } }),
+  });
+  if (!result?.contact?.id || (byId && String(result.contact.id) !== target.id)) throw Error("Invitation field write failed");
+}

@@ -1,4 +1,4 @@
-import { reserveRecordings } from "@/lib/silent-registration";
+import { afterSignup } from "@/lib/invitations";
 import { after } from "next/server";
 import { bearerOk } from "@/lib/purchases";
 import { db } from "@/lib/db";
@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     if (!consent) return Response.json({ error: "Invalid consent" }, { status: 422 });
     try {
       const response = await registerLive(db(), input, consent, zoomClient(), receivedAt, after);
-      if (response.ok) after(async () => { await reserveRecordings(input); });
+      if (response.ok) after(() => afterSignup(input));
       return response;
     } catch {
       return Response.json({ error: "Could not register" }, { status: 500 });
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
 
   const r = await register(input);
   if (!r.ok) return Response.json({ error: r.error }, { status: r.status });
-  after(async () => { await reserveRecordings(input); });
+  after(() => afterSignup(input));
   const { id, token, session } = r;
 
   return Response.json({

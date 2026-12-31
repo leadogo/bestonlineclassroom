@@ -59,3 +59,54 @@ begin
 end $$;
 revoke all on function recording_seat(text,jsonb,date,text) from public,anon,authenticated;
 grant execute on function recording_seat(text,jsonb,date,text) to service_role;
+
+-- Codes are opaque bearer credentials. Never expose a listing to the browser.
+create table invitation_links (
+  code text primary key check(code ~ '^[A-Za-z0-9]{6}$'),
+  kind text not null check(kind in ('ailg-r','kai-r','resume','ailg-l','kai-live','challenge')),
+  email text not null,
+  first_name text not null,
+  phone text not null,
+  scope text not null,
+  resume_seconds integer,
+  expires_at timestamptz not null,
+  unique(email,kind,scope)
+);
+alter table invitation_links enable row level security;
+
+-- Preserve the code on retries, including two simultaneous first signups.
+create function save_invitations(p_links jsonb) returns setof invitation_links
+language sql security invoker set search_path = public, pg_temp as $$
+  insert into invitation_links as l
+    select * from jsonb_populate_recordset(null::invitation_links,p_links)
+    order by email,kind,scope
+  on conflict(email,kind,scope) do update set
+    first_name=excluded.first_name,phone=excluded.phone,
+    code=case when l.expires_at<=now() then excluded.code else l.code end,
+    expires_at=excluded.expires_at,resume_seconds=excluded.resume_seconds
+  returning l.*
+$$;
+
+-- Bound guesses across instances. Store only a daily salted address hash.
+create table invitation_attempts (
+  bucket text primary key, minute timestamptz not null, attempts int not null
+);
+alter table invitation_attempts enable row level security;
+create index invitation_attempt_minute on invitation_attempts(minute);
+create function resolve_invitation(p_code text,p_bucket text) returns setof invitation_links
+language plpgsql security invoker set search_path = public, pg_temp as $$
+declare hits int;
+begin
+  delete from invitation_attempts where minute < now()-interval '1 day';
+  insert into invitation_attempts as a values(p_bucket,date_trunc('minute',now()),1)
+    on conflict(bucket) do update set minute=excluded.minute,
+      attempts=case when a.minute=excluded.minute then a.attempts+1 else 1 end
+    returning attempts into hits;
+  if hits <= 20 then
+    return query select * from invitation_links where code=p_code and expires_at>now();
+  end if;
+end $$;
+revoke all on invitation_links,invitation_attempts from anon,authenticated,public;
+grant all on invitation_links,invitation_attempts to service_role;
+revoke all on function save_invitations(jsonb),resolve_invitation(text,text) from public,anon,authenticated;
+grant execute on function save_invitations(jsonb),resolve_invitation(text,text) to service_role;

@@ -33,4 +33,20 @@ begin
   assert recording_seat('ailg-r',person,today+1,'aaaazbbbbbcc')='dddddbbbbbcc';
   assert not exists(select from registrants where silent and event_id=eid);
 end $$;
+do $$
+declare
+  links jsonb := '[{"code":"aB23z9","email":"silent@example.invalid","kind":"ailg-r","scope":"","first_name":"Test","phone":"","expires_at":"2099-01-01"}]';
+begin
+  assert not has_table_privilege('anon','invitation_links','select');
+  assert not has_function_privilege('authenticated','resolve_invitation(text,text)','execute');
+  assert (select code from save_invitations(links))='aB23z9';
+  assert (select code from save_invitations(jsonb_set(links,'{0,code}','"Zy23z9"')))='aB23z9';
+  assert not exists(select from resolve_invitation('ab23z9','a'));
+  assert exists(select from resolve_invitation('aB23z9','a'));
+  for i in 1..20 loop perform resolve_invitation('xxxxxx','a'); end loop;
+  assert not exists(select from resolve_invitation('aB23z9','a'));
+  assert exists(select from resolve_invitation('aB23z9','b'));
+  update invitation_links set expires_at=now();
+  assert not exists(select from resolve_invitation('aB23z9','b'));
+end $$;
 rollback;

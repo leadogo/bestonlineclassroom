@@ -1,3 +1,5 @@
+import { resolveInvitation, SHORT_CODE, signupUrl } from "@/lib/invitations";
+import { InvitationForm } from "./InvitationForm";
 import { offDays } from "@/lib/off-days";
 import { LIVE_SLUG_FILTER, roomEvent } from "@/lib/events";
 import { notFound, redirect } from "next/navigation";
@@ -34,6 +36,11 @@ export default async function JoinPage({ params, searchParams }: { params: Promi
   // An email security scanner opening the link (SPEC-link-opens.md, A; the address tell of SPEC-friday-unattended.md, D): it sees the page, nothing else happens.
   const scanner = isScannerAgent(ua) || (ip && TOKEN_RE.test(token) ? await isScannerAddress(ip, token, ua) : false);
   if (await ipBlocked(ip)) return <main className="flex min-h-screen items-center justify-center p-6 text-center text-base text-muted">This room isn&apos;t available.</main>;
+  if (SHORT_CODE.test(token)) {
+    if (scanner || h.get("purpose") === "prefetch" || h.has("next-router-prefetch") ||
+        !await resolveInvitation(token, ip).catch(() => null)) redirect(signupUrl(token));
+    return <InvitationForm code={token} />;
+  }
   const r = TOKEN_RE.test(token) ? await registrantByToken(token).catch(() => null) : null;
   if (r && !roomEvent(r.event)) notFound();
   if (!r) {

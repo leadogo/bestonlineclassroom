@@ -14,3 +14,5 @@ drop function recording_seat(text,jsonb,date,text);
 drop index registrant_recording_identity;
 alter table registrants drop column silent;
 delete from _migrations where name='087_silent_registration.sql';
+drop function resolve_invitation(text,text),save_invitations(jsonb);
+drop table invitation_attempts,invitation_links;
