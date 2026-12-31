@@ -53,7 +53,7 @@ function CtaButton({ cta, size = "lg", onClick }: { cta: Cta; size?: "lg" | "sm"
   );
 }
 
-export function ReplayView({ token, firstName, title, logoUrl, seconds, cta: ctaIn, chapters, params, expiresAt, serverNow, copy }: { token: string; firstName: string; title: string; logoUrl: string | null; seconds: number; cta: Cta | null; chapters: Chapter[]; params: Record<string, string>; expiresAt: number | null; serverNow: number; copy: ReplayCopy }) {
+export function ReplayView({ token, firstName, title, logoUrl, seconds, cta: ctaIn, chapters, params, expiresAt, serverNow, copy, liveSignup }: { liveSignup?: string; token: string; firstName: string; title: string; logoUrl: string | null; seconds: number; cta: Cta | null; chapters: Chapter[]; params: Record<string, string>; expiresAt: number | null; serverNow: number; copy: ReplayCopy }) {
   const REPLAY_COPY = copy;
   const cta = ctaIn ? { ...ctaIn, label: REPLAY_COPY.ctaLabel || ctaIn.label } : null;
   const player = useRef<ReplayPlayerHandle>(null);
@@ -73,8 +73,17 @@ export function ReplayView({ token, firstName, title, logoUrl, seconds, cta: cta
     return () => clearInterval(id);
   }, [serverNow]);
 
+  // The AILG Live deadline also applies to an already-open player.
+  useEffect(() => {
+    if (!liveSignup || expiresAt === null) return;
+    const timer = setTimeout(() => setNow(expiresAt), Math.max(0, expiresAt - serverNow));
+    return () => clearTimeout(timer);
+  }, [liveSignup, expiresAt, serverNow]);
+
   // A beat every 30 s while playing, the position remembered on this device, the way out recorded.
   useEffect(() => {
+    // Recorded-room attendance and CTA endpoints exclude Zoom seats.
+    if (liveSignup) return;
     let playing = false;
     const beat = () => {
       if (!playing) return;
@@ -104,7 +113,7 @@ export function ReplayView({ token, firstName, title, logoUrl, seconds, cta: cta
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("pagehide", leave);
     };
-  }, [token, key, params]);
+  }, [token, key, params, liveSignup]);
 
   function onTime(t: number) {
     last.current = t;
@@ -120,6 +129,7 @@ export function ReplayView({ token, firstName, title, logoUrl, seconds, cta: cta
   }
 
   function clicked() {
+    if (liveSignup) return;
     try {
       navigator.sendBeacon("/api/cta", new Blob([JSON.stringify({ token, kind: "replay" })], { type: "application/json" }));
     } catch {
@@ -127,6 +137,9 @@ export function ReplayView({ token, firstName, title, logoUrl, seconds, cta: cta
     }
   }
 
+  if (liveSignup && expiresAt !== null && now >= expiresAt) {
+    return <ReplayExpired logoUrl={logoUrl} cta={cta} onClickHref={liveSignup} copy={copy} />;
+  }
   return (
     <main onContextMenu={(e) => e.preventDefault()} className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pb-28 sm:px-6 sm:pb-12" style={{ paddingTop: "calc(1rem + env(safe-area-inset-top, 0px))" }}>
       <header className="flex items-center justify-between gap-4">

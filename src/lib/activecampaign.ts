@@ -34,7 +34,7 @@ async function apiRaw<T>(path: string, init: RequestInit = {}, retried = false):
     if (res.status !== 404 && res.status !== 422) console.error("[activecampaign]", path.split("?")[0], res.status);
     return { status: res.status, body: null };
   }
-  return { status: res.status, body: (await res.json()) as T };
+  return { status: res.status, body: res.status === 204 ? null : (await res.json()) as T };
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T | null> {
@@ -137,7 +137,7 @@ export async function lastAutomationEntry(cid: string, automation: string): Prom
 export async function removeContactTag(contactTagId: string): Promise<boolean> {
   if (!activeCampaignConfigured()) return false;
   const r = await apiRaw<unknown>(`/contactTags/${contactTagId}`, { method: "DELETE" });
-  return r.status === 200 || r.status === 404;
+  return r.status === 200 || r.status === 204 || r.status === 404;
 }
 
 /** The personal watch link's shape and the two fields that hold it (SPEC-friday-unattended.md, E1; `watch.` is the texting domain, SPEC-show-rate-recovery.md). */

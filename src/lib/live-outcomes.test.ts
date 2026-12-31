@@ -397,7 +397,7 @@ test("later sessions auto-release only reviewed seats with a valid funnel and Ch
   f.presses = [];
   assert.deepEqual((await planCronOutcomes(now)).plan, []);
   f.presses = [firstPress];
-  for (const [slug, day, prefix] of [["ailg-l", "", "ailgl"], ["kai-live", "", "kai"],
+  for (const [slug, day, prefix] of [["ailg-l", "", "ailgl"], ["kai-live", "", "kail"],
     ["challenge", "d1", "chal_d1"], ["challenge", "d2", "chal_d2"]]) {
     f.event.slug = slug;
     f.session.session = day || null;
@@ -480,7 +480,9 @@ test("Katherine attendance stays reviewable without AC contact or tag requests b
   const f = staged();
   f.session.session_date = "2027-01-06";
   f.event.slug = "kai-live";
-  assert.equal((await planCronOutcomes(now)).plan.length, 3);
+  const { plan } = await planCronOutcomes(now);
+  assert.equal(plan.length, 3);
+  assert.ok(plan.some(p => "live" in p && p.live.history?.includes("kail_2027-01-06_noshow") && p.live.history.includes("kail_noshow")));
   const result = await pushOutcomeTags();
   assert.equal(result.owed, 3);
   assert.equal(result.sent, 0);

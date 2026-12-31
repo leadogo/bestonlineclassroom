@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createClient } from "@supabase/supabase-js";
-import { challengeBookings } from "./challenge-bookings.ts";
+import { liveBookings } from "./live-bookings.ts";
 import { bookingUrl, challengeDay } from "./challenge-booking.ts";
 import { confirmation, confirmationUrl } from "./challenge-confirmation.ts";
 import { confirmationUrl as liveConfirmation } from "./ailg-confirmation.ts";
@@ -40,11 +40,11 @@ test("a missing Day 2 session logs and skips only that booking in a mixed batch"
     }
   } } });
   const booked_at = "2027-01-13T01:00:00Z";
-  const result = await challengeBookings(db, [
+  const result = await liveBookings(db, [
     { external_id: "before", booked_at, utm_term: "d1" },
     { external_id: "missing", booked_at, utm_term: "d2" },
     { external_id: "after", booked_at },
-  ]);
+  ], "challenge");
   assert.deepEqual(saved, ["before", "after"]);
   assert.equal(result?.stored, 2);
   assert.equal(warn.mock.callCount(), 1);
