@@ -15,7 +15,7 @@ export default async function Blocked({ searchParams }: { searchParams: Promise<
   const me = (await getTeamMember())!;
   const { event } = await searchParams;
   const ids = await assignedEventIds(me);
-  let q = db().from("registrants").select("id, first_name, email, source, session_date, blocked_at, ghosted_at, block_reason, ip, event:events!inner(slug, title, timezone)").or("blocked_at.not.is.null,ghosted_at.not.is.null").order("blocked_at", { ascending: false, nullsFirst: false }).limit(500);
+  let q = db().from("registrants").select("id, first_name, email, source, session_date, blocked_at, ghosted_at, block_reason, ip, event:events!inner(slug, title, timezone)").eq("silent", false).or("blocked_at.not.is.null,ghosted_at.not.is.null").order("blocked_at", { ascending: false, nullsFirst: false }).limit(500);
   if (ids) q = q.in("event_id", ids);
   if (event) q = q.eq("event.slug", event);
   const [{ data }, ipsRes, wallRes, optRes] = await Promise.all([

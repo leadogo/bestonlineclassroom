@@ -25,7 +25,7 @@ export async function POST(request: Request) {
   const token = typeof body.token === "string" ? body.token : "";
   if (!TOKEN_RE.test(token)) return Response.json({ error: "Bad request" }, { status: 400 });
 
-  const reg = await db().from("registrants").select("id, event_id, session_date, first_name, email, token, no_email").eq("token", token).maybeSingle();
+  const reg = await db().from("registrants").select("id, event_id, session_date, first_name, email, token, no_email").eq("silent", false).eq("token", token).maybeSingle();
   if (reg.error || !reg.data) return Response.json({ error: "Not found" }, { status: 404 });
   if (!reg.data.email || reg.data.no_email) return Response.json({ ok: false, reason: "no_email" });
 

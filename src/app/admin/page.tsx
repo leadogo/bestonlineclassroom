@@ -33,7 +33,7 @@ export default async function AdminHome() {
       const session = currentOrNextSession(schedule, now);
       const live = session.start.getTime() <= now.getTime() && now.getTime() < session.end.getTime();
       const [regs, inRoom, last] = await Promise.all([
-        db().from("registrants").select("id", { count: "exact", head: true }).eq("event_id", e.id).eq("session_date", session.date).neq("source", "test"),
+        db().from("registrants").select("id", { count: "exact", head: true }).eq("silent", false).eq("event_id", e.id).eq("session_date", session.date).neq("source", "test"),
         live ? db().from("attendance").select("registrant_id, registrant:registrants!inner(event_id)", { count: "exact", head: true }).eq("session_date", session.date).eq("kind", "live").eq("registrant.event_id", e.id).gte("last_seen_at", new Date(now.getTime() - 120_000).toISOString()) : Promise.resolve({ count: 0 }),
         db().from("session_metrics").select("session_date, registered, joined, live_at_pitch, clicked_offer").eq("event_id", e.id).lt("session_date", session.date).order("session_date", { ascending: false }).limit(1).maybeSingle(),
       ]);

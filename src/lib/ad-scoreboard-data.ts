@@ -42,7 +42,7 @@ export type Scoreboard = { window: WindowKey; since: string; until: string; tz: 
 // Filter before paging so an earlier Zoom signup cannot take first-touch credit.
 export function scoreboardRegistrants(client: ReturnType<typeof db>, from: string) {
   return pageAll<RegistrantRow>((a, b) => client.from("registrants")
-    .select("id, email_hash, created_at, ad:attribution->>utm_content, event:events!inner(slug)")
+    .select("id, email_hash, created_at, ad:attribution->>utm_content, event:events!inner(slug)").eq("silent", false)
     .not("event.slug", "in", LIVE_SLUG_FILTER)
     .gte("created_at", from).is("blocked_at", null).not("source", "in", "(test,guest)")
     .order("created_at").order("id").range(a, b));

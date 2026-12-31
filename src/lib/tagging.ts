@@ -11,7 +11,7 @@ export type InstantOutcome = "registered" | "asked_question" | "clicked_offer" |
 export async function tagNow(registrantId: string, outcome: InstantOutcome): Promise<void> {
   if (!activeCampaignConfigured()) return;
   try {
-    const { data: r } = await db().from("registrants").select("id, email, first_name, phone, source, token, event:events!inner(slug,tags)").eq("id", registrantId).not("event.slug", "in", LIVE_SLUG_FILTER).maybeSingle();
+    const { data: r } = await db().from("registrants").select("id, email, first_name, phone, source, token, event:events!inner(slug,tags)").eq("silent", false).eq("id", registrantId).not("event.slug", "in", LIVE_SLUG_FILTER).maybeSingle();
     if (!r || !r.email || r.source === "test") return;
     const event = r.event as unknown as { slug: string; tags?: Record<string, string> };
     const tag = event?.tags?.[outcome];

@@ -18,7 +18,7 @@ export async function GET(request: Request) {
   if (!email || !/^\d{4}$/.test(pin)) return Response.json({ error: "Not found" }, { status: 404 });
   const event = await getEvent(q.get("event") ?? "ailg-r").catch(() => null);
   if (!event) return Response.json({ error: "Not found" }, { status: 404 });
-  const { data } = await db().from("registrants").select("token, site_registration_id, session_date, first_name, phone").eq("event_id", event.id).eq("email", email).order("created_at", { ascending: false }).limit(5);
+  const { data } = await db().from("registrants").select("token, site_registration_id, session_date, first_name, phone").eq("silent", false).eq("event_id", event.id).eq("email", email).order("created_at", { ascending: false }).limit(5);
   const hit = (data ?? []).find((r) => (r.phone ?? "").replace(/\D/g, "").slice(-4) === pin);
   if (!hit) return Response.json({ error: "Not found" }, { status: 404 });
   return Response.json({ token: hit.token, site_registration_id: hit.site_registration_id, session_date: hit.session_date, first_name: hit.first_name }, { headers: { "cache-control": "no-store" } });

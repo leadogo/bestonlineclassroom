@@ -99,7 +99,7 @@ export async function sweepLinks(opts: { apply: boolean; budgetMs?: number; even
   for (const path of sources) for (const c of await allPages<AcContact>(path, (p) => ((p as { contacts?: AcContact[] }).contacts ?? []))) if (!byId.has(c.id)) byId.set(c.id, c);
   const contacts = [...byId.values()].sort((a, b) => (a.cdate < b.cdate ? 1 : -1));
   const tokenByEmail = new Map<string, string>();
-  const rows = await pageAll<{ email: string; token: string }>((from, to) => db().from("registrants").select("email, token").eq("event_id", eventId).not("email", "is", null).order("created_at", { ascending: false }).range(from, to));
+  const rows = await pageAll<{ email: string; token: string }>((from, to) => db().from("registrants").select("email, token").eq("silent", false).eq("event_id", eventId).not("email", "is", null).order("created_at", { ascending: false }).range(from, to));
   for (const r of rows) { const e = r.email.toLowerCase(); if (!tokenByEmail.has(e)) tokenByEmail.set(e, r.token); }
   const plan = linkPlan(contacts, fields, tokenByEmail);
   const result: SweepResult = { scanned: contacts.length, pending: plan.length, written: 0, created: 0, failed: 0, truncated: false, sample: plan.slice(0, 10).map((t) => t.email), scope: opts.full ? "full" : `${days} days` };
@@ -116,7 +116,7 @@ export async function sweepLinks(opts: { apply: boolean; budgetMs?: number; even
         const floor = dayIso(new Date(now.getTime() - 9 * 86_400_000), tz);
         const ins = await db().from("registrants").insert({ event_id: eventId, session_date: dated < floor ? dated : floor, token, first_name: cleanName(t.contact.firstName ?? "") ?? nameFromEmail(t.email), email: t.email, email_hash: emailHash(t.email), phone: (t.contact.phone ?? "").trim().slice(0, 32) || null, source: "legacy", attribution: { ac_sweep: today, ac_contact: t.contact.id } }).select("token").single();
         if (ins.error) {
-          const again = await db().from("registrants").select("token").eq("event_id", eventId).eq("email", t.email).order("created_at", { ascending: false }).limit(1).maybeSingle();
+          const again = await db().from("registrants").select("token").eq("silent", false).eq("event_id", eventId).eq("email", t.email).order("created_at", { ascending: false }).limit(1).maybeSingle();
           if (!again.data) throw new Error(`insert failed: ${ins.error.message}`);
           token = again.data.token as string;
         } else result.created += 1;

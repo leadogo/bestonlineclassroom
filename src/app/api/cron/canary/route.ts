@@ -103,7 +103,7 @@ export async function GET(request: Request) {
     checks.push({ name: "offer link", ok: offer.ok, detail: e.cta_href ? `HTTP ${offer.status}` : "no offer link", short: "offer link" });
     const crowd = await db().from("simulated_messages").select("id", { count: "exact", head: true }).eq("event_id", e.id);
     checks.push({ name: "crowd", ok: (crowd.count ?? 0) > 100, detail: `${crowd.count ?? 0} simulated messages`, short: `${crowd.count ?? 0} simulated messages` });
-    const regs = await db().from("registrants").select("id", { count: "exact", head: true }).eq("event_id", e.id).eq("session_date", session.date).neq("source", "test");
+    const regs = await db().from("registrants").select("id", { count: "exact", head: true }).eq("silent", false).eq("event_id", e.id).eq("session_date", session.date).neq("source", "test");
     checks.push({ name: "registered", ok: (regs.count ?? 0) > 0, detail: `${regs.count ?? 0} hold a link for today`, short: `${regs.count ?? 0} registered` });
     const rules = (e.reminder_rules ?? []).map((r) => r.key);
     checks.push({ name: "reminder rules", ok: rules.includes("before30") && rules.includes("before15"), detail: rules.join(", ") || "none", short: "reminder rules" });

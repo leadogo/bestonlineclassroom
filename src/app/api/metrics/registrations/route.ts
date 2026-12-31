@@ -21,7 +21,7 @@ export async function GET(request: Request) {
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return Response.json({ error: "date=YYYY-MM-DD required" }, { status: 400 });
   const session = sessionFor(scheduleOf(event), date);
   const pitchAt = session && event.cta_at_seconds !== null ? session.start.getTime() + event.cta_at_seconds * 1000 : null;
-  const { data: regs, error } = await db().from("registrants").select("id, site_registration_id, source").eq("event_id", event.id).eq("session_date", date).not("site_registration_id", "is", null).limit(5000);
+  const { data: regs, error } = await db().from("registrants").select("id, site_registration_id, source").eq("silent", false).eq("event_id", event.id).eq("session_date", date).not("site_registration_id", "is", null).limit(5000);
   if (error) return Response.json({ error: "Lookup failed" }, { status: 500 });
   const rows = regs ?? [];
   const att = new Map<string, { joined_at: string; last_seen_at: string; seconds_watched: number; cta_clicked_at: string | null }>();

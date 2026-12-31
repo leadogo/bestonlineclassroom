@@ -337,6 +337,7 @@ test("a live opt-in before a recorded one cannot take credit for its ad or booki
     const q = new URL(String(url)).searchParams;
     if (q.get("offset") !== "0") return Response.json([]);
     assert.match(q.get("select") ?? "", /event:events!inner\(slug\)/);
+    assert.equal(q.get("silent"), "eq.false");
     const excluded = q.get("event.slug");
     const ignored = excluded?.match(/^not\.in\.\((.*)\)$/)?.[1].split(",") ?? [];
     const rows = [

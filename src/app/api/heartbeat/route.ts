@@ -29,7 +29,7 @@ export async function POST(request: Request) {
   const ip = clientIp(request.headers);
   const [fleet, reg] = await Promise.all([
     ip ? isScannerAddress(ip, token, request.headers.get("user-agent")) : Promise.resolve(false),
-    db().from("registrants").select("id, event_id, session_date, ip, blocked_at, email, ghosted_at, auto_ghost_reason, event:events!inner(id, slug, timezone, start_time, video_seconds, days, katherine_enabled, prompts, cta_prompt_minutes, cta_at_seconds, cta_href, kaitlyn_mode)").eq("token", token).not("event.slug", "in", LIVE_SLUG_FILTER).maybeSingle(),
+    db().from("registrants").select("id, event_id, session_date, ip, blocked_at, email, ghosted_at, auto_ghost_reason, event:events!inner(id, slug, timezone, start_time, video_seconds, days, katherine_enabled, prompts, cta_prompt_minutes, cta_at_seconds, cta_href, kaitlyn_mode)").eq("silent", false).eq("token", token).not("event.slug", "in", LIVE_SLUG_FILTER).maybeSingle(),
   ]);
   if (fleet) return new Response(null, { status: 204 });
   if (reg.error || !reg.data) return new Response(null, { status: 404 });
@@ -63,7 +63,7 @@ export async function POST(request: Request) {
       const email = reg.data.email as string;
       const eventId = reg.data.event_id as string;
       after(async () => {
-        const { data: others } = await db().from("registrants").select("id, ghosted_at, blocked_at, session_date").eq("event_id", eventId).eq("email", email).neq("id", id);
+        const { data: others } = await db().from("registrants").select("id, ghosted_at, blocked_at, session_date").eq("silent", false).eq("event_id", eventId).eq("email", email).neq("id", id);
         const ids = (others ?? []).map((o) => o.id as string);
         let prior = 0;
         if (ids.length) { const { data: a } = await db().from("attendance").select("session_date").in("registrant_id", ids).eq("kind", "live").lt("session_date", session_date); prior = new Set((a ?? []).map((x) => x.session_date as string)).size; }

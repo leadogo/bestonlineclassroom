@@ -86,7 +86,7 @@ async function main() {
   // Every room registrant for the event, newest first per email: a person who already has a token keeps it.
   const tokenByEmail = new Map<string, string>();
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await db.from("registrants").select("email, token, created_at").eq("event_id", eventId).not("email", "is", null).order("created_at", { ascending: false }).range(from, from + 999);
+    const { data, error } = await db.from("registrants").select("email, token, created_at").eq("silent", false).eq("event_id", eventId).not("email", "is", null).order("created_at", { ascending: false }).range(from, from + 999);
     if (error) throw new Error(error.message);
     for (const r of data ?? []) { const e = String(r.email).toLowerCase(); if (!tokenByEmail.has(e)) tokenByEmail.set(e, r.token as string); }
     if (!data || data.length < 1000) break;
@@ -111,7 +111,7 @@ async function main() {
         token = newToken();
         const ins = await db.from("registrants").insert({ event_id: eventId, session_date: sessionDate, token, first_name: (c.firstName || email.split("@")[0]).slice(0, 80), email, email_hash: emailHash(email), phone: c.phone || null, source: "legacy", attribution: { ac_backfill: today, ac_contact: c.id } }).select("token").single();
         if (ins.error) {
-          const again = await db.from("registrants").select("token").eq("event_id", eventId).eq("email", email).order("created_at", { ascending: false }).limit(1).maybeSingle();
+          const again = await db.from("registrants").select("token").eq("silent", false).eq("event_id", eventId).eq("email", email).order("created_at", { ascending: false }).limit(1).maybeSingle();
           if (!again.data) throw new Error(`insert failed: ${ins.error.message}`);
           token = again.data.token as string;
         } else created++;

@@ -1,0 +1,61 @@
+set local lock_timeout = '3s';
+
+-- No assigned night. -infinity cannot collide with any dated seat or be picked
+-- by a date window. The placeholder token cannot pass a room token check.
+alter table registrants add column silent boolean not null default false,
+  add constraint silent_placeholder check (not silent or
+    (session_date = '-infinity' and email is not null and token like 'silent:%'
+     and site_registration_id is null and zoom_retry_at is null)) not valid;
+create index registrant_recording_identity on registrants(event_id,email,session_date);
+
+-- Preserve the installed outcome rules, grants and session_metrics dependency.
+do $$
+declare v text := rtrim(pg_get_viewdef('public.registrant_outcomes'::regclass), E'; \n');
+begin
+  if v not like '%registrants r%' or v like '%WHERE r.silent%' then
+    raise exception 'Unexpected registrant_outcomes definition';
+  end if;
+  execute 'create or replace view public.registrant_outcomes as ' || v || ' where not r.silent';
+end $$;
+
+-- One transaction for an open reservation or its activation. Concurrent taps
+-- serialize per identity. A regular registration can still win the dated index.
+create function recording_seat(p_slug text, p_person jsonb, p_date date, p_token text default null)
+returns text language plpgsql security invoker set search_path = public, pg_temp as $$
+declare
+  eid uuid;
+  addr text := lower(trim(p_person->>'email'));
+  saved text;
+  held uuid;
+begin
+  select id into strict eid from events where slug=p_slug and slug in ('ailg-r','kai-r') and join_mode is distinct from 'zoom';
+  if not isfinite(p_date) or p_date is null or nullif(addr,'') is null then raise exception 'Invalid reservation'; end if;
+  perform pg_advisory_xact_lock(hashtextextended(eid::text || addr, 0));
+  select id into held from registrants where event_id=eid and email=addr and silent for update;
+  select token into saved from registrants where event_id=eid and email=addr
+    and not silent and (session_date=p_date or (p_token is null and session_date>p_date))
+    order by session_date limit 1;
+  if found then
+    delete from registrants where id=held and silent;
+    return case when p_token is not null then saved end;
+  end if;
+  if p_token is null and held is not null then return null; end if;
+  begin
+    if held is not null then
+      update registrants set session_date=p_date, silent=false, token=p_token, created_at=now()
+        where id=held returning token into saved;
+    else
+      insert into registrants(event_id,email,email_hash,first_name,phone,source,session_date,token,silent)
+      values(eid,addr,p_person->>'email_hash',p_person->>'first_name',nullif(p_person->>'phone',''),'email',
+        case when p_token is null then '-infinity'::date else p_date end,
+        coalesce(p_token,'silent:'||gen_random_uuid()),p_token is null) returning token into saved;
+    end if;
+  exception when unique_violation then
+    select token into saved from registrants where event_id=eid and email=addr and session_date=p_date;
+    if not found then raise; end if;
+    delete from registrants where id=held and silent;
+  end;
+  return case when p_token is not null then saved end;
+end $$;
+revoke all on function recording_seat(text,jsonb,date,text) from public,anon,authenticated;
+grant execute on function recording_seat(text,jsonb,date,text) to service_role;

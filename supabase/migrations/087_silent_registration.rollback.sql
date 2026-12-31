@@ -1,0 +1,16 @@
+-- Disable the switches and drain workers first. Never convert pending seats
+-- into registrations by removing their flag.
+set local lock_timeout = '3s';
+do $$
+declare v text := rtrim(pg_get_viewdef('public.registrant_outcomes'::regclass), E'; \n');
+begin
+  if exists(select from registrants where silent) then
+    raise exception 'Archive and remove silent reservations before rollback';
+  end if;
+  if v not like '%WHERE (NOT r.silent)' then raise exception 'Check registrant_outcomes before rollback'; end if;
+  execute 'create or replace view public.registrant_outcomes as ' || left(v,-length('WHERE (NOT r.silent)'));
+end $$;
+drop function recording_seat(text,jsonb,date,text);
+drop index registrant_recording_identity;
+alter table registrants drop column silent;
+delete from _migrations where name='087_silent_registration.sql';
