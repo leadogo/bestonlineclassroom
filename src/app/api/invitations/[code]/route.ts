@@ -16,8 +16,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ cod
     location, "cache-control": "private, no-store", "referrer-policy": "no-referrer",
   } });
   const fallback = signupUrl(code);
-  if (!agent || isScannerAgent(agent) || h.get("origin") !== new URL(request.url).origin ||
-      h.get("purpose") === "prefetch" || h.has("next-router-prefetch")) return go(fallback);
+  // Next can construct request.url using the internal server hostname.
+  const host = h.get("host");
+  const protocol = host?.startsWith("127.0.0.1:") || host?.startsWith("localhost:") ? "http" : "https";
+  if (!host || h.get("origin") !== protocol + "://" + host || !agent || isScannerAgent(agent) ||
+      /bot|crawler|spider|preview|unfurl/i.test(agent) || h.has("next-router-prefetch") ||
+      ["purpose", "sec-purpose", "x-purpose"].some(k => /prefetch|preview|prerender/i.test(h.get(k) ?? ""))) return go(fallback);
   try {
     if (await ipBlocked(ip) || (ip && await isScannerAddress(ip, code, agent))) return go(fallback);
     const link = await resolveInvitation(code, ip);
