@@ -1,3 +1,5 @@
+import { AILG_LIVE } from "@/lib/live-events";
+import { liveReplay } from "@/lib/live-replay";
 import { hasReplay } from "@/lib/recorded-events";
 import { roomEvent } from "@/lib/events";
 import { ReplayExpired, ReplayView } from "@/components/replay/ReplayView";
@@ -23,7 +25,7 @@ export const dynamic = "force-dynamic";
 const SITE = "https://thefuturerealestateagent.com/ai-training";
 
 /**
- * The replay (SPEC-replay.md): the same recording, any time within the window, with a real player and the call to
+ * Recorded rooms (SPEC-replay.md): the same recording, any time within the window, with a real player and the call to
  * action throughout. The window (events.replay_hours, 72 tonight) starts at the first open of this link and is
  * stored on the registrant, so it is the same on every device and cannot be reset by clearing a browser.
  */
@@ -31,7 +33,8 @@ export default async function ReplayPage({ params, searchParams }: { params: Pro
   const { token } = await params;
   const sp = await searchParams;
   const r = TOKEN_RE.test(token) ? await registrantByToken(token).catch(() => null) : null;
-  if (r && !roomEvent(r.event)) notFound();
+  const live = r?.event.slug === AILG_LIVE;
+  if (r && !live && !roomEvent(r.event)) notFound();
   const ua = (await headers()).get("user-agent");
   // A scanner or crawler sees the page; it starts no clock, earns no tag and posts nothing.
   const bot = isScannerAgent(ua);
@@ -39,7 +42,7 @@ export default async function ReplayPage({ params, searchParams }: { params: Pro
     return <ReplayExpired logoUrl={r.event.logo_url} cta={null} onClickHref={r.event.end_url}
       copy={replayCopy({ expiredHeadline: "This session has ended", expiredSub: "There is no replay for this masterclass." })} />;
   }
-  if (!r || !r.event.video_url) {
+  if (!r || (!live && !r.event.video_url)) {
     after(() => logClick({ path: "replay", outcome: "invalid", token, userAgent: ua, bot }));
     return (
       <main className="flex min-h-screen items-center justify-center p-6 text-center">
@@ -71,6 +74,30 @@ export default async function ReplayPage({ params, searchParams }: { params: Pro
   const now = new Date();
 
   const cta = e.cta_href ? { label: e.cta_label ?? "Book your call", href: ctaHref(e.cta_href, { first_name: r.first_name, email: r.email, phone: r.phone, rid: r.id }, { ...p, via: "replay" }), at: e.cta_at_seconds ?? 0 } : null;
+
+  if (live) {
+    const replay = await liveReplay(db(), r);
+    if (!replay) notFound();
+    const signup = "https://thefuturerealestateagent.com/live-training";
+    const booking = cta ?? { label: "Book your call", href: "https://join.bookmoreshowings.com/book/ailg-live?rid=" + r.id, at: 0 };
+    const copy = replayCopy({ sub: "Watch the training and book your strategy call.", ...e.replay_copy,
+      reserved: "Replay access ends 48 hours after the session starts.",
+      expiredSub: "The 48-hour replay window has closed. You can register for the next session below." });
+    const outcome = replay.state === "expired" ? "replay_expired" : replay.state === "open" ? "replay" : "countdown";
+    after(() => logClick({ path: "replay", outcome, token, registrantId: r.id, eventId: r.event_id, sessionDate: r.session_date, userAgent: ua, bot }));
+    if (replay.state === "expired") return <ReplayExpired logoUrl={e.logo_url} cta={booking} onClickHref={signup} copy={copy} />;
+    if (replay.state !== "open") {
+      return <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
+        <h1 className="text-2xl font-bold">{replay.state === "early" ? "Your replay opens after the session" : "Your recording is being prepared"}</h1>
+        <p>Come back to this link to watch the replay.</p>
+      </main>;
+    }
+    if (!bot && !r.replay_opened_at) {
+      await db().from("registrants").update({ replay_opened_at: now.toISOString() }).eq("id", r.id).is("replay_opened_at", null);
+    }
+    return <ReplayView token={r.token} firstName={r.first_name} title={e.title} logoUrl={e.logo_url}
+      seconds={0} chapters={[]} cta={booking} params={p} expiresAt={replay.expiresAt} serverNow={now.getTime()} copy={copy} liveSignup={signup} />;
+  }
 
   // The replay opens at the later of the session's end and the event's opening time (8 PM for ailg-r). Before that the
   // link explains, without the word "live" (Jeremy, 2026-09-21). Team members bypass the gate to check the page.

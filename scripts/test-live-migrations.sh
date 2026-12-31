@@ -478,3 +478,9 @@ sql -f supabase/tests/084_funnel_calendar.sql
 sql -1 -f supabase/migrations/084_funnel_calendar.rollback.sql
 apply_migration 084_funnel_calendar.sql
 sql -f supabase/tests/084_funnel_calendar.sql
+
+apply_migration 085_booking_ac.sql
+sql -f supabase/tests/085_booking_ac.sql
+sql -1 -f supabase/migrations/085_booking_ac.rollback.sql
+apply_migration 085_booking_ac.sql
+sql -f supabase/tests/085_booking_ac.sql

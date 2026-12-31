@@ -49,6 +49,10 @@ const payments = new Map();
 const recording = "https://fixture.public.blob.vercel-storage.com/videos/ailg-l/fixture.mp4";
 const past = { ends_at: "2020-07-10T01:00:00Z", recording_url: recording };
 let upload = past;
+let liveUpload;
+let liveBlocked = false;
+let recordedOpened;
+const hoursAgo = hours => new Date(Date.now() - hours * 3600000).toISOString();
 let aliasCreated = false;
 let failLookup = false;
 let includeEncore = false;
@@ -96,11 +100,18 @@ const fixture = http.createServer(async (request, response) => {
     case "bookings": {
       const row = JSON.parse(text);
       assert.equal(q.get("on_conflict"), "source,external_id");
+      if (row.event_id === "live") {
+        assert.equal(row.call_time, "2027-01-07T17:00:00.000Z");
+        assert.equal(row.event_slug, "iclosed-41272 (AILG)");
+        assert.equal(row.registrant_id, seat.id);
+        return send([]);
+      }
       assert.equal(row.event_id, "challenge");
       assert.equal(row.registrant_id, "seat-" + row.session_date);
       return send([]);
     }
     case "events":
+      if (q.get("slug") === "eq.ailg-l" && q.get("join_mode") === "eq.zoom") return send([{ id: "live" }]);
       if (q.get("slug") === "eq.challenge" && q.get("join_mode") === "eq.zoom") return send([{ id: "challenge" }]);
       if (["eq.ailg-l", "eq.kai-live"].includes(q.get("slug"))) return send([{ slug: q.get("slug").slice(3), join_mode: "zoom" }]);
       if (q.get("id") === "eq.encore") return send([encore]);
@@ -111,6 +122,12 @@ const fixture = http.createServer(async (request, response) => {
       // The Zoom rows must stay outside recorded jobs. Include the encore for both outreach sweeps.
       return send([...(includeEncore ? [encore] : []), ...["ailg-l", "kai-live", "challenge", "future"].map(slug => ({ slug, join_mode: "zoom", timezone: "invalid" }))]);
     case "live_sessions":
+      if (q.get("event_id") === "eq.live" && q.get("select") !== "ends_at,recording_url") {
+        if (q.get("select") === "session_date,session") return send([session]);
+        assert.equal(q.get("session_date"), "eq." + session_date);
+        assert.equal(q.get("status"), "neq.Vacation");
+        return send(liveUpload ? [liveUpload] : []);
+      }
       if (q.get("event_id") === "eq.challenge" && q.get("select") === "session_date,session") {
         return send([{ session_date: "2027-01-12", session: "d2", starts_at: pair.day2_start },
           { session_date: pair.seat_date, session: "d1", starts_at: pair.starts_at }]);
@@ -192,6 +209,14 @@ const fixture = http.createServer(async (request, response) => {
       assert.equal(q.get("event_id"), "eq.encore");
       return send([]);
     case "registrants":
+      if (q.get("event_id") === "eq.live" && q.get("select") === "id") return send([{ id: seat.id }]);
+      if (q.get("token") === "eq." + seat.token && q.get("select")?.includes("event:events(*)")) {
+        return send([{ ...seat, event_id: "live", blocked_at: liveBlocked ? starts_at : null, replay_opened_at: hoursAgo(1),
+          event: { ...event, title: "Test", video_url: null, replay_hours: 72 } }]);
+      }
+      if (recordedOpened && q.get("token") === "eq." + token) {
+        return send([{ ...old, session_date: "2020-07-09", replay_opened_at: recordedOpened, event: { ...recorded, replay_hours: 72 } }]);
+      }
       if (q.get("event_id") === "eq.challenge" && q.has("session_date") && q.get("select") === "id") {
         assert.equal(q.get("email"), "eq." + person.email);
         return send([{ id: "seat-" + q.get("session_date").slice(3) }]);
@@ -317,7 +342,14 @@ async function testRoutes() {
       const result = JSON.parse(await call("bookings", { event: "challenge", bookings: [entry] }));
       assert.equal(result.results[0].utm_term, expected);
     }
-    for (const event of ["ailg-l", "kai-live"]) await call("bookings", { event, bookings: [] }, 404);
+    await call("bookings", { event: "kai-live", bookings: [] }, 404);
+    const booking = { external_id: "live", email: person.email, booked_at: "2027-01-06T01:30:00Z",
+      call_time: "2027-01-07T12:00:00-05:00", event_slug: "iclosed-41272 (AILG)" };
+    for (const event of ["ailg-l", "ailg-live"]) {
+      const imported = JSON.parse(await call("bookings", { event, bookings: [booking] }));
+      assert.equal(imported.matched, 1);
+      assert.equal(imported.results[0].event_key, "ailg-l");
+    }
     for (const day of [1, 2]) {
       const entry = { external_id: "call-" + day, email: person.email, booked_at: "2027-01-13T01:00:00Z", utm_term: "d" + day };
       const result = JSON.parse(await call("bookings", { event: "challenge", bookings: [entry] }));
@@ -342,6 +374,7 @@ async function testRoutes() {
       {
         const booking = JSON.parse(await call("register", challengeSignup));
         assert.equal(booking.created, true);
+        assert.equal(booking.replay_url, "");
         assert.equal(booking.join_url, "https://join.bookmoreshowings.com/" + challenge.token);
         for (const row of [booking, JSON.parse(await call(challengeNext)), JSON.parse(await call(status + challengeRid)),
           JSON.parse(await call("registrants/status?token=" + challenge.token))]) {
@@ -408,7 +441,28 @@ async function testRoutes() {
       assert.equal(live.session_start_iso, starts_at);
       assert.equal(live.join_url, "https://join.bookmoreshowings.com/" + seat.token);
       assert.equal(live.join_url, first.join_url);
-      assert.equal(first.replay_url, "");
+      assert.equal(first.replay_url, "https://bestonlineclassroom.com/replay/" + seat.token);
+      const replay = "video?kind=replay&token=" + seat.token;
+      const page = async () => (await fetch(new URL(new URL(first.replay_url).pathname, base))).text();
+      await call(replay, null, 403);
+      liveUpload = { starts_at: hoursAgo(1), ends_at: hoursAgo(-1), recording_url: recording };
+      await call(replay, null, 403);
+      assert.match(await page(), /Your replay opens after the session/);
+      liveUpload = { starts_at: hoursAgo(47), ends_at: hoursAgo(45), recording_url: null };
+      await call(replay, null, 403);
+      assert.match(await page(), /being prepared/);
+      liveUpload.recording_url = recording;
+      assert.deepEqual(JSON.parse(await call(replay)), { url: recording });
+      const open = await page();
+      assert.match(open, /Replay access ends 48 hours/);
+      assert.ok(!open.includes(recording));
+      liveBlocked = true;
+      await call(replay, null, 403);
+      liveBlocked = false;
+      liveUpload.starts_at = hoursAgo(49);
+      await call(replay, null, 410);
+      await call("video?token=" + seat.token, null, 403);
+      assert.match(await page(), /48-hour replay window has closed/);
       await call(answer, { token: seat.token, want: "nope" }, 422);
       await call(answer, { token, want: "buyers" }, 404);
       for (const want of ["buyers", "listings"]) await call(answer, { token: seat.token, want }, 204);
@@ -438,6 +492,14 @@ async function testRoutes() {
     await call("video?kind=replay&token=" + encoreToken, null, 410);
     await call("video?token=" + encoreToken, null, 403);
     assert.equal(JSON.parse(await call("video?kind=replay&token=" + token)).url, recorded.video_url);
+    recordedOpened = hoursAgo(71);
+    assert.equal(JSON.parse(await call("video?kind=replay&token=" + token)).url, recorded.video_url);
+    const recordedPage = async () => (await fetch(new URL("/replay/" + token, base))).text();
+    assert.match(await recordedPage(), /Bonuses reserved for 72 hours/);
+    recordedOpened = hoursAgo(73);
+    await call("video?kind=replay&token=" + token, null, 410);
+    assert.match(await recordedPage(), /72 hours after you first opened it/);
+    recordedOpened = undefined;
     const expired = await fetch(new URL("/replay/" + encoreToken, base));
     assert.equal(expired.status, 200);
     assert.match(await expired.text(), /There is no replay for this masterclass/);

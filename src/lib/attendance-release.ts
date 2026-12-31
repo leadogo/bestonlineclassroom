@@ -19,7 +19,7 @@ type Admin = { id: string; role: string } | null;
 
 function prefix(s: Session) {
   if (s.event.slug === "ailg-l") return "ailgl";
-  if (s.event.slug === "kai-live") return "kai";
+  if (s.event.slug === "kai-live") return "kail";
   if (s.event.slug === "challenge") {
     const day = challengeSessionDay(s.session_date, s.session);
     return day && "chal_" + day;

@@ -1,3 +1,6 @@
+import { AILG_LIVE } from "@/lib/live-events";
+import { liveReplay } from "@/lib/live-replay";
+import { db } from "@/lib/db";
 import { offDays } from "@/lib/off-days";
 import { forcedPreview, hasReplay } from "@/lib/recorded-events";
 import { roomEvent } from "@/lib/events";
@@ -17,6 +20,13 @@ export async function GET(request: Request) {
   const token = q.get("token") ?? "";
   if (!TOKEN_RE.test(token)) return Response.json({ error: "Bad token" }, { status: 400 });
   const r = await registrantByToken(token).catch(() => null);
+  if (r?.event.slug === AILG_LIVE) {
+    if (r.blocked_at || q.get("kind") !== "replay") return Response.json({ error: "Unavailable" }, { status: 403 });
+    const replay = await liveReplay(db(), r);
+    if (replay?.state === "expired") return Response.json({ error: "Expired" }, { status: 410 });
+    if (replay?.state !== "open") return Response.json({ error: "Unavailable" }, { status: 403 });
+    return Response.json({ url: replay.url }, { headers: { "cache-control": "private, no-store" } });
+  }
   if (!r || !roomEvent(r.event) || !r.event.video_url) return Response.json({ error: "Not found" }, { status: 404 });
   const daysOff = await offDays();
   if (!liveVideoAllowed(new Date(), q.get("kind"), daysOff)) return Response.json({ error: "Unavailable" }, { status: 403 });

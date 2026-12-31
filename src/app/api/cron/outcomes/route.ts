@@ -1,3 +1,4 @@
+import { syncBookings } from "@/lib/booking-ac";
 import { activeCampaignConfigured } from "@/lib/activecampaign";
 import { db } from "@/lib/db";
 import { planCronOutcomes, pushOutcomeTags } from "@/lib/outcome-push";
@@ -25,5 +26,6 @@ export async function GET(request: Request) {
   }
   // IPs are kept 30 days for blocking, then dropped (SPEC-phase4 chat-moderation).
   await db().from("registrants").update({ ip: null, ip_seen_at: null }).lt("ip_seen_at", new Date(Date.now() - 30 * 86_400_000).toISOString());
+  await syncBookings(db(), 15_000);
   return Response.json(await pushOutcomeTags());
 }

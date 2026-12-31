@@ -175,7 +175,7 @@ test("registration returns pending before a 3s Zoom call, then reuses the saved 
   assert.equal(seat?.zoom_join_url, saved.zoom_join_url);
   assert.equal(first.join_url, "https://join.bookmoreshowings.com/" + first.token);
   assert.equal(first.session_date, "2027-01-05");
-  assert.equal(first.replay_url, "");
+  assert.equal(first.replay_url, "https://bestonlineclassroom.com/replay/" + first.token);
   assert.doesNotMatch(JSON.stringify(first), /private|zoom\.us|@|Jordan/);
 });
 
