@@ -28,7 +28,7 @@ function readRow(board: Board, row: Row) {
   return { email, phone };
 }
 
-async function readMonday(token: string, send: typeof fetch, dry: boolean) {
+async function readMonday(token: string, send: typeof fetch) {
   const emails = { client_bms: new Map<string, string | null>(), kai_buyer: new Map<string, string | null>() };
   const missing: string[] = [];
   for (const board of boards) {
@@ -48,12 +48,11 @@ async function readMonday(token: string, send: typeof fetch, dry: boolean) {
         ? `query Next($cursor: String!) { next_items_page(limit: 100, cursor: $cursor) ${fields} }`
         : `query First { boards(ids: ["${board.id}"]) { items_page(limit: 100) ${fields} } }`;
       const variables = cursor ? { cursor } : {};
-      // Dry requests must use GET throughout, including the read-only GraphQL query.
-      const params = new URLSearchParams({ query, variables: JSON.stringify(variables) });
-      const response = await send("https://api.monday.com/v2" + (dry ? "?" + params : ""), {
-        method: dry ? "GET" : "POST",
+      // Monday requires POST even for read-only GraphQL queries.
+      const response = await send("https://api.monday.com/v2", {
+        method: "POST",
         headers: { Authorization: token, "API-Version": "2024-10", "Content-Type": "application/json" },
-        body: dry ? undefined : JSON.stringify({ query, variables }),
+        body: JSON.stringify({ query, variables }),
         signal: AbortSignal.timeout(20_000), cache: "no-store",
       });
       if (!response.ok) throw Error("Monday read failed");
@@ -127,7 +126,7 @@ export async function syncClientTags(env: Record<string, string | undefined>, se
     return { ok: false, reason };
   }
   const client = { base, key, send, interval: 251 };
-  const directory = await readMonday(token, send, dry).catch(() => null);
+  const directory = await readMonday(token, send).catch(() => null);
   if (!directory) {
     const reason = "monday_read_failed";
     await notify(reason);

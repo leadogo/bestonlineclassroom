@@ -41,10 +41,10 @@ function fixture() {
     calls.push({ url, method, time: Date.now() });
     const params = url.searchParams;
     if (url.host === "api.monday.com") {
+      assert.equal(url.href, "https://api.monday.com/v2");
+      assert.equal(method, "POST");
       assert.equal(new Headers(init?.headers).get("API-Version"), "2024-10");
-      const { query, variables } = method === "GET"
-        ? { query: params.get("query"), variables: JSON.parse(params.get("variables")!) }
-        : JSON.parse(String(init?.body));
+      const { query, variables } = JSON.parse(String(init?.body));
       assert.match(query, /^query /);
       assert.match(query, /column_values\(types: \[phone\]\)/);
       if (query.includes("next_items_page")) {
@@ -113,19 +113,21 @@ test("nightly sync pages all boards, skips tests, dedupes per tag, handles phone
   assert.doesNotMatch(text, /example.org/);
 });
 
-test("dry=1 returns counts with zero POSTs or DELETEs, including on the manual route", async t => {
-  const f = fixture();
-  t.mock.method(globalThis, "fetch", f.send);
-  const response = await GET(request("?dry=1"));
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true, dry: true, noEmail: 2, counts: {
-    client_bms: { seen: 4, tagged: 0, already: 1, notInAC: 1, wouldTag: 2 },
-    kai_buyer: { seen: 1, tagged: 0, already: 0, notInAC: 0, wouldTag: 1 },
-  } });
-  for (const items of [f.first, f.next, f.old, f.kai]) items.length = 0;
-  assert.equal((await POST(request("?now=1&dry=1", "POST"))).status, 200);
-  assert.ok(f.calls.every(call => call.method === "GET"));
-});
+for (const method of ["GET", "POST"]) {
+  test(`${method} dry=1 posts Monday queries without AC writes or Slack notices`, async t => {
+    const f = fixture();
+    t.mock.method(globalThis, "fetch", f.send);
+    const response = method === "GET" ? await GET(request("?dry=1")) : await POST(request("?now=1&dry=1", "POST"));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, dry: true, noEmail: 2, counts: {
+      client_bms: { seen: 4, tagged: 0, already: 1, notInAC: 1, wouldTag: 2 },
+      kai_buyer: { seen: 1, tagged: 0, already: 0, notInAC: 0, wouldTag: 1 },
+    } });
+    assert.ok(f.calls.every(c => c.url.host === "api.monday.com" || (c.url.host === "ac.invalid" && c.method === "GET")));
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(f.notices, []);
+  });
+}
 
 test("invalid cron requests make no calls and a missing Monday token only alerts Slack", async t => {
   const f = fixture();
