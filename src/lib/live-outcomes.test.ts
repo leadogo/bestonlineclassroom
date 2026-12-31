@@ -475,18 +475,49 @@ test("released history survives retries, 447, earlier outcomes and future regist
   assert.equal(f.reports, 0);
 });
 
-test("Katherine attendance stays reviewable without AC contact or tag requests before MAR-76", async t => {
-  t.mock.method(Date, "now", () => clock += 250);
+test("Katherine pushes reviewed KAIL outcomes and dated history with an empty event mapping", async t => {
   const f = staged();
+  t.mock.method(Date, "now", () => clock += 250);
   f.session.session_date = "2027-01-06";
   f.event.slug = "kai-live";
+  f.event.tags = {};
+  f.later = [{ ...f.seats[1], id: "next" }];
+  const expected = [
+    ["kail_2027-01-06_leftearly", "kail_leftearly", "kail_2027-01-06_attended", "kail_attended"],
+    ["kail_2027-01-06_attended", "kail_attended", "kail_2027-01-06_stayed", "kail_stayed"],
+    ["kail_2027-01-06_noshow", "kail_noshow"],
+  ];
   const { plan } = await planCronOutcomes(now);
-  assert.equal(plan.length, 3);
-  assert.ok(plan.some(p => "live" in p && p.live.history?.includes("kail_2027-01-06_noshow") && p.live.history.includes("kail_noshow")));
-  const result = await pushOutcomeTags();
-  assert.equal(result.owed, 3);
-  assert.equal(result.sent, 0);
-  assert.equal(result.failed, 0);
-  assert.equal(f.acWrites, 0);
-  assert.equal(f.acReads, 0);
+  assert.deepEqual(plan.map(p => "live" in p && p.live.history), expected);
+  assert.ok(plan.every(p => "live" in p && p.live.names.registered === "kail_registered"));
+  f.tagIds.set("kail_registered", "4");
+  for (const tag of new Set(expected.flat())) f.tagIds.set(tag, String(f.tagIds.size + 100));
+
+  process.env.live_outcomes_enabled = "0";
+  assert.equal((await pushOutcomeTags()).sent, 0);
+  assert.equal(f.acReads + f.acWrites, 0);
+  process.env.live_outcomes_enabled = "1";
+  f.tagIds.set("kail_noshow", "447");
+  assert.equal((await pushOutcomeTags()).failed, 1);
+  assert.deepEqual([...f.contacts[2]], ["4"]);
+  f.tagIds.set("kail_noshow", "200");
+  assert.equal((await pushOutcomeTags()).sent, 1);
+  assert.deepEqual(f.seats.map(s => s.outcome_tags.map(t => t.tag)), expected);
+  assert.deepEqual(f.contacts, expected.map((tags, i) =>
+    new Set([...(i === 1 ? ["4"] : []), ...tags.map(tag => f.tagIds.get(tag))])));
+  const writes = f.acWrites;
+  assert.equal((await pushOutcomeTags()).owed, 0);
+  assert.equal(f.acWrites, writes);
+});
+
+test("Challenge remains preview-only even with a registration mapping", async t => {
+  const f = staged();
+  t.mock.method(Date, "now", () => clock += 250);
+  f.session.session_date = "2027-01-11";
+  f.session.session = "d1";
+  f.event.slug = "challenge";
+  f.event.tags.registered = "challenge_registered";
+  assert.equal((await planCronOutcomes(now)).plan.length, 3);
+  assert.equal((await pushOutcomeTags()).owed, 3);
+  assert.equal(f.acWrites + f.acReads, 0);
 });

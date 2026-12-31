@@ -8,11 +8,11 @@ export const CHALLENGE_NAME = "AI Realtor Challenge";
 export type LiveSlug = typeof CHALLENGE | typeof AILG_LIVE | typeof KAI_LIVE;
 
 // Webinar IDs and calendar titles live in events (060) and the directory (067).
-// FREA owns signup fields. Never substitute the AILG settings for MAR-76.
+// FREA owns signup fields. Challenge has no AC mapping yet.
 export const liveConfig = {
   [AILG_LIVE]: { signup: "/live-training", ac: { fields: "AILGL", tags: "ailg-l" } },
   [CHALLENGE]: { signup: "/challenge", ac: { fields: null, tags: null } },
-  [KAI_LIVE]: { signup: "/katherine", ac: { fields: null, tags: null } },
+  [KAI_LIVE]: { signup: "/katherine", ac: { fields: "KAIL", tags: "kail" } },
 } as const;
 
 export function signupEvent(slug: string | null) {
