@@ -133,6 +133,14 @@ const fixture = http.createServer(async (request, response) => {
       // The Zoom rows must stay outside recorded jobs. Include the encore for both outreach sweeps.
       return send([...(includeEncore ? [encore] : []), ...["ailg-l", "kai-live", "challenge", "future"].map(slug => ({ slug, join_mode: "zoom", timezone: "invalid" }))]);
     case "live_sessions":
+      if (q.get("select") === "session_date,session,starts_at,ends_at,status,event:events!inner(slug)") {
+        assert.equal(q.get("event.slug"), "in.(ailg-l,kai-live,challenge)");
+        assert.equal(request.method, "GET");
+        assert.equal(q.get("status"), "in.(On,Moved)");
+        assert.equal(q.get("event.join_mode"), "eq.zoom");
+        return send([{ ...session, status: "On", starts_at: "2099-01-06T00:00:00Z",
+          ends_at: "2099-01-06T02:00:00Z", session_date: "2099-01-05" }]);
+      }
       if (q.get("event_id") === "eq.live" && q.get("select") !== "ends_at,recording_url") {
         if (q.get("select") === "session_date,session") return send([session]);
         assert.equal(q.get("session_date"), "eq." + session_date);
@@ -336,7 +344,7 @@ async function testRoutes() {
       await delay(100);
     }
     requests.length = 0;
-    for (const [path, body] of [[next], ["register", signup], [answer, signup], [status + rid], [purchase, signup], [cron], ["cron/kaitlyn-zoom"], ["cron/live-directory"]]) {
+    for (const [path, body] of [[next], ["live/upcoming"], ["register", signup], [answer, signup], [status + rid], [purchase, signup], [cron], ["cron/kaitlyn-zoom"], ["cron/live-directory"]]) {
       await call(path, body, 401, false);
     }
     assert.deepEqual(requests, []);
@@ -372,13 +380,17 @@ async function testRoutes() {
     requests.length = 0;
     await call("webhooks/recall", { event: "participant_events.chat_message" }, 503);
     assert.equal(JSON.parse(await call("cron/kaitlyn-zoom")).checked, 0);
+    assert.deepEqual(JSON.parse(await call("live/upcoming")), { events: [{
+      event: "ailg-l", status: "On", session_date: "2099-01-05",
+      session_start_iso: "2099-01-06T00:00:00.000Z", session_end_iso: "2099-01-06T02:00:00.000Z",
+    }] });
     await call("cron/live-directory", null, 503);
     await call("cron/live-directory?now=1", {}, 401, false);
     await call("cron/live-directory", {}, 400);
     await call("cron/live-directory?now=1&dry=true", {}, 400);
     await call("cron/live-directory?now=1&dryRun=1", {}, 400);
     await call("cron/live-directory?now=1&dry=1", {}, 503);
-    assert.deepEqual(requests, ["live_sessions"]);
+    assert.deepEqual(requests, ["live_sessions", "live_sessions"]);
     {
       const challengeSignup = { ...signup, event: "challenge", registration_id: challengeRid };
       const challengeNext = "live/next?event=challenge";
