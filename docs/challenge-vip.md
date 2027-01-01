@@ -32,6 +32,6 @@ A reserved delivery may already have reached the buyer. Check the provider histo
 
 ## Optional guide delivery after MAR-102
 
-Launch does not require the guide. Once William approves the content, set `CHALLENGE_GUIDE_URL` to the approved HTTPS asset in Classroom. New welcome emails include the private guide link and mark the guide delivered with the welcome.
+Launch does not require the guide. Once both apps ship and William approves the content, Main sets `CHALLENGE_GUIDE_URL` to `https://thefuturerealestateagent.com/katherine/guide/open` in Classroom. Only this exact destination enables the guide. The private VIP link checks refund status and redirects with a signed guide-only proof. FREA stores that proof in a secure cookie and checks it against the active payment through the authenticated `/api/live/vip` guide action on each page load. New welcome emails include the private guide link and mark the guide delivered with the welcome.
 
 For existing VIP buyers, run `node scripts/vip-guide.ts --all` with the target environment to preview the eligible count. Substitute a specific Whop payment ID for `--all` to target one buyer. Only with approval to send, append `--send`. This sends a guide-only email to active buyers with a delivered welcome and no prior guide claim. An ambiguous send stays reserved. The script does not resend the welcome or change the replay schedule.

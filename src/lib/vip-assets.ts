@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fastStartItems, withLogo } from "./fast-start.ts";
 import { CHALLENGE_NAME } from "./live-events.ts";
@@ -36,7 +37,23 @@ function bundle(env: Record<string, string | undefined>) {
 }
 
 export function guideReady(env: Record<string, string | undefined> = process.env) {
-  return https(env.CHALLENGE_GUIDE_URL);
+  // A signed buyer link must only go to the FREA guide opener.
+  return env.CHALLENGE_GUIDE_URL === "https://thefuturerealestateagent.com/katherine/guide/open";
+}
+
+// The buyer's existing random VIP token stays in Classroom. FREA only gets
+// a proof scoped to this guide and payment, never a key to the other assets.
+function guideProof(id: string, token: string) {
+  return createHmac("sha256", token).update("vip-guide-v1:" + id).digest("base64url");
+}
+
+export async function activeVipGuide(db: SupabaseClient, id: string, proof: unknown) {
+  if (!guideReady() || typeof proof !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(proof)) return false;
+  const { data, error } = await db.from("challenge_vip").select("token").eq("payment_id", id)
+    .is("refunded_at", null).is("needs_refund", null).maybeSingle<{ token: string | null }>();
+  if (error) throw Error("VIP access unavailable");
+  if (!data?.token) return false;
+  return timingSafeEqual(Buffer.from(proof), Buffer.from(guideProof(id, data.token)));
 }
 
 export function contentReady(env: Record<string, string | undefined>, copy = { cma, texts, prompts, ...welcomeCopy }) {
@@ -59,13 +76,18 @@ export async function recordings(db: SupabaseClient, row: Access) {
 export async function vipAsset(db: SupabaseClient, token: string, key: string) {
   if (!/^[a-f0-9]{64}$/.test(token) || !(Object.hasOwn(welcome,key) || Object.hasOwn(replays,key) || key === "guide")) return null;
   const { data: row, error } = await db.from("challenge_vip")
-    .select("starts_at,seat_date,day2,event_id,meeting_id,zoom_url").eq("token", token)
-    .is("refunded_at", null).is("needs_refund", null).maybeSingle<Access>();
+    .select("payment_id,starts_at,seat_date,day2,event_id,meeting_id,zoom_url").eq("token", token)
+    .is("refunded_at", null).is("needs_refund", null).maybeSingle<Access & { payment_id: string }>();
   if (error || !row) return null;
+  if (key === "guide") {
+    if (!guideReady()) return null;
+    const id = row.payment_id;
+    return { url: process.env.CHALLENGE_GUIDE_URL + "?t=vip." + id + "." + guideProof(id, token) };
+  }
   if (key === "zoom") return personalZoom(row.zoom_url, row.meeting_id) ? { url: row.zoom_url } : null;
   if (Object.hasOwn(downloads, key)) return downloads[key]?.trim() ? { text: downloads[key] } : null;
   const url = key === "day1" || key === "day2" ? (await recordings(db, row))?.[key]
-    : key === "guide" ? process.env.CHALLENGE_GUIDE_URL : (bundle(process.env) as Record<string, unknown>)[key];
+    : (bundle(process.env) as Record<string, unknown>)[key];
   return https(url) ? { url } : null;
 }
 
