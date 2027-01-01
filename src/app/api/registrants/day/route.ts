@@ -26,13 +26,13 @@ export async function GET(request: Request) {
   if (!session) return Response.json({ error: "Bad date" }, { status: 400 });
 
   // Every row, a thousand at a time (Oct 28: a 1,000-registrant day read as exactly 1,000 and Katherine never saw the rest).
-  type Reg = { id: string; token: string; first_name: string | null; email: string | null; phone: string | null; source: string | null; blocked_at: string | null; created_at: string; flags: Record<string, unknown> | null };
+  type Reg = { id: string; token: string; first_name: string | null; email: string | null; phone: string | null; source: string | null; blocked_at: string | null; created_at: string; moved_in_at?: string | null; flags: Record<string, unknown> | null };
   let regs: Reg[];
   try {
     regs = await pageAll<Reg>((from, to) =>
       db()
         .from("registrants")
-        .select("id, token, first_name, email, phone, source, blocked_at, created_at, flags").eq("silent", false)
+        .select("id, token, first_name, email, phone, source, blocked_at, created_at, moved_in_at, flags").eq("silent", false)
         .eq("event_id", event.id)
         .eq("session_date", session.date)
         .neq("source", "test")
@@ -65,6 +65,8 @@ export async function GET(request: Request) {
         sms_opt_out: optedOut(r.phone),
         source: r.source,
         registered_at: r.created_at,
+        // Only an explicit SQL NULL means no move. An omitted marker gets the encore opener.
+        ...(event.slug === "ailg-r" && { moved_in: r.moved_in_at !== null }),
         blocked: Boolean(r.blocked_at),
         join_url: joinUrl(r.token),
         attended_live: live.has(r.id as string),
