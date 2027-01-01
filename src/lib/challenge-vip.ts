@@ -4,7 +4,7 @@ import { CHALLENGE_NAME } from "./live-events.ts";
 import { UUID_RE } from "./registrants.ts";
 import { postmarkConfigured, sendEmail } from "./postmark.ts";
 import { escapeMrkdwn, postNotice } from "./slack.ts";
-import { contentReady, guideReady, recordings, vipEmail, vipGuideEmail, vipHeadline, type Access } from "./vip-assets.ts";
+import { activeVipGuide, contentReady, guideReady, recordings, vipEmail, vipGuideEmail, vipHeadline, type Access } from "./vip-assets.ts";
 import { vipZoom, VipZoomUnavailable } from "./vip-zoom.ts";
 
 type Effect = "welcome" | "recordings" | "sale" | "refund";
@@ -184,6 +184,7 @@ export async function vipRequest(db: SupabaseClient, input: Record<string, unkno
   const invalid = { ok: false };
   if (action !== "ready" && action !== "link" &&
       (typeof id !== "string" || !/^pay_[\w]{1,100}$/.test(id))) return invalid;
+  if (action === "guide") return { ok: true, active: await activeVipGuide(db, String(id), input.proof) };
   async function record(purchase: object | null) {
     const result = await db.rpc("record_challenge_vip", {
       p_payment: id, p_purchase: purchase, p_known: input.known === true,
