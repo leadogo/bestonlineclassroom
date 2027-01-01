@@ -191,6 +191,21 @@ test("format characters embedded in price and discount questions cannot bypass t
   }
 });
 
+test("individual combining marks and Hangul fillers cannot hide prices in questions or approved answers", async () => {
+  for (const hidden of ["\u034f", "\u20dd", "\u115f", "\u1160", "\u3164", "\uffa0"]) {
+    const price = "pr" + hidden + "ice";
+    const incoming = fixture();
+    await incoming.run(signed(chat("What is the " + price + "?")));
+    assert.deepEqual(incoming.state.sent, ["William covers that live in a few minutes"]);
+    assert.deepEqual(incoming.state.prompts, []);
+
+    const outgoing = fixture();
+    outgoing.state.rows = [{ ...replay, approved: "Ask about the " + price + " today." }];
+    await outgoing.run(signed(chat(replay.question)));
+    assert.deepEqual(outgoing.state.sent, []);
+    assert.equal(outgoing.state.notices.length, 1);
+  }
+});
 
 test("VIP chat uses isolated claims, reservations and post receipts", async () => {
   const { state, run } = fixture(true);
