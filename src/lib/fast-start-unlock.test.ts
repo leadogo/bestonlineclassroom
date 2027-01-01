@@ -21,7 +21,7 @@ function fake(rows: PurchaseRow[], opts: { sendCode?: number; sendOk?: boolean; 
     byPayment: async (id) => rows.find((r) => r.payment_id === id) ?? null,
     byEmail: async (product, email) => rows.filter((r) => r.product === product && (r.email === email || (r.registrant_id && regEmail[r.registrant_id] === email))),
     registrant: async () => opts.registrant ?? null,
-    firstName: async (id) => (id === "r1" ? "Jane" : ""),
+    buyer: async (id) => ({ firstName: id === "r1" ? "Jane" : "", event: id === "r1" ? "ailg-r" : null }),
     saveEmail: async (id, email) => { saved.push([id, email]); },
     insertGrant: async (g) => {
       if (opts.grantRace) { rows.push(opts.grantRace); return false; }

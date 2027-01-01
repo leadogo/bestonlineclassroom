@@ -13,9 +13,10 @@ import { toHtml } from "./reminders.ts";
 
 /** The welcome email for one purchase, to any address, with no claim: the webhook's send (below) and Larry's resend
  * (fast-start-unlock.ts) both go through here, so the email and its link are the same. */
-export function sendWelcomeTo(paymentId: string, to: string, firstName: string) {
+export function sendWelcomeTo(paymentId: string, to: string, firstName: string, event: string | null) {
   const w = fastStartWelcome(firstName, fastStartUrl(accessToken(paymentId, process.env.FAST_START_SECRET ?? "")));
-  return sendEmail({ to, subject: w.subject, text: w.text, html: withLogo(toHtml(w.text)), tag: "fast-start-welcome", trackLinks: false });
+  const tag = event === AILG_LIVE ? "fast-start-welcome-live" : "fast-start-welcome";
+  return sendEmail({ to, subject: w.subject, text: w.text, html: withLogo(toHtml(w.text)), tag, trackLinks: false });
 }
 
 /** `copyTo`: one identical copy to a teammate after the buyer's send (the resend script's --copy). */
@@ -23,15 +24,17 @@ export async function sendFastStartWelcome(paymentId: string, copyTo?: string): 
   if (!fastStartOn(process.env)) return "off";
   const row = await db().from("purchases").select("registrant_id, email").eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).maybeSingle();
   if (row.error || !row.data?.registrant_id) return "skipped";
-  const reg = await db().from("registrants").select("first_name, email").eq("id", row.data.registrant_id).maybeSingle();
+  const reg = await db().from("registrants").select("first_name, email, event:events(slug)")
+    .eq("id", row.data.registrant_id).maybeSingle<{ first_name: string | null; email: string | null; event: { slug: string } | null }>();
   const to = (row.data.email as string | null) ?? reg.data?.email;
   const first = reg.data?.first_name ?? "";
+  const event = reg.data?.event?.slug ?? null;
   if (reg.error || !to) return "skipped";
   const claim = await db().from("purchases").update({ welcome_sent_at: new Date().toISOString() }).eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).is("welcome_sent_at", null).select("id");
   if (claim.error || !claim.data?.length) return "skipped";
-  const res = await sendWelcomeTo(paymentId, to, first);
+  const res = await sendWelcomeTo(paymentId, to, first, event);
   if (res.ok) {
-    if (copyTo) console.log("[fast-start] copy", copyTo, (await sendWelcomeTo(paymentId, copyTo, first)).ok ? "sent" : "failed");
+    if (copyTo) console.log("[fast-start] copy", copyTo, (await sendWelcomeTo(paymentId, copyTo, first, event)).ok ? "sent" : "failed");
     return "sent";
   }
   console.error("[fast-start] welcome failed", { paymentId, error: res.error });
@@ -93,7 +96,8 @@ export async function sendFastStartRecordings(now: Date, dry = false) {
     const claim = await db().from("purchases").update({ recording_sent_at: now.toISOString() }).eq("payment_id", paymentId).eq("status", "succeeded").is("refunded_at", null).is("recording_sent_at", null).select("id");
     if (claim.error || !claim.data?.length) continue;
     const r = fastStartRecording(b!.firstName ?? "", b!.videoUrl!, fastStartUrl(accessToken(paymentId, process.env.FAST_START_SECRET ?? "")));
-    const res = await sendEmail({ to: b!.email!, subject: r.subject, text: r.text, html: withLogo(toHtml(r.text)), tag: "fast-start-recording", trackLinks: false });
+    const tag = b!.event === AILG_LIVE ? "fast-start-recording-live" : "fast-start-recording";
+    const res = await sendEmail({ to: b!.email!, subject: r.subject, text: r.text, html: withLogo(toHtml(r.text)), tag, trackLinks: false });
     if (res.ok) { out.sent++; continue; }
     out.failed++;
     console.error("[fast-start] recording failed", { paymentId, error: res.error });
