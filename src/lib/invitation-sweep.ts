@@ -120,7 +120,7 @@ export async function sweepInvitations(opts: {
         if (!Array.isArray(c.contactTags)) throw Error("Contact tags unavailable");
         const audience = invitationAudience(new Set(c.contactTags.map(id => {
           const row = tags.get(String(id));
-          if (!row?.tag || String(row.contact) !== String(c.id)) throw Error("Incomplete contact tags");
+          if (!row?.tag || !/^\d+$/.test(String(row.tag)) || String(row.contact) !== String(c.id)) throw Error("Incomplete contact tags");
           return String(row.tag);
         })));
         if (audience === "excluded") { result.excluded++; continue; }

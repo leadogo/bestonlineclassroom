@@ -9,7 +9,7 @@ export function invitationAudience(tags: ReadonlySet<string> | ReadonlyMap<strin
 
 export async function audienceById(id: string) {
   const tags = await contactTagIds(id);
-  if (!tags || tags.has("undefined")) throw Error("Invitation eligibility unavailable");
+  if (!tags || [...tags.keys()].some(tag => !/^\d+$/.test(tag))) throw Error("Invitation eligibility unavailable");
   return invitationAudience(tags);
 }
 
