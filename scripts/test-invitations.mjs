@@ -31,6 +31,15 @@ const fixture = http.createServer(async (req, res) => {
     case "registrants":
       if (q.has("email")) return send([{ id: "existing", token }]);
       assert.equal(q.get("silent"), "eq.false");
+      if (q.get("session_date") === "eq.2026-12-31" && q.get("offset") === "0") {
+        assert.equal(q.get("source"), "neq.test");
+        assert.ok(q.get("select").split(",").includes("moved_in_at"));
+        return send([
+          { id: "moved", token, created_at: "2026-10-21T19:00:00Z", moved_in_at: "2026-12-31T23:30:00Z" },
+          { id: "fresh", token, created_at: "2026-12-31T19:00:00Z", moved_in_at: null },
+          { id: "missing", token, created_at: "2026-12-31T19:00:00Z" },
+        ]);
+      }
       return send([]);
     case "register_live": case "kai_register_live": case "challenge_register_live":
       return send([{ seat_id: "real", seat_token: token, ready: true, created: false, seat_date: "2027-01-11",
@@ -118,6 +127,16 @@ try {
     assert.equal(result.status, 200);
     assert.deepEqual((await result.json())[name], []);
   }
+  const day = await get("/api/registrants/day?event=ailg-r&date=2026-12-31");
+  assert.equal(day.status, 200);
+  const { registrants } = await day.json();
+  assert.deepEqual(registrants.map(r => [r.id, r.moved_in, r.registered_at]), [
+    ["moved", true, "2026-10-21T19:00:00Z"],
+    ["fresh", false, "2026-12-31T19:00:00Z"],
+    ["missing", true, "2026-12-31T19:00:00Z"],
+  ]);
+  const encore = await (await get("/api/registrants/day?event=kai-r&date=2026-12-31")).json();
+  assert.ok(encore.registrants.every(r => !("moved_in" in r)));
   const tap = code => fetch(base + "/api/invitations/" + code, { headers, method: "POST", redirect: "manual" });
   assert.equal((await tap("b00000")).headers.get("location"), "https://thefuturerealestateagent.com/ai-training");
   const unknown = await get("/j/b0000000000");
