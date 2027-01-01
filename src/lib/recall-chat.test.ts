@@ -60,7 +60,7 @@ function fixture(vip = false) {
     return Response.json([]);
   } } });
   const run = (req: Request, flags = env) => recallChat(req, flags, () => store, async (url, init) => {
-    assert.equal(String(url), "https://us-east-1.recall.ai/api/v1/bot/" + bot + "/send_chat_message/");
+    assert.equal(String(url), "https://us-west-2.recall.ai/api/v1/bot/" + bot + "/send_chat_message/");
     const payload = JSON.parse(String(init?.body));
     assert.equal(payload.to, "everyone");
     state.sent.push(payload.message);

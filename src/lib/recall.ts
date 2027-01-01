@@ -10,9 +10,11 @@ export function signingKey(env: Env) {
   return bytes.length >= 16 ? bytes : null;
 }
 
+const recallRegion = (env: Env) => env.RECALL_REGION ?? "us-west-2";
+
 export function recallReady(env: Env) {
   return !!env.RECALL_API_KEY?.trim()
-    && /^(us-east-1|us-west-2|eu-central-1|ap-northeast-1)$/.test(env.RECALL_REGION ?? "us-east-1");
+    && /^(us-east-1|us-west-2|eu-central-1|ap-northeast-1)$/.test(recallRegion(env));
 }
 
 export function recall(env: Env, send = fetch) {
@@ -24,7 +26,7 @@ export function recall(env: Env, send = fetch) {
     throw Error("Recall unavailable");
   }
   const request = async (path: string, method: string, body?: object) => {
-    const response = await send(`https://${env.RECALL_REGION ?? "us-east-1"}.recall.ai/api/v1/bot/${path}`, {
+    const response = await send(`https://${recallRegion(env)}.recall.ai/api/v1/bot/${path}`, {
       method, redirect: "error", signal: AbortSignal.timeout(5000), cache: "no-store",
       headers: { Authorization: "Token " + env.RECALL_API_KEY, "Content-Type": "application/json" },
       body: JSON.stringify(body),
