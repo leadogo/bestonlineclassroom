@@ -14,7 +14,7 @@ function id(value: unknown) {
 // Verify the exact body before parsing, including Zoom's signed URL challenge.
 export async function zoomWebhook(request: Request) {
   if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) return new Response(null, { status: 413 });
-  const secret = process.env.ZOOM_WEBHOOK_SECRET;
+  const secret = process.env.ZOOM_WEBHOOK_SECRET ?? process.env.ZOOM_WEBHOOK_SECRET_TOKEN;
   const account = process.env.ZOOM_ACCOUNT_ID;
   if (!secret || !account) return new Response(null, { status: 503 });
 
