@@ -9,7 +9,7 @@ Object.assign(process.env, {
   ZOOM_ACCOUNT_ID: "a", ZOOM_CLIENT_ID: "b", ZOOM_CLIENT_SECRET: "c",
 });
 const { planCronOutcomes, planOutcomeTags, pushOutcomeTags } = await import("./outcome-push.ts");
-const { adminReview, releaseAttendance, atOffer } = await import("./attendance-release.ts");
+const { adminReview, releaseAttendance, atOffer, attendanceTags } = await import("./attendance-release.ts");
 const { attendanceReview } = await import("./attendance-review.ts");
 const now = Date.parse("2027-01-05T20:15:00-05:00");
 // Advance past the AC pacing interval without sleeping between fake requests.
@@ -300,7 +300,7 @@ test("directory Vacation suppresses the Zoom report and leaves the AILG-R plan i
 
 const admin = { role: "admin", id: "main" };
 const moderator = { role: "moderator", id: "mod" };
-const firstPress = "2027-01-06T00:15:00Z";
+const firstPress = "2027-01-06T00:25:00Z";
 
 function staged() {
   const f = fixture();
@@ -388,6 +388,9 @@ test("no booking press requires a valid manual Eastern time, a failed read canno
   assert.equal(await releaseAttendance(admin, event, session_date, version, confirm("19:15:10")), true);
   assert.equal(f.snapshot!.review.release!.offer, "2027-01-06T00:15:10.000Z");
   assert.equal(f.snapshot!.review.release!.manual, true);
+  assert.equal(f.snapshot!.review.counts.attended, 2);
+  assert.equal(f.snapshot!.review.counts.leftEarly, 0);
+  assert.equal((await planCronOutcomes(now)).plan[0].tag, "ailgl_2027-01-05_attended");
   assert.equal((await planCronOutcomes(now)).plan.length, 3);
 });
 
@@ -416,8 +419,7 @@ test("later sessions auto-release only reviewed seats with a valid funnel and Ch
     const p = plan[0];
     assert.equal(p.registrant_id, "1");
     assert.ok("live" in p);
-    assert.deepEqual(p.live.history, [prefix + "_2027-01-06_leftearly", prefix + "_leftearly",
-      prefix + "_2027-01-06_attended", prefix + "_attended", ...(slug === "ailg-l" ? ["ailgl_stayed_offer"] : [])]);
+    assert.deepEqual(p.live.history, [prefix + "_2027-01-06_leftearly", prefix + "_leftearly"]);
   }
   f.session.session = null;
   assert.deepEqual((await planCronOutcomes(now)).plan, []);
@@ -468,10 +470,12 @@ test("released history survives retries, 447, earlier outcomes and future regist
   f.later = [{ ...f.seats[0], id: "next" }];
   f.contacts[0].add("16"); // already has a no-show from an earlier night
   f.tagIds.set("ailgl_stayed_offer", "447");
+  f.tagIds.delete("ailgl_leftearly");
   f.tagIds.delete("ailgl_noshow");
   assert.equal((await pushOutcomeTags()).failed, 3);
   assert.equal(f.acWrites, 0);
   f.tagIds.set("ailgl_stayed_offer", "14");
+  f.tagIds.set("ailgl_leftearly", "11");
   f.tagIds.set("ailgl_noshow", "16");
   f.failRemoval = true;
   assert.equal((await pushOutcomeTags()).owed, 2);
@@ -480,8 +484,8 @@ test("released history survives retries, 447, earlier outcomes and future regist
   assert.equal((await pushOutcomeTags()).sent, 2);
   assert.equal((await pushOutcomeTags()).owed, 0);
   assert.equal(f.acWrites, writes + 2);
-  assert.deepEqual(f.contacts.map(c => [...c]), [["4", "16", "10", "11", "12", "13", "14"], ["12", "13", "14"], ["15", "16"]]);
-  assert.equal(f.seats[0].outcome_tags.length, 5);
+  assert.deepEqual(f.contacts.map(c => [...c]), [["4", "16", "10", "11"], ["12", "13", "14"], ["15", "16"]]);
+  assert.equal(f.seats[0].outcome_tags.length, 2);
   assert.equal(f.reports, 0);
 });
 
@@ -493,7 +497,7 @@ test("Katherine pushes reviewed KAIL outcomes and dated history with an empty ev
   f.event.tags = {};
   f.later = [{ ...f.seats[1], id: "next" }];
   const expected = [
-    ["kail_2027-01-06_leftearly", "kail_leftearly", "kail_2027-01-06_attended", "kail_attended"],
+    ["kail_2027-01-06_leftearly", "kail_leftearly"],
     ["kail_2027-01-06_attended", "kail_attended", "kail_2027-01-06_stayed", "kail_stayed"],
     ["kail_2027-01-06_noshow", "kail_noshow"],
   ];
@@ -527,6 +531,27 @@ test("Katherine pushes reviewed KAIL outcomes and dated history with an empty ev
   const writes = f.acWrites;
   assert.equal((await pushOutcomeTags()).owed, 0);
   assert.equal(f.acWrites, writes);
+});
+
+test("Katherine stayed requires an attended seat with 45 minutes of actual visits", () => {
+  const { rows } = staged().snapshot!.review;
+  const tags = (seconds: number) => attendanceTags("kail", session_date, { ...rows[1], seconds }, null);
+  assert.ok(!tags(2699).includes("kail_stayed"));
+  assert.ok(tags(2700).includes("kail_stayed"));
+  assert.ok(tags(2701).includes("kail_stayed"));
+});
+
+test("Katherine uses the checkout press, or all joiners when no pitch exists", async () => {
+  const f = staged();
+  f.session.session_date = "2027-01-06";
+  f.event.slug = "kai-live";
+  f.event.pitch_at_seconds = null;
+  const plan = async () => (await planCronOutcomes(now)).plan.map(p => "live" in p && p.live.history);
+  assert.deepEqual((await plan())[0], ["kail_2027-01-06_leftearly", "kail_leftearly"]);
+  f.presses = [];
+  assert.deepEqual((await plan())[0], ["kail_2027-01-06_attended", "kail_attended"]);
+  const stayed = (await plan())[1];
+  assert.ok(stayed && stayed.includes("kail_stayed"));
 });
 
 test("Challenge remains preview-only even with a registration mapping", async t => {

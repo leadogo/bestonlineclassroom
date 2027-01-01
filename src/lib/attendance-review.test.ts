@@ -7,7 +7,7 @@ Object.assign(process.env, {
   ZOOM_ACCOUNT_ID: "fixture", ZOOM_CLIENT_ID: "fixture", ZOOM_CLIENT_SECRET: "fixture",
   BMS_OPS_URL: "https://bridge.invalid", LARRY_BRIDGE_SECRET: "fixture",
 });
-const { attendanceReview } = await import("./attendance-review.ts");
+const { attendanceReview, pitchTime } = await import("./attendance-review.ts");
 const { GET } = await import("../app/api/cron/zoom-attendance/route.ts");
 
 const seats = Array.from({ length: 6 }, (_, i) => ({
@@ -16,20 +16,39 @@ const seats = Array.from({ length: 6 }, (_, i) => ({
 const time = (s: number) => new Date(Date.parse("2027-01-06T00:00:00Z") + s * 1000).toISOString();
 const visit = (id: string, start: number, end: number) => ({ registrant_id: id, join_time: time(start), leave_time: time(end) });
 
-test("15–44 minutes earns both flags, 45 minutes only attended, rejoin gaps never count", () => {
+test("the last exit decides the outcome, while merged visits measure time without gaps", () => {
   const review = attendanceReview(seats, [
     visit("z0", 0, 899), visit("z1", 0, 900), visit("z2", 0, 2699), visit("z3", 0, 2700),
     visit("z4", 2400, 3000), visit("z4", 120, 600), visit("z4", 0, 300), visit("z4", 0, 300),
     { ...visit("z5", 0, 400), status: "in_waiting_room" },
     visit("unknown", 10, 400), visit("unknown", 600, 900),
-  ], [{ registrant_id: "seat-0" }, { registrant_id: "seat-0" }, { registrant_id: null }]);
-  assert.deepEqual(review.counts, { registered: 6, joined: 5, attended: 4, leftEarly: 4, noShow: 1, held: 0, unmatched: 1, booked: 1 });
+  ], [{ registrant_id: "seat-0" }, { registrant_id: "seat-0" }, { registrant_id: null }], Date.parse(time(2700)));
+  assert.deepEqual(review.counts, { registered: 6, joined: 5, attended: 2, leftEarly: 3, noShow: 1, held: 0, unmatched: 1, booked: 1 });
   assert.deepEqual(review.rows.map(r => [r.seconds, r.attended, r.left_early, r.no_show]), [
-    [899, false, true, false], [900, true, true, false], [2699, true, true, false],
-    [2700, true, false, false], [1200, true, true, false], [0, false, false, true],
+    [899, false, true, false], [900, false, true, false], [2699, false, true, false],
+    [2700, true, false, false], [1200, true, false, false], [0, false, false, true],
   ]);
   assert.equal(review.rows[4].intervals.length, 2);
   assert.doesNotMatch(JSON.stringify(review), /@|unknown|z4/);
+});
+
+test("the 65-minute pitch includes equality and late arrivals, independent of total minutes", () => {
+  const session = { event_id: "live", session_date: "2027-01-05", starts_at: time(0),
+    zoom_starts_at: time(60), event: { slug: "ailg-l", pitch_at_seconds: 3900 } };
+  assert.equal(pitchTime(session, null), Date.parse(time(3960)));
+  assert.equal(pitchTime(session, time(3600)), Date.parse(time(3600)));
+  assert.throws(() => pitchTime(session, "invalid"));
+  const pitch = pitchTime({ ...session, zoom_starts_at: null }, null);
+  const visits = [visit("z0", 0, 3000), visit("z1", 0, 3899.999), visit("z2", 0, 3900),
+    visit("z3", 0, 3900.001), visit("z4", 4000, 4010)];
+  const review = attendanceReview(seats, visits, [], pitch);
+  assert.deepEqual(review.rows.map(r => [r.attended, r.left_early, r.no_show]), [
+    [false, true, false], [false, true, false], [true, false, false],
+    [true, false, false], [true, false, false], [false, false, true],
+  ]);
+  const noPitch = attendanceReview(seats, visits, [], null);
+  assert.equal(noPitch.counts.attended, 5);
+  assert.equal(noPitch.counts.leftEarly, 0);
 });
 
 test("normalized email fallback, conflict holds, test and blocked exclusions, incomplete reports", () => {
@@ -82,6 +101,11 @@ function fixture() {
       const q = url.searchParams;
       assert.equal(q.get("event_id"), "eq.live");
       assert.equal(q.get("session_date"), "eq.2027-01-05");
+      if (path === "/rest/v1/live_sessions") return Response.json({
+        event_id: "live", session_date: job.session_date, starts_at: time(0), zoom_starts_at: null,
+        event: { slug: job.slug, pitch_at_seconds: 3900 },
+      });
+      if (path === "/rest/v1/live_control_presses") return Response.json([]);
       if (path === "/rest/v1/live_attendance_reviews") {
         assert.equal(init?.method, "PATCH");
         assert.equal(q.get("next_attempt_at"), "eq." + job.lease);
@@ -123,14 +147,14 @@ test("missing webhook feed still stages Jan 5 and posts all eight counts once, n
   const state = fixture();
   const response = await call();
   assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).counts, { registered: 6, joined: 1, attended: 1, leftEarly: 1, noShow: 3, held: 2, booked: 1, unmatched: 1 });
+  assert.deepEqual((await response.json()).counts, { registered: 6, joined: 1, attended: 0, leftEarly: 1, noShow: 3, held: 2, booked: 1, unmatched: 1 });
   assert.deepEqual(await (await call()).json(), { skipped: "nothing due" });
   assert.equal(state.notices.length, 1);
   const [notice] = state.notices;
   assert.equal(notice.kind, "alert");
   assert.deepEqual(noticeIssues(notice), []);
   const text = renderNotice(notice);
-  for (const part of ["missing live feed", "6 registered", "1 joined", "1 attended", "1 left early", "3 no-show", "2 held", "1 unmatched", "1 booked"]) {
+  for (const part of ["missing live feed", "6 registered", "1 joined", "0 attended", "1 left early", "3 no-show", "2 held", "1 unmatched", "1 booked"]) {
     assert.ok(text.includes(part), part);
   }
   assert.doesNotMatch(text, /@|seat-|z0/);

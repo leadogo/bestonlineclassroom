@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Review } from "./attendance-review.ts";
+import { firstBooking, pitchTime, reviewAtPitch, type PitchSession, type Review } from "./attendance-review.ts";
 import { challengeSessionDay } from "./challenge-booking.ts";
 import { KAI_LIVE, liveConfig } from "./live-events.ts";
 import { db, pageAll } from "./db.ts";
@@ -8,11 +8,7 @@ import { zoned } from "./tz.ts";
 const FIRST = "2027-01-05";
 export const reviewedFunnels = ["ailg-l", "kai-live", "challenge"];
 
-type Session = {
-  event_id: string; session_date: string; session: string | null;
-  starts_at: string; ends_at: string; zoom_starts_at: string | null; zoom_ends_at: string | null;
-  event: { slug: string };
-};
+type Session = PitchSession & { session: string | null; ends_at: string; zoom_ends_at: string | null };
 type Row = Review["rows"][number];
 type Release = { by: string; at: string; offer: string | null; manual: boolean };
 type Snapshot = { notified_at: string; review: Review & { release?: Release } };
@@ -41,9 +37,8 @@ export function atOffer(intervals: Row["intervals"], offer: number) {
 export function attendanceTags(funnel: string, date: string, row: Row, offer: string | null) {
   if (row.unresolved) return [];
   // The first dated tag is the single follow-up branch for this session.
-  const outcomes = row.no_show ? ["noshow"] : row.left_early ? ["leftearly"] : [];
-  if (row.attended) outcomes.push("attended");
-  if (funnel === liveConfig[KAI_LIVE].ac.tags && row.attended && !row.left_early) outcomes.push("stayed");
+  const outcomes = [row.no_show ? "noshow" : row.left_early ? "leftearly" : "attended"];
+  if (funnel === liveConfig[KAI_LIVE].ac.tags && row.attended && row.seconds >= 2700) outcomes.push("stayed");
   const names = outcomes.flatMap(o => [funnel + "_" + date + "_" + o, funnel + "_" + o]);
   if (funnel === "ailgl" && offer && atOffer(row.intervals, Date.parse(offer))) names.push("ailgl_stayed_offer");
   return names;
@@ -56,15 +51,9 @@ export async function sessionReview(s: Session, signal: AbortSignal) {
     .eq("event_id", s.event_id).eq("session_date", s.session_date).abortSignal(signal).maybeSingle<Snapshot>();
   if (error) throw Error("Attendance unavailable");
   if (!data?.notified_at || !data.review?.rows.length) return null;
-  const { review, notified_at } = data;
-  let offer = review.release?.offer ?? null;
-  if (funnel === "ailgl" && !review.release) {
-    const press = await db().from("live_control_presses").select("pressed_at")
-      .eq("event_id", s.event_id).eq("session_date", s.session_date).eq("action", "booking")
-      .order("pressed_at").limit(1).abortSignal(signal).maybeSingle();
-    if (press.error) throw Error("Booking history unavailable");
-    offer = press.data?.pressed_at ?? null;
-  }
+  const { notified_at } = data;
+  const offer = data.review.release ? data.review.release.offer : await firstBooking(s, signal);
+  const review = reviewAtPitch(data.review, pitchTime(s, offer));
   const ready = (s.session_date > FIRST || !!review.release?.by) && (funnel !== "ailgl" || !!offer);
   return { review, notified_at, funnel, offer, ready };
 }
@@ -74,7 +63,7 @@ export async function adminReview(member: Admin, event: string, date: string) {
     !reviewedFunnels.includes(event) || !/^\d{4}-\d\d-\d\d$/.test(date)) return null;
   const signal = AbortSignal.timeout(15_000);
   const { data: session, error } = await db().from("live_sessions")
-    .select("event_id,session_date,session,starts_at,ends_at,zoom_starts_at,zoom_ends_at,event:events!inner(slug)")
+    .select("event_id,session_date,session,starts_at,ends_at,zoom_starts_at,zoom_ends_at,event:events!inner(slug,pitch_at_seconds)")
     .eq("event.slug", event).eq("event.join_mode", "zoom").neq("status", "Vacation").eq("session_date", date)
     .abortSignal(signal).maybeSingle<Session>();
   if (error || !session) return null;
@@ -111,7 +100,8 @@ export async function releaseAttendance(member: Admin, event: string, date: stri
   // Only the first confirmation can stamp the reviewed snapshot. The action
   // never contacts AC. The existing paced outcomes cron picks up the release.
   const release = { by: member.id, at: new Date().toISOString(), offer, manual };
-  const { data, error } = await db().from("live_attendance_reviews").update({ review: { ...review, release } })
+  const finalReview = manual ? reviewAtPitch(review, pitchTime(session, offer)) : review;
+  const { data, error } = await db().from("live_attendance_reviews").update({ review: { ...finalReview, release } })
     .eq("event_id", session.event_id).eq("session_date", date).eq("notified_at", notified_at)
     .is("review->release", null).select("event_id");
   return !error && data?.length === 1;
