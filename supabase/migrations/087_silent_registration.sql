@@ -62,7 +62,7 @@ grant execute on function recording_seat(text,jsonb,date,text) to service_role;
 
 -- Codes are opaque bearer credentials. Never expose a listing to the browser.
 create table invitation_links (
-  code text primary key check(code ~ '^[A-Za-z0-9]{6}$'),
+  code text primary key check(code ~ '^[A-Za-z0-9]{11}$'),
   kind text not null check(kind in ('ailg-r','kai-r','resume','ailg-l','kai-live','challenge')),
   email text not null,
   first_name text not null,
@@ -87,24 +87,41 @@ language sql security invoker set search_path = public, pg_temp as $$
   returning l.*
 $$;
 
--- Bound guesses across instances. Store only a daily salted address hash.
+-- Only the POST resolves a code. Network keys are daily HMACs of an IPv4
+-- address or IPv6 /64. Successful opens never update the counters.
 create table invitation_attempts (
   bucket text primary key, minute timestamptz not null, attempts int not null
 );
 alter table invitation_attempts enable row level security;
 create index invitation_attempt_minute on invitation_attempts(minute);
-create function resolve_invitation(p_code text,p_bucket text) returns setof invitation_links
+create function resolve_invitation(p_code text,p_bucket text) returns jsonb
 language plpgsql security invoker set search_path = public, pg_temp as $$
-declare hits int;
+declare
+  slot timestamptz := date_trunc('minute',now());
+  link invitation_links%rowtype;
+  misses int;
 begin
-  delete from invitation_attempts where minute < now()-interval '1 day';
-  insert into invitation_attempts as a values(p_bucket,date_trunc('minute',now()),1)
-    on conflict(bucket) do update set minute=excluded.minute,
-      attempts=case when a.minute=excluded.minute then a.attempts+1 else 1 end
-    returning attempts into hits;
-  if hits <= 20 then
-    return query select * from invitation_links where code=p_code and expires_at>now();
+  if p_bucket is null or p_bucket !~ '^[0-9a-f]{64}$' then raise exception 'Invalid invitation bucket'; end if;
+  -- Serialize guesses within a network, including when it has no counter yet.
+  perform pg_advisory_xact_lock(hashtextextended(p_bucket,165));
+  if exists(select from invitation_attempts where bucket=p_bucket and minute=slot and attempts>=20) then
+    return '{"throttled":true}'::jsonb;
   end if;
+  select * into link from invitation_links where code=p_code and expires_at>now();
+  if found then return jsonb_build_object('invitation',to_jsonb(link)); end if;
+
+  insert into invitation_attempts as a values('global',slot,1)
+    on conflict(bucket) do update set minute=slot,
+      attempts=case when a.minute=slot then a.attempts+1 else 1 end
+    returning attempts into misses;
+  if misses=1 then
+    delete from invitation_attempts where minute < slot-interval '1 day';
+  end if;
+  insert into invitation_attempts as a values(p_bucket,slot,1)
+    on conflict(bucket) do update set minute=slot,
+      attempts=case when a.minute=slot then a.attempts+1 else 1 end;
+  -- One log alert per spike. Never lock every network out on a global miss surge.
+  return jsonb_build_object('alert',misses=100);
 end $$;
 revoke all on invitation_links,invitation_attempts from anon,authenticated,public;
 grant all on invitation_links,invitation_attempts to service_role;

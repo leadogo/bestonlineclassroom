@@ -1,4 +1,4 @@
-import { resolveInvitation, SHORT_CODE, signupUrl } from "@/lib/invitations";
+import { SHORT_CODE, signupUrl } from "@/lib/invitations";
 import { InvitationForm } from "./InvitationForm";
 import { offDays } from "@/lib/off-days";
 import { LIVE_SLUG_FILTER, roomEvent } from "@/lib/events";
@@ -38,7 +38,7 @@ export default async function JoinPage({ params, searchParams }: { params: Promi
   if (await ipBlocked(ip)) return <main className="flex min-h-screen items-center justify-center p-6 text-center text-base text-muted">This room isn&apos;t available.</main>;
   if (SHORT_CODE.test(token)) {
     if (scanner || h.get("purpose") === "prefetch" || h.has("next-router-prefetch") ||
-        !await resolveInvitation(token, ip).catch(() => null)) redirect(signupUrl(token));
+        process.env.silent_recording_registration_enabled !== "1") redirect(signupUrl(token));
     return <InvitationForm code={token} />;
   }
   const r = TOKEN_RE.test(token) ? await registrantByToken(token).catch(() => null) : null;

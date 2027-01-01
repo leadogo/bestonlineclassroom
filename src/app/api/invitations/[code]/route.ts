@@ -5,7 +5,7 @@ import { signupEvent } from "@/lib/live-events";
 import { registerInvitedLive } from "@/lib/live-registration";
 import { zoomClient } from "@/lib/zoom-registration";
 import { clientIp, ipBlocked } from "@/lib/ip";
-import { openInvitation, resolveInvitation, signupUrl } from "@/lib/invitations";
+import { DEFAULT_SIGNUP, SHORT_CODE, openInvitation, resolveInvitation, signupUrl } from "@/lib/invitations";
 import { isScannerAddress, isScannerAgent } from "@/lib/scanner";
 
 export async function POST(request: Request, { params }: { params: Promise<{ code: string }> }) {
@@ -16,6 +16,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ cod
   const go = (location: string) => new Response(null, { status: 303, headers: {
     location, "cache-control": "private, no-store", "referrer-policy": "no-referrer",
   } });
+  if (!SHORT_CODE.test(code)) return go(DEFAULT_SIGNUP);
   const fallback = signupUrl(code);
   // Next can construct request.url using the internal server hostname.
   const host = h.get("host");

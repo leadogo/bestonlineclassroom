@@ -35,19 +35,41 @@ begin
 end $$;
 do $$
 declare
-  links jsonb := '[{"code":"aB23z9","email":"silent@example.invalid","kind":"ailg-r","scope":"","first_name":"Test","phone":"","expires_at":"2099-01-01"}]';
+  network text := repeat('a',64);
+  result jsonb;
+  throttled int := 0;
+  alerts int := 0;
+  links jsonb := '[{"code":"aB23z9xyz45","email":"silent@example.invalid","kind":"ailg-r","scope":"","first_name":"Test","phone":"","expires_at":"2099-01-01"}]';
 begin
   assert not has_table_privilege('anon','invitation_links','select');
   assert not has_function_privilege('authenticated','resolve_invitation(text,text)','execute');
-  assert (select code from save_invitations(links))='aB23z9';
-  assert (select code from save_invitations(jsonb_set(links,'{0,code}','"Zy23z9"')))='aB23z9';
-  assert not exists(select from resolve_invitation('ab23z9','a'));
-  assert exists(select from resolve_invitation('aB23z9','a'));
-  for i in 1..20 loop perform resolve_invitation('xxxxxx','a'); end loop;
-  assert not exists(select from resolve_invitation('aB23z9','a'));
-  assert exists(select from resolve_invitation('aB23z9','b'));
+  assert (select code from save_invitations(links))='aB23z9xyz45';
+  assert (select code from save_invitations(jsonb_set(links,'{0,code}','"Zy23z9xyz45"')))='aB23z9xyz45';
+  for i in 1..100 loop
+    assert resolve_invitation('aB23z9xyz45',network) ? 'invitation';
+  end loop;
+  assert not exists(select from invitation_attempts);
+  -- The bucket test checks the 1,000 distinct addresses produce this same key.
+  for i in 1..1000 loop
+    result := resolve_invitation(lpad(i::text,11,'0'),network);
+    assert not (result ? 'invitation');
+    if result ? 'throttled' then throttled := throttled+1; end if;
+  end loop;
+  assert throttled=980;
+  assert (select attempts from invitation_attempts where bucket='global')=20;
+  assert resolve_invitation('aB23z9xyz45',network) ? 'throttled';
+  assert resolve_invitation('aB23z9xyz45',repeat('b',64)) ? 'invitation';
+  for i in 1..81 loop
+    result := resolve_invitation('ab23z9xyz45',lpad(i::text,64,'0'));
+    if (result->>'alert')::boolean then alerts := alerts+1; end if;
+  end loop;
+  assert alerts=1;
+  assert (select attempts from invitation_attempts where bucket='global')=101;
+  update invitation_attempts set minute=minute-interval '1 minute';
+  assert resolve_invitation('aB23z9xyz45',network) ? 'invitation';
   update invitation_links set expires_at=now();
-  assert not exists(select from resolve_invitation('aB23z9','b'));
+  assert not (resolve_invitation('aB23z9xyz45',network) ? 'invitation');
+  assert (select attempts from invitation_attempts where bucket='global')=1;
 end $$;
 do $$
 declare
@@ -63,8 +85,8 @@ begin
   foreach slug_name in array array['ailg-l','kai-live','challenge'] loop
     eid := (select e.id from events e where e.slug=slug_name);
     d := case slug_name when 'ailg-l' then '2027-01-05'::date when 'kai-live' then '2027-01-06'::date else '2027-01-11'::date end;
-    link := case slug_name when 'ailg-l' then 'cX9898' when 'kai-live' then 'dX9898' else 'eX9898' end;
-    tokens := array[link||'abcdef',link||'abcdeg'];
+    link := case slug_name when 'ailg-l' then 'cX9898xyz45' when 'kai-live' then 'dX9898xyz45' else 'eX9898xyz45' end;
+    tokens := array[link||'f',link||'g'];
     update live_sessions set starts_at=now()+interval '2 days'+(session_date-d)*interval '1 day',
       ends_at=now()+interval '2 days 2 hours'+(session_date-d)*interval '1 day',status='On'
       where event_id=eid and session_date between d and d+1;

@@ -157,7 +157,7 @@ test("the paced AC client sees only seat fields, resume writes and NEXT pairs. D
   assert.deepEqual(reservations, ["ailg-r", "ailg-r"]);
   for (const f of writes.flat()) {
     assert.ok(Number(f.field) >= 122 && Number(f.field) <= 130);
-    if (f.value && Number(f.field) <= 127) assert.match(f.value, /^https:\/\/www\.bestonlineclassroom\.com\/j\/[a-zA-Z0-9]{6}$/);
+    if (f.value && Number(f.field) <= 127) assert.match(f.value, /^https:\/\/www\.bestonlineclassroom\.com\/j\/[a-zA-Z0-9]{11}$/);
   }
   for (const [name, mock] of Object.entries(forbidden)) assert.equal(mock.mock.callCount(), 0, name);
 });

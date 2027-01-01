@@ -71,3 +71,9 @@ test("replay starts on the last tracked minute with no placeholder for unknown o
   assert.equal(resumePosition(1379, 8386), 1320);
   for (const x of [null, "", 0, -1, 33, 8386, "NaN", Infinity]) assert.equal(resumePosition(x, 8386), 0);
 });
+
+test("malformed codes always use the fixed signup page", () => {
+  for (const code of ["", "b00000", "b123456789!", "https://example.invalid/"]) {
+    assert.equal(signupUrl(code), "https://thefuturerealestateagent.com/ai-training");
+  }
+});

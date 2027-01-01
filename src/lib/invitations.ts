@@ -3,7 +3,8 @@ import { activeCampaignConfigured, writeInvitationFields, type InvitationField }
 import { audienceById, invitationContact } from "./invitation-audience.ts";
 import { db } from "./db.ts";
 import { liveConfig, signupEvent } from "./live-events.ts";
-import { emailHash, isUniqueViolation, joinUrl, replayUrl, TOKEN_RE } from "./registrants.ts";
+import { invitationBucket } from "./invitation-bucket.ts";
+import { isUniqueViolation, joinUrl, replayUrl, TOKEN_RE } from "./registrants.ts";
 import { invitationsEnabled, recordings, recordingSeat, reserveRecordings, type Person, type Recording } from "./silent-registration.ts";
 
 const events = ["ailg-r", "kai-r", "ailg-l", "kai-live", "challenge"] as const;
@@ -12,17 +13,19 @@ type Kind = Event | "resume";
 export type Target = { kind: Kind; scope: string; expires_at: string; resume_seconds?: number };
 export type Invitation = Person & Target & { code: string };
 const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-export const SHORT_CODE = /^[a-zA-Z0-9]{6}$/;
+export const SHORT_CODE = /^[a-zA-Z0-9]{11}$/;
 const BASE = "https://www.bestonlineclassroom.com";
 
 // Partition the leading character so even a deleted code retains its signup destination.
 export function newCode(kind: Kind) {
   const group = events.indexOf(kind === "resume" ? "ailg-r" : kind);
   const first = [...alphabet].filter((_, i) => i % events.length === group);
-  return first[randomInt(first.length)] + Array.from({ length: 5 }, () => alphabet[randomInt(alphabet.length)]).join("");
+  return first[randomInt(first.length)] + Array.from({ length: 10 }, () => alphabet[randomInt(alphabet.length)]).join("");
 }
 
+export const DEFAULT_SIGNUP = "https://thefuturerealestateagent.com/ai-training";
 export function signupUrl(code: string) {
+  if (!SHORT_CODE.test(code)) return DEFAULT_SIGNUP;
   const event = events[alphabet.indexOf(code[0]) % events.length];
   const live = signupEvent(event);
   const path = live ? liveConfig[live].signup : event === "kai-r" ? "/katherine" : "/ai-training";
@@ -71,9 +74,12 @@ export async function afterSignup(person: Person) {
 export async function resolveInvitation(code: string, ip: string | null) {
   if (!SHORT_CODE.test(code) || process.env.silent_recording_registration_enabled !== "1") return null;
   const { data, error } = await db().rpc("resolve_invitation", {
-    p_code: code, p_bucket: emailHash(new Date().toISOString().slice(0, 10) + "/" + (ip ?? "unknown")),
-  }).maybeSingle<Invitation>();
-  return !error && data && invitationsEnabled(data.email) ? data : null;
+    p_code: code, p_bucket: invitationBucket(ip),
+  });
+  const result: { invitation?: Invitation; alert?: boolean } | null = data;
+  if (result?.alert) console.error("[seat-links] 100 failed invitation lookups in one minute");
+  const link = result?.invitation;
+  return !error && link && invitationsEnabled(link.email) ? link : null;
 }
 
 export function resumePosition(raw: unknown, length: number) {

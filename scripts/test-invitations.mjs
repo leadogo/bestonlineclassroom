@@ -10,6 +10,7 @@ const token = "abcdefghjkmn";
 const reservations = [], activations = [], writes = [], unexpected = [];
 const links = new Map();
 let audienceTags = [];
+let resolves = 0;
 const fixture = http.createServer(async (req, res) => {
   const { pathname, searchParams: q } = new URL(req.url, "http://localhost");
   const table = pathname.split("/").at(-1);
@@ -44,7 +45,9 @@ const fixture = http.createServer(async (req, res) => {
       for (const row of args.p_links) links.set(row.code, row);
       return send(args.p_links);
     case "resolve_invitation":
-      return send(links.has(args.p_code) ? [links.get(args.p_code)] : []);
+      resolves++;
+      assert.match(args.p_bucket, /^[a-f0-9]{64}$/);
+      return send({ invitation: links.get(args.p_code) });
     case "contacts":
       assert.equal(q.get("email"), person.email);
       return send({ contacts: [{ ...person, id: "1" }] });
@@ -98,11 +101,17 @@ try {
     assert.equal(result.status, 200);
     assert.deepEqual((await result.json())[name], []);
   }
-  const unknown = await get("/j/b00000");
-  assert.equal(unknown.headers.get("location"), "https://thefuturerealestateagent.com/katherine");
+  const tap = code => fetch(base + "/api/invitations/" + code, { headers, method: "POST", redirect: "manual" });
+  assert.equal((await tap("b00000")).headers.get("location"), "https://thefuturerealestateagent.com/ai-training");
+  const unknown = await get("/j/b0000000000");
+  assert.equal(unknown.status, 200);
+  assert.equal(resolves, 0);
+  assert.equal((await tap("b0000000000")).headers.get("location"), "https://thefuturerealestateagent.com/katherine");
+  assert.equal(resolves, 1);
   for (const field of writes[0]) {
     const path = new URL(field.value).pathname;
     const code = path.split("/").at(-1);
+    const before = resolves;
     const form = await get(path);
     assert.equal(form.status, 200);
     assert.ok((await form.text()).includes("/api/invitations/" + code));
@@ -114,11 +123,13 @@ try {
     await post({ purpose: "prefetch" });
     await post({ origin: "https://other.invalid" });
     assert.equal(activations.length, count);
+    assert.equal(resolves, before);
     audienceTags = [field.field === "123" ? "506" : "129"];
     assert.match((await post({})).headers.get("location"), /^https:\/\/thefuturerealestateagent.com\//);
     assert.equal(activations.length, count);
     audienceTags = [];
     const tapped = await post({});
+    assert.equal(resolves, before + 2); // One each for the suppressed and allowed POST.
     assert.equal(tapped.status, 303);
     assert.equal(tapped.headers.get("location"), "https://www.bestonlineclassroom.com/j/" + token);
   }

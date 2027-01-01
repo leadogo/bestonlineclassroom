@@ -510,7 +510,7 @@ test("one-tap registration dispatches normal first-seat callbacks once, includin
       return Response.json(kind === "challenge" ? [seat, { ...seat, seat_id: "2", night: 2 }] : [seat]);
     });
     const defer = t.mock.fn();
-    const link = { kind, email: "jo@example.invalid", code: "aBc123" };
+    const link = { kind, email: "jo@example.invalid", code: "aBc123xyz45" };
     const tap = () => registerInvitedLive(db, link, async () => null, defer);
     assert.equal(await tap(), "https://join.bookmoreshowings.com/abcdefghjkmn");
     const first = defer.mock.callCount();

@@ -61,7 +61,7 @@ async function existingLinks(page: Page, now: Date) {
   const codes = new Set<string>();
   for (const f of page.fieldValues ?? []) {
     if (!["122", "123", "125", "126", "127"].includes(String(f.field))) continue;
-    const code = f.value?.slice(-6);
+    const code = f.value?.split("/").at(-1);
     if (code && SHORT_CODE.test(code) && f.value === invitationUrl(code)) codes.add(code);
   }
   if (!codes.size) return [];
