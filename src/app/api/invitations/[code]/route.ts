@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { db } from "@/lib/db";
+import { invitationContact } from "@/lib/invitation-audience";
 import { signupEvent } from "@/lib/live-events";
 import { registerInvitedLive } from "@/lib/live-registration";
 import { zoomClient } from "@/lib/zoom-registration";
@@ -25,10 +26,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ cod
   try {
     if (await ipBlocked(ip) || (ip && await isScannerAddress(ip, code, agent))) return go(fallback);
     const link = await resolveInvitation(code, ip);
-    if (link && signupEvent(link.kind)) {
+    if (!link) return go(fallback);
+    // The contact may have opted out or bought since the link was issued.
+    const contact = await invitationContact(link.email);
+    if (!contact || contact.audience === "excluded" ||
+        (contact.audience === "no-katherine" && (link.kind === "kai-r" || link.kind === "kai-live"))) return go(fallback);
+    if (signupEvent(link.kind)) {
       return go(await registerInvitedLive(db(), link, zoomClient(), after) ?? fallback);
     }
-    return go(link ? await openInvitation(link) : fallback);
+    return go(await openInvitation(link));
   } catch {
     console.error("[seat-links] tap failed");
     return go(fallback);

@@ -1,9 +1,10 @@
 import { randomInt } from "node:crypto";
 import { activeCampaignConfigured, writeInvitationFields, type InvitationField } from "./activecampaign.ts";
+import { audienceById, invitationContact } from "./invitation-audience.ts";
 import { db } from "./db.ts";
 import { liveConfig, signupEvent } from "./live-events.ts";
 import { emailHash, isUniqueViolation, joinUrl, replayUrl, TOKEN_RE } from "./registrants.ts";
-import { invitationsEnabled, recordingSeat, reserveRecordings, type Person, type Recording } from "./silent-registration.ts";
+import { invitationsEnabled, recordings, recordingSeat, reserveRecordings, type Person, type Recording } from "./silent-registration.ts";
 
 const events = ["ailg-r", "kai-r", "ailg-l", "kai-live", "challenge"] as const;
 type Event = typeof events[number];
@@ -53,11 +54,15 @@ export function seatFields(links: Invitation[]): InvitationField[] {
 }
 
 export async function afterSignup(person: Person) {
-  const reserved = await reserveRecordings(person);
-  if (!reserved.length || !activeCampaignConfigured()) return;
+  if (!invitationsEnabled(person.email)) return;
   try {
+    const contact = activeCampaignConfigured() ? await invitationContact(person.email) : null;
+    if (contact?.audience === "excluded") return;
+    const slugs = contact?.audience === "no-katherine" ? ["ailg-r"] as const : recordings;
+    const reserved = await reserveRecordings(person, recordingSeat, slugs);
+    if (!reserved.length || !activeCampaignConfigured()) return;
     const links = await issueLinks(person, seatTargets(reserved, new Date()));
-    await writeInvitationFields({ email: person.email }, seatFields(links));
+    await writeInvitationFields(contact ? { id: contact.id } : { email: person.email }, seatFields(links));
   } catch {
     console.error("[seat-links] link sync pending");
   }
@@ -79,7 +84,7 @@ export function resumePosition(raw: unknown, length: number) {
 // Set the field before the tag that starts the follow-up. Use the most recent
 // qualifying session even if the worker is retrying an older tag.
 export async function syncResume(cid: string, email: string, first_name: string, eventId: string) {
-  if (!invitationsEnabled(email)) return;
+  if (!invitationsEnabled(email) || await audienceById(cid) === "excluded") return;
   const { data, error } = await db().from("registrant_outcomes")
     .select("registrant_id,session_date,live_max_offset,video_seconds")
     .eq("event_id", eventId).eq("email", email).eq("left_early", true).neq("source", "test")

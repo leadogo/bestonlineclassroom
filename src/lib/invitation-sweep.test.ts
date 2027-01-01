@@ -23,6 +23,8 @@ test("the paced AC client sees only seat fields, resume writes and NEXT pairs. D
   const reservations: string[] = [];
   const writes: { field: string; value: string }[][] = [];
   const changes: string[] = [];
+  let tags: string[] = [];
+  let incomplete = false;
   let offset = 1379;
   let issued: import("./invitations.ts").Invitation[] = [];
   let checkpoint = false;
@@ -76,11 +78,16 @@ test("the paced AC client sees only seat fields, resume writes and NEXT pairs. D
     }
     if (url.host === "ac.invalid") {
       if (path.endsWith("/tags") && init?.method !== "POST") {
-        return Response.json({ tags: [{ tag: "challenge_registered", id: "777" }, { tag: "unrelated", id: "999" }] });
+        return Response.json({ tags: [{ tag: "src:challenge", id: "777" }, { tag: "kail_registered", id: "513" }, { tag: "src:kai-r", id: "778" }, { tag: "unrelated", id: "999" }] });
       }
+      const contactTags = tags.map(tag => ({ tag, contact: "5", id: "t" + tag }));
+      if (path.endsWith("/contactTags") && !init?.method) return Response.json({ contactTags });
       if (path.endsWith("/contacts")) {
+        if (query.has("email")) return Response.json({ contacts: [{ ...person, id: "5" }] });
+        assert.equal(query.get("include"), "fieldValues,contactTags");
+        if (query.has("listid")) assert.equal(query.get("status"), "1");
         sources.add(query.get("tagid") ?? query.get("listid")!);
-        return Response.json({ contacts: [{ ...person, id: "5" }, { email: "a-test-sample@thefuturerealestateagent.com", id: "8" }] });
+        return Response.json({ contactTags: incomplete ? [] : contactTags, contacts: [{ ...person, id: "5", contactTags: contactTags.map(t => t.id) }, { email: "a-test-sample@thefuturerealestateagent.com", id: "8" }] });
       }
       if (path.endsWith("/contact/sync") || path.endsWith("/contacts/5")) {
         assert.deepEqual(Object.keys(body.contact).sort(), path.endsWith("/sync") ? ["email", "fieldValues"] : ["fieldValues"]);
@@ -106,9 +113,10 @@ test("the paced AC client sees only seat fields, resume writes and NEXT pairs. D
 
   changes.length = 0;
   const dry = await sweepInvitations({ apply: false, now, backfill: true });
-  assert.deepEqual(dry, { scanned: 1, pending: 1, written: 0, failed: 0, truncated: false });
-  assert.ok(["304", "4740", "4743", "4744", "777"].every(id => sources.has(id)));
+  assert.deepEqual(dry, { scanned: 1, excluded: 0, katherineExcluded: 0, pending: 1, written: 0, failed: 0, truncated: false });
+  assert.ok(["304", "4740", "4743", "4744", "4745", "514", "513", "777"].every(id => sources.has(id)));
   assert.equal(sources.has("999"), false);
+  assert.equal(sources.has("778"), false);
   const url = "https://server.invalid/api/cron/next-event-links";
   assert.equal((await GET(new Request(url))).status, 401);
   const headers = { authorization: "Bearer fixture" };
@@ -124,6 +132,29 @@ test("the paced AC client sees only seat fields, resume writes and NEXT pairs. D
   assert.deepEqual(writes[3].map(f => f.field).sort(), ["125", "126", "127", "128", "129", "130"]);
   assert.deepEqual(writes[3].filter(f => Number(f.field) >= 128).map(f => f.value), ["January 12", "January 13", "January 11"]);
   assert.equal(changes.some(p => p.includes("register") || p.includes("recording_seat")), false);
+  changes.length = 0;
+  for (const tag of ["505", "507", "129", "150"]) {
+    tags = [tag, "506"];
+    const blocked = await sweepInvitations({ apply: true, backfill: true, now });
+    assert.equal(blocked.excluded, 1);
+    assert.equal(blocked.pending, 0);
+    await afterSignup(person);
+    await syncResume("5", person.email, "Mira", "event");
+  }
+  incomplete = true;
+  await assert.rejects(sweepInvitations({ apply: true, backfill: true, now }), /Incomplete contact tags/);
+  assert.deepEqual(changes, []);
+  incomplete = false;
+  tags = ["506"];
+  reservations.length = 0;
+  const buyer = await sweepInvitations({ apply: true, backfill: true, now });
+  assert.equal(buyer.katherineExcluded, 1);
+  assert.equal(buyer.written, 1);
+  assert.deepEqual(writes[4].map(f => f.field).sort(), ["122", "125", "127", "128", "130"]);
+  assert.deepEqual(issued.map(i => i.kind), ["ailg-l", "challenge", "ailg-r"]);
+  await afterSignup(person);
+  assert.deepEqual(writes[5].map(f => f.field), ["122"]);
+  assert.deepEqual(reservations, ["ailg-r", "ailg-r"]);
   for (const f of writes.flat()) {
     assert.ok(Number(f.field) >= 122 && Number(f.field) <= 130);
     if (f.value && Number(f.field) <= 127) assert.match(f.value, /^https:\/\/www\.bestonlineclassroom\.com\/j\/[a-zA-Z0-9]{6}$/);

@@ -32,9 +32,9 @@ export async function recordingSeat(person: Person, slug: Recording, activate: b
 
 // Run only after the caller has saved the real registration. A retry repairs
 // either missing reservation without invoking the normal registration senders.
-export async function reserveRecordings(person: Person, reserve = recordingSeat) {
+export async function reserveRecordings(person: Person, reserve = recordingSeat, slugs: readonly Recording[] = recordings) {
   if (!invitationsEnabled(person.email)) return [];
-  const results = await Promise.allSettled(recordings.map(slug => reserve(person, slug, false)));
+  const results = await Promise.allSettled(slugs.map(slug => reserve(person, slug, false)));
   if (results.some(r => r.status === "rejected")) console.warn("[seat-links] reservation pending");
-  return recordings.filter((_, i) => results[i].status === "fulfilled");
+  return slugs.filter((_, i) => results[i].status === "fulfilled");
 }

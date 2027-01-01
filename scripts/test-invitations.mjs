@@ -9,6 +9,7 @@ const person = { email: "lead@example.invalid", first_name: "Sam" };
 const token = "abcdefghjkmn";
 const reservations = [], activations = [], writes = [], unexpected = [];
 const links = new Map();
+let audienceTags = [];
 const fixture = http.createServer(async (req, res) => {
   const { pathname, searchParams: q } = new URL(req.url, "http://localhost");
   const table = pathname.split("/").at(-1);
@@ -44,6 +45,14 @@ const fixture = http.createServer(async (req, res) => {
       return send(args.p_links);
     case "resolve_invitation":
       return send(links.has(args.p_code) ? [links.get(args.p_code)] : []);
+    case "contacts":
+      assert.equal(q.get("email"), person.email);
+      return send({ contacts: [{ ...person, id: "1" }] });
+    case "contactTags":
+      if (req.method === "GET") return send({ contactTags: audienceTags.map(tag => ({ id: "t" + tag, tag })) });
+      unexpected.push(table);
+      return send({});
+    case "1":
     case "sync":
       writes.push(args.contact.fieldValues);
       return send({ contact: { id: "1" } });
@@ -105,6 +114,10 @@ try {
     await post({ purpose: "prefetch" });
     await post({ origin: "https://other.invalid" });
     assert.equal(activations.length, count);
+    audienceTags = [field.field === "123" ? "506" : "129"];
+    assert.match((await post({})).headers.get("location"), /^https:\/\/thefuturerealestateagent.com\//);
+    assert.equal(activations.length, count);
+    audienceTags = [];
     const tapped = await post({});
     assert.equal(tapped.status, 303);
     assert.equal(tapped.headers.get("location"), "https://www.bestonlineclassroom.com/j/" + token);
