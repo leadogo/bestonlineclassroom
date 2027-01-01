@@ -284,7 +284,7 @@ test("Remove Kaitlyn runs immediately and independently of attendance, STOP and 
 test("only the assigned bot gets the chat link or leave request", async () => {
   const id = "11111111-2222-3333-4444-555555555555";
   const { db } = fixture(null);
-  const fake = { RECALL_API_KEY: "fixture" };
+  const fake = { RECALL_API_KEY: "fixture", RECALL_REGION: "us-east-1" };
   const calls: string[] = [];
   const send: typeof fetch = async (input, init) => {
     calls.push(String(input));
