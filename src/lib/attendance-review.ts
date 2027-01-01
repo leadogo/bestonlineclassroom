@@ -16,9 +16,51 @@ function mergedVisits(visits: Visit[]) {
   return merged;
 }
 
+// MAR-72/73 uses the last departure, even after a gap. Offer presence is
+// a separate bonus. With no pitch configured, every positive visit qualifies.
+function outcome(intervals: Visit[], unresolved: boolean, pitch: number | null) {
+  const leave = intervals.at(-1)?.[1];
+  const joined = leave !== undefined && !unresolved;
+  const early = joined && pitch !== null && leave < pitch;
+  return { attended: joined && !early, left_early: early, no_show: !joined && !unresolved };
+}
+
+export type PitchSession = {
+  event_id: string; session_date: string; kaitlyn_bot_id: string | null; starts_at: string; zoom_starts_at: string | null;
+  event: { slug: string; pitch_at_seconds: number | null };
+};
+
+export async function firstBooking(s: PitchSession, signal: AbortSignal) {
+  let pressed: string | null = null;
+  if (s.event.slug === "ailg-l" || s.event.slug === "kai-live") {
+    const press = await db().from("live_control_presses").select("pressed_at")
+      .eq("event_id", s.event_id).eq("session_date", s.session_date).eq("action", "booking")
+      .order("pressed_at").limit(1).abortSignal(signal).maybeSingle<{ pressed_at: string }>();
+    if (press.error) throw Error("Booking history unavailable");
+    pressed = press.data?.pressed_at ?? null;
+  }
+  if (!s.kaitlyn_bot_id) return pressed;
+  // A Zoom desk link bypasses the booking control. Reservations without an
+  // acknowledged post have no timestamp and are not evidence of an offer.
+  const post = await db().from("kaitlyn_zoom_posts").select("posted_at")
+    .eq("bot_id", s.kaitlyn_bot_id).eq("key", "pitch").not("posted_at", "is", null)
+    .order("posted_at").limit(1).abortSignal(signal).maybeSingle<{ posted_at: string }>();
+  if (post.error) throw Error("Zoom pitch history unavailable");
+  const posted = post.data?.posted_at;
+  return posted && (!pressed || Date.parse(posted) < Date.parse(pressed)) ? posted : pressed;
+}
+
+export function pitchTime(s: PitchSession, offer: string | null) {
+  const offset = s.event.pitch_at_seconds;
+  if (!offer && offset == null) return null;
+  const pitch = offer ? Date.parse(offer) : Date.parse(s.zoom_starts_at ?? s.starts_at) + Number(offset) * 1000;
+  if (!Number.isFinite(pitch)) throw Error("Invalid pitch time");
+  return pitch;
+}
+
 // Match the 068 webhook rules. Keep conflicting seats out of the no-show
 // bucket until reviewed. Never persist Zoom names, email addresses or IDs.
-export function attendanceReview(seats: Seat[], participants: Participant[], bookings: Booking[]) {
+export function attendanceReview(seats: Seat[], participants: Participant[], bookings: Booking[], pitch: number | null = null) {
   const byKey = new Map<string, Seat[]>();
   const eligible = seats.filter(s => s.source !== "test" && !s.blocked_at);
   for (const seat of seats) {
@@ -60,8 +102,7 @@ export function attendanceReview(seats: Seat[], participants: Participant[], boo
     const seconds = Math.floor(intervals.reduce((sum, [start, end]) => sum + end - start, 0) / 1000);
     const joined = intervals.length > 0;
     const unresolved = !joined && conflicts.has(id);
-    return { registrant_id: id, intervals, seconds, unresolved,
-      attended: seconds >= 900, left_early: joined && seconds < 2700, no_show: !joined && !unresolved };
+    return { registrant_id: id, intervals, seconds, unresolved, ...outcome(intervals, unresolved, pitch) };
   });
   const booked = new Set(bookings.map(b => b.registrant_id));
   const counts = {
@@ -69,10 +110,19 @@ export function attendanceReview(seats: Seat[], participants: Participant[], boo
     leftEarly: rows.filter(r => r.left_early).length, noShow: rows.filter(r => r.no_show).length,
     held: rows.filter(r => r.unresolved).length, unmatched: unmatched.size, booked: rows.filter(r => booked.has(r.registrant_id)).length,
   };
-  return { counts, rows };
+  return { counts, rows, pitch };
 }
 
 export type Review = ReturnType<typeof attendanceReview>;
+// Manual offer entry can change a provisional result. Rebuild from the
+// original intervals so the saved release, admin counts and AC agree.
+export function reviewAtPitch<T extends Review>(review: T, pitch: number | null) {
+  const rows = review.rows.map(row => ({ ...row, ...outcome(row.intervals, row.unresolved, pitch) }));
+  const counts = { ...review.counts, attended: rows.filter(r => r.attended).length,
+    leftEarly: rows.filter(r => r.left_early).length, noShow: rows.filter(r => r.no_show).length };
+  return { ...review, rows, counts };
+}
+
 type Job = {
   event_id: string; session_date: string; slug: string; webinar: string; occurrence: string;
   attempt: number | null; lease: string; review: Review | null; feed_seen: boolean;
@@ -87,22 +137,25 @@ function notice(job: Job, review: Review | null): Notice {
     kind: job.feed_seen ? "read" : "alert",
     headline: label + (job.feed_seen ? " Zoom attendance" : " missing live feed, using Zoom report"),
     numbers: [c.registered + " registered", c.joined + " joined", c.booked + " booked"],
-    note: [c.attended + " attended", c.leftEarly + " left early", c.noShow + " no-show", c.held + " held", c.unmatched + " unmatched"].join(" · ")
-      + ". Attended and left early overlap at 15–44 minutes",
+    note: [c.attended + " attended", c.leftEarly + " left early", c.noShow + " no-show", c.held + " held", c.unmatched + " unmatched"].join(" · "),
   };
 }
 
 async function collect(job: Job) {
   const signal = AbortSignal.timeout(35_000);
   const participants = await zoomReport(job.webinar, job.occurrence, signal);
-  const [seats, bookings] = await Promise.all([
+  const [seats, bookings, session] = await Promise.all([
     pageAll<Seat>((from, to) => db().from("registrants").select("id,zoom_registrant_id,email,source,blocked_at")
       .eq("event_id", job.event_id).eq("session_date", job.session_date).order("id").range(from, to).abortSignal(signal)),
     pageAll<Booking>((from, to) => db().from("bookings").select("registrant_id")
       .eq("event_id", job.event_id).eq("session_date", job.session_date).eq("status", "scheduled")
       .order("id").range(from, to).abortSignal(signal)),
+    db().from("live_sessions").select("event_id,session_date,kaitlyn_bot_id,starts_at,zoom_starts_at,event:events!inner(slug,pitch_at_seconds)")
+      .eq("event_id", job.event_id).eq("session_date", job.session_date).abortSignal(signal).single<PitchSession>(),
   ]);
-  return attendanceReview(seats, participants, bookings);
+  if (session.error || !session.data) throw Error("Session unavailable");
+  const offer = await firstBooking(session.data, signal);
+  return attendanceReview(seats, participants, bookings, pitchTime(session.data, offer));
 }
 
 export async function runAttendanceReview() {

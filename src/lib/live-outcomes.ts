@@ -10,6 +10,7 @@ type Session = {
   session_date: string;
   starts_at: string;
   ends_at: string;
+  kaitlyn_bot_id: string | null;
   zoom_starts_at: string | null;
   zoom_ends_at: string | null;
   session: string | null;
@@ -76,7 +77,7 @@ export async function planLiveOutcomes(now: number, budgetMs: number) {
   // Catch up in time order so two outstanding nights leave the latest result.
   const sessions = await pageAll<Session>((from, to) => {
     const query = db().from("live_sessions")
-      .select("event_id, session_date, session, starts_at, ends_at, zoom_starts_at, zoom_ends_at, zoom_occurrence_id, event:events!inner(slug, join_mode, zoom_webinar_id, pitch_at_seconds, tags)")
+      .select("event_id, session_date, session, kaitlyn_bot_id, starts_at, ends_at, zoom_starts_at, zoom_ends_at, zoom_occurrence_id, event:events!inner(slug, join_mode, zoom_webinar_id, pitch_at_seconds, tags)")
       .eq("event.join_mode", "zoom")
       .or(`and(zoom_ends_at.is.null,ends_at.gte.${since},ends_at.lte.${until}),and(zoom_ends_at.gte.${since},zoom_ends_at.lte.${until})`);
     return query.neq("status", "Vacation").order("ends_at").order("event_id").order("session_date").range(from, to).abortSignal(signal).returns<Session[]>();
