@@ -29,6 +29,7 @@ function read(event = "ailg-l", date = "2027-01-05", token = "read-fixture") {
 
 const writes: Record<string, unknown>[] = [];
 beforeEach(() => {
+  delete process.env.ZOOM_WEBHOOK_SECRET_TOKEN;
   Object.assign(process.env, { ZOOM_ACCOUNT_ID: "fixture",
     ZOOM_WEBHOOK_SECRET: secret, REGISTER_SECRET: "read-fixture" });
   writes.length = 0;
@@ -37,6 +38,20 @@ beforeEach(() => {
     writes.push(JSON.parse(String(init?.body)));
     return Response.json(1);
   };
+});
+
+test("Zoom accepts the deployment token only when the primary signing secret is absent", async () => {
+  process.env.ZOOM_WEBHOOK_SECRET_TOKEN = secret;
+  process.env.ZOOM_WEBHOOK_SECRET = "different-primary";
+  assert.equal((await POST(signed(joined))).status, 401);
+  process.env.ZOOM_WEBHOOK_SECRET = "";
+  assert.equal((await POST(signed(joined))).status, 503);
+  assert.equal(writes.length, 0);
+
+  delete process.env.ZOOM_WEBHOOK_SECRET;
+  assert.equal((await POST(signed({ event: "endpoint.url_validation", payload: { plainToken: "test" } }))).status, 200);
+  assert.equal((await POST(signed(joined))).status, 204);
+  assert.equal(writes.length, 1);
 });
 
 test("both routes fail closed without credentials", async () => {

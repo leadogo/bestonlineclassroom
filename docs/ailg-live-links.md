@@ -10,9 +10,9 @@ The bare join host accepts a recovery request. Every address gets the same check
 
 ## Zoom attendance webhook
 
-Use the main host at `https://bestonlineclassroom.com/api/webhooks/zoom`. The join host `join.bookmoreshowings.com` blocks API requests.
+Use `https://www.bestonlineclassroom.com/api/webhooks/zoom` to avoid a redirect. The join host blocks API requests.
 
-The feed ships OFF. After approval, Main applies migration 068 and configures `ZOOM_ACCOUNT_ID` and `ZOOM_WEBHOOK_SECRET`. Set `zoom_attendance_enabled=1` **before Zoom’s URL validation** and keep it on for revalidation. When OFF, the endpoint returns 404 even for the signed challenge.
+The feed requires migration 068, `ZOOM_ACCOUNT_ID` and the Zoom subscription signing secret. The handler reads `ZOOM_WEBHOOK_SECRET` first and falls back to `ZOOM_WEBHOOK_SECRET_TOKEN` only when the first key is absent. An empty primary value disables verification and returns 503. Both URL validation and participant events require a fresh signature.
 
 ## Consent evidence
 
