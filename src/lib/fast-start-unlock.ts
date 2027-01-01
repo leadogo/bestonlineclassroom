@@ -1,4 +1,5 @@
 import { LIVE_SLUG_FILTER } from "./events.ts";
+import { AILG_LIVE } from "./live-events.ts";
 // Larry's "unlock fast track 1 for jane@x.com" (MAR-34, William Dec 17): anyone in Slack can resend a buyer's Fast-Start
 // welcome to any address, and an address with no purchase gets the product as a free grant. A grant is a purchases row
 // (source 'grant', amount 0, payment_id grant_<uuid>) so the buyer page accepts it unchanged; every sales reader filters
@@ -24,13 +25,13 @@ export type UnlockDeps = {
   byEmail: (product: string, email: string) => Promise<PurchaseRow[]>;
   /** The newest registration with this email (any case), for a grant's link to a session and a first name. */
   registrant: (email: string) => Promise<{ id: string; first_name: string | null } | null>;
-  firstName: (registrantId: string | null) => Promise<string>;
+  buyer: (registrantId: string | null) => Promise<{ firstName: string; event: string | null }>;
   /** Saves the address on the purchase (the recording email follows it) and marks the welcome sent if it never was,
    * so the welcome backfill doesn't send a second one. */
   saveEmail: (paymentId: string, email: string) => Promise<void>;
   /** false when a grant for this product and address already exists (two asks at once). */
   insertGrant: (g: Grant) => Promise<boolean>;
-  send: (paymentId: string, to: string, firstName: string) => Promise<{ ok: boolean; error?: string; code?: number }>;
+  send: typeof sendWelcomeTo;
   secret: string;
   on: boolean;
 };
@@ -66,24 +67,25 @@ export async function unlock(input: UnlockInput, deps: UnlockDeps): Promise<Unlo
   if (row && !live(row)) return { status: "refunded", link: null, payment_id: row.payment_id, reason: "this purchase was refunded" };
 
   let status: "resent" | "granted" = "resent";
-  let firstName: string;
+  let buyer;
   const found = row;
   if (row) {
-    firstName = await deps.firstName(row.registrant_id);
+    buyer = await deps.buyer(row.registrant_id);
   } else {
     const reg = await deps.registrant(email);
     const grant = { payment_id: `grant_${randomUUID()}`, product, email, granted_by: input.asked_by.slice(0, 200), registrant_id: reg?.id ?? null, purchased_at: new Date().toISOString() };
     if (await deps.insertGrant(grant)) {
       row = { ...grant, status: "succeeded", refunded_at: null, created_at: grant.purchased_at };
       status = "granted";
+      buyer = { firstName: reg?.first_name ?? "", event: null };
     } else {
       row = pickPurchase(await deps.byEmail(product, email)); // the grant a concurrent ask just made
       if (!row) throw new Error("grant conflict without a row");
+      buyer = await deps.buyer(row.registrant_id);
     }
-    firstName = reg?.first_name ?? "";
   }
 
-  const res = await deps.send(row.payment_id, email, firstName);
+  const res = await deps.send(row.payment_id, email, buyer.firstName, buyer.event);
   const out = { link: link(row.payment_id), payment_id: row.payment_id };
   if (res.ok) {
     // Only after a send that worked, so a mistyped ask that bounces never redirects the buyer's recording email.
@@ -112,7 +114,10 @@ export function dbUnlockDeps(env: Record<string, string | undefined>): UnlockDep
       return r.data;
     },
     byEmail: async (product, email) => {
-      const regs = await db().from("registrants").select("id, event:events!inner(slug)").eq("silent", false).not("event.slug", "in", LIVE_SLUG_FILTER).ilike("email", exact(email)).limit(50);
+      // AILG Live purchases can be linked only by registration. Free grants still use recorded seats only.
+      const regs = await db().from("registrants").select("id, event:events!inner(slug)").eq("silent", false)
+        .or(`slug.eq.${AILG_LIVE},slug.not.in.${LIVE_SLUG_FILTER}`, { referencedTable: "event" })
+        .ilike("email", exact(email)).limit(50);
       fail("registrants", regs.error);
       const ids = (regs.data ?? []).map((r) => r.id as string);
       // purchases.email is only ever written lower-cased (grants and saves), so an exact match is enough.
@@ -128,11 +133,12 @@ export function dbUnlockDeps(env: Record<string, string | undefined>): UnlockDep
       fail("registrant", r.error);
       return r.data;
     },
-    firstName: async (id) => {
-      if (!id) return "";
-      const r = await db().from("registrants").select("first_name").eq("silent", false).eq("id", id).maybeSingle<{ first_name: string | null }>();
+    buyer: async (id) => {
+      if (!id) return { firstName: "", event: null };
+      const r = await db().from("registrants").select("first_name, event:events(slug)").eq("silent", false)
+        .eq("id", id).maybeSingle<{ first_name: string | null; event: { slug: string } | null }>();
       fail("registrant", r.error);
-      return r.data?.first_name ?? "";
+      return { firstName: r.data?.first_name ?? "", event: r.data?.event?.slug ?? null };
     },
     saveEmail: async (paymentId, email) => {
       const r = await db().from("purchases").update({ email }).eq("payment_id", paymentId);
@@ -147,6 +153,6 @@ export function dbUnlockDeps(env: Record<string, string | undefined>): UnlockDep
       fail("grant", r.error);
       return true;
     },
-    send: (paymentId, to, firstName) => sendWelcomeTo(paymentId, to, firstName),
+    send: sendWelcomeTo,
   };
 }
