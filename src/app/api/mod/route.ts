@@ -80,8 +80,8 @@ export async function GET(request: Request) {
   // Every count is persons (SPEC-link-opens.md, D). "arriving" is who is here under two minutes; "moved in" is who an older link brought in today.
   const persons = real.filter((p) => p.person);
   const [registered, movedIn] = await Promise.all([
-    db().from("registrants").select("id", { count: "exact", head: true }).eq("event_id", s.event.id).eq("session_date", s.session.date).neq("source", "test"),
-    db().from("registrants").select("id", { count: "exact", head: true }).eq("event_id", s.event.id).eq("session_date", s.session.date).neq("source", "test").not("moved_in_at", "is", null),
+    db().from("registrants").select("id", { count: "exact", head: true }).eq("silent", false).eq("event_id", s.event.id).eq("session_date", s.session.date).neq("source", "test"),
+    db().from("registrants").select("id", { count: "exact", head: true }).eq("silent", false).eq("event_id", s.event.id).eq("session_date", s.session.date).neq("source", "test").not("moved_in_at", "is", null),
   ]);
   const stats = {
     registered: registered.count ?? 0,

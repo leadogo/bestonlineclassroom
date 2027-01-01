@@ -16,7 +16,7 @@ function fmt(s: number): string {
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
 }
 
-export const ReplayPlayer = forwardRef<ReplayPlayerHandle, { token: string; seconds: number; chapters: Chapter[]; logoUrl: string | null; onTime?: (t: number) => void; onPlay?: () => void }>(function ReplayPlayer({ token, seconds, chapters, logoUrl, onTime, onPlay }, ref) {
+export const ReplayPlayer = forwardRef<ReplayPlayerHandle, { startAt?: number; token: string; seconds: number; chapters: Chapter[]; logoUrl: string | null; onTime?: (t: number) => void; onPlay?: () => void }>(function ReplayPlayer({ startAt = 0, token, seconds, chapters, logoUrl, onTime, onPlay }, ref) {
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -61,6 +61,10 @@ export const ReplayPlayer = forwardRef<ReplayPlayerHandle, { token: string; seco
   useEffect(() => {
     const v = video.current;
     if (!v || !src) return;
+    const resume = () => {
+      if (startAt > 0 && startAt < v.duration) v.currentTime = startAt;
+    };
+    v.addEventListener("loadedmetadata", resume, { once: true });
     v.src = src;
     const onT = () => {
       setCurrent(v.currentTime);
@@ -83,6 +87,7 @@ export const ReplayPlayer = forwardRef<ReplayPlayerHandle, { token: string; seco
     const t = setTimeout(() => setAttached(true), 0);
     return () => {
       clearTimeout(t);
+      v.removeEventListener("loadedmetadata", resume);
       v.removeEventListener("timeupdate", onT);
       v.removeEventListener("durationchange", onD);
       v.removeEventListener("play", onP);
@@ -91,7 +96,7 @@ export const ReplayPlayer = forwardRef<ReplayPlayerHandle, { token: string; seco
       v.removeEventListener("volumechange", onVol);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src]);
+  }, [src, startAt]);
 
   function toggle() {
     const v = video.current;

@@ -33,7 +33,7 @@ export default async function EventAdmin({ params }: { params: Promise<{ slug: s
     const days = dailyCalendarCounts((taps ?? []).filter(t => t.path === "calendar"));
     for (const tap of taps ?? []) if (tap.path === "zoom") counts.set(tap.session_date, (counts.get(tap.session_date) ?? 0) + 1);
     const regs = session && await db().from("registrants").select("id", { count: "exact", head: true })
-      .eq("event_id", session.eventId).eq("session_date", session.details.session_date);
+      .eq("silent", false).eq("event_id", session.eventId).eq("session_date", session.details.session_date);
     return (
       <>
         <PageHeader title={session?.details.title ?? "AILG Live"} subtitle={session

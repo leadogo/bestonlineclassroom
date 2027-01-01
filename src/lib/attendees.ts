@@ -29,7 +29,7 @@ export type Registrant = {
 const COLS = "id, event_id, session_date, token, first_name, email, email_hash, phone, source, site_registration_id, blocked_at, block_reason, replay_opened_at, confirmation_sent_at, room_join_reported_at, legacy_key, skool_invited_at";
 
 export async function registrantByToken(token: string): Promise<(Registrant & { event: EventRow }) | null> {
-  const { data, error } = await db().from("registrants").select(`${COLS}, event:events(*)`).eq("token", token).maybeSingle();
+  const { data, error } = await db().from("registrants").select(`${COLS}, event:events(*)`).eq("silent", false).eq("token", token).maybeSingle();
   if (error) throw error;
   return (data as unknown as (Registrant & { event: EventRow }) | null) ?? null;
 }
@@ -39,7 +39,7 @@ export async function registrantByToken(token: string): Promise<(Registrant & { 
  * Oct 28 2026: every ghost, by hand or by rule; the replay stays open). Best-effort: a read error lets them in.
  */
 export async function everGhosted(r: { id: string; event_id: string; email: string | null }): Promise<boolean> {
-  const ghosted = () => db().from("registrants").select("id", { count: "exact", head: true }).eq("event_id", r.event_id).not("ghosted_at", "is", null);
+  const ghosted = () => db().from("registrants").select("id", { count: "exact", head: true }).eq("silent", false).eq("event_id", r.event_id).not("ghosted_at", "is", null);
   const [self, same] = await Promise.all([ghosted().eq("id", r.id), r.email ? ghosted().eq("email", r.email) : Promise.resolve({ count: 0, error: null })]);
   if (self.error || same.error) return false;
   return (self.count ?? 0) + (same.count ?? 0) > 0;
@@ -47,7 +47,7 @@ export async function everGhosted(r: { id: string; event_id: string; email: stri
 
 /** The most recent registrant for this identity on this event, any session. */
 async function latestBy(eventId: string, column: "email_hash" | "site_registration_id" | "legacy_key", value: string): Promise<Registrant | null> {
-  const { data, error } = await db().from("registrants").select(COLS).eq("event_id", eventId).eq(column, value).order("session_date", { ascending: false }).limit(1).maybeSingle();
+  const { data, error } = await db().from("registrants").select(COLS).eq("silent", false).eq("event_id", eventId).eq(column, value).order("session_date", { ascending: false }).limit(1).maybeSingle();
   if (error) throw error;
   return (data as Registrant | null) ?? null;
 }
@@ -82,7 +82,7 @@ export async function createGuest(input: { eventId: string; sessionDate: string;
 }
 
 async function seatFor(eventId: string, sessionDate: string, email: string): Promise<Registrant | null> {
-  const { data } = await db().from("registrants").select(COLS).eq("event_id", eventId).eq("session_date", sessionDate).eq("email", email).limit(1).maybeSingle();
+  const { data } = await db().from("registrants").select(COLS).eq("silent", false).eq("event_id", eventId).eq("session_date", sessionDate).eq("email", email).limit(1).maybeSingle();
   return (data as Registrant | null) ?? null;
 }
 

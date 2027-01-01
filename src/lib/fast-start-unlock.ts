@@ -112,7 +112,7 @@ export function dbUnlockDeps(env: Record<string, string | undefined>): UnlockDep
       return r.data;
     },
     byEmail: async (product, email) => {
-      const regs = await db().from("registrants").select("id, event:events!inner(slug)").not("event.slug", "in", LIVE_SLUG_FILTER).ilike("email", exact(email)).limit(50);
+      const regs = await db().from("registrants").select("id, event:events!inner(slug)").eq("silent", false).not("event.slug", "in", LIVE_SLUG_FILTER).ilike("email", exact(email)).limit(50);
       fail("registrants", regs.error);
       const ids = (regs.data ?? []).map((r) => r.id as string);
       // purchases.email is only ever written lower-cased (grants and saves), so an exact match is enough.
@@ -124,13 +124,13 @@ export function dbUnlockDeps(env: Record<string, string | undefined>): UnlockDep
       return [...all.values()];
     },
     registrant: async (email) => {
-      const r = await db().from("registrants").select("id, first_name, event:events!inner(slug)").not("event.slug", "in", LIVE_SLUG_FILTER).ilike("email", exact(email)).order("created_at", { ascending: false }).limit(1).maybeSingle<{ id: string; first_name: string | null }>();
+      const r = await db().from("registrants").select("id, first_name, event:events!inner(slug)").eq("silent", false).not("event.slug", "in", LIVE_SLUG_FILTER).ilike("email", exact(email)).order("created_at", { ascending: false }).limit(1).maybeSingle<{ id: string; first_name: string | null }>();
       fail("registrant", r.error);
       return r.data;
     },
     firstName: async (id) => {
       if (!id) return "";
-      const r = await db().from("registrants").select("first_name").eq("id", id).maybeSingle<{ first_name: string | null }>();
+      const r = await db().from("registrants").select("first_name").eq("silent", false).eq("id", id).maybeSingle<{ first_name: string | null }>();
       fail("registrant", r.error);
       return r.data?.first_name ?? "";
     },

@@ -32,7 +32,7 @@ export async function GET(request: Request) {
     regs = await pageAll<Reg>((from, to) =>
       db()
         .from("registrants")
-        .select("id, token, first_name, email, phone, source, blocked_at, created_at, flags")
+        .select("id, token, first_name, email, phone, source, blocked_at, created_at, flags").eq("silent", false)
         .eq("event_id", event.id)
         .eq("session_date", session.date)
         .neq("source", "test")

@@ -31,7 +31,7 @@ export async function GET(request: Request) {
     const session = currentOrNextSession(scheduleOf(e, daysOff), now);
     const due = dueRules(e.reminder_rules ?? [], session.start, windowStart, now);
     if (due.length === 0) continue;
-    const { data: regs } = await db().from("registrants").select("id, first_name, email, token").eq("event_id", e.id).eq("session_date", session.date).not("email", "is", null).eq("no_email", false).neq("source", "test");
+    const { data: regs } = await db().from("registrants").select("id, first_name, email, token").eq("silent", false).eq("event_id", e.id).eq("session_date", session.date).not("email", "is", null).eq("no_email", false).neq("source", "test");
     const ids = (regs ?? []).map((r) => r.id);
     const { data: done } = ids.length ? await db().from("reminder_sends").select("registrant_id, rule_key").in("registrant_id", ids) : { data: [] };
     const have = new Set((done ?? []).map((d) => `${d.registrant_id}:${d.rule_key}`));

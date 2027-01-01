@@ -52,9 +52,9 @@ export async function POST(request: Request) {
     const email = (x.email ?? "").trim().toLowerCase() || null;
     const digits = phoneDigits(x.phone);
     let reg: { id: string; session_date: string } | null = null;
-    if (x.rid && UUID.test(x.rid)) reg = (await db().from("registrants").select("id, session_date").eq("id", x.rid).eq("event_id", event.id).maybeSingle()).data ?? null;
-    if (!reg && email) reg = (await db().from("registrants").select("id, session_date").eq("event_id", event.id).eq("email", email).lte("session_date", localDate(schedule, at)).order("session_date", { ascending: false }).limit(1).maybeSingle()).data ?? null;
-    if (!reg && digits.length >= 10) reg = (await db().from("registrants").select("id, session_date").eq("event_id", event.id).like("phone", `%${digits.slice(-10)}`).lte("session_date", localDate(schedule, at)).order("session_date", { ascending: false }).limit(1).maybeSingle()).data ?? null;
+    if (x.rid && UUID.test(x.rid)) reg = (await db().from("registrants").select("id, session_date").eq("silent", false).eq("id", x.rid).eq("event_id", event.id).maybeSingle()).data ?? null;
+    if (!reg && email) reg = (await db().from("registrants").select("id, session_date").eq("silent", false).eq("event_id", event.id).eq("email", email).lte("session_date", localDate(schedule, at)).order("session_date", { ascending: false }).limit(1).maybeSingle()).data ?? null;
+    if (!reg && digits.length >= 10) reg = (await db().from("registrants").select("id, session_date").eq("silent", false).eq("event_id", event.id).like("phone", `%${digits.slice(-10)}`).lte("session_date", localDate(schedule, at)).order("session_date", { ascending: false }).limit(1).maybeSingle()).data ?? null;
     let session_date = reg?.session_date ?? null;
     if (!session_date) {
       // No link: the day's session if the booking came at or after its pitch, else the previous session day.
@@ -79,7 +79,7 @@ export async function POST(request: Request) {
     const wall = wallRows?.[0] ?? (digits.length >= 10 ? (await db().from("client_wall").select("status, client_since").is("released_at", null).contains("phones", [last10]).limit(1)).data?.[0] : null) ?? null;
     detail.client = wall && wall.status !== "test" && (!wall.client_since || new Date(wall.client_since as string).getTime() < at.getTime()) ? { status: wall.status ?? null, since: wall.client_since ?? null } : null;
     if (reg) {
-      const full = (await db().from("registrants").select("first_name, source, attribution, created_at, session_date, replay_opened_at").eq("id", reg.id).maybeSingle()).data;
+      const full = (await db().from("registrants").select("first_name, source, attribution, created_at, session_date, replay_opened_at").eq("silent", false).eq("id", reg.id).maybeSingle()).data;
       const a = (full?.attribution ?? {}) as Record<string, string>;
       const att = (await db().from("attendance").select("joined_at, seconds_watched, cta_clicked_at, last_seen_at").eq("registrant_id", reg.id).eq("session_date", session_date).eq("kind", "live").maybeSingle()).data;
       const replay = (await db().from("attendance").select("seconds_watched").eq("registrant_id", reg.id).eq("kind", "replay").maybeSingle()).data;

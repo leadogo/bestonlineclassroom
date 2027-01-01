@@ -8,7 +8,7 @@ import { AILG_R, nextSession } from "./daily-schedule.ts";
 import { roomEvent } from "./events.ts";
 import { liveSession, saveAnswer, signupEvent } from "./live-events.ts";
 import { joinLive } from "./live-links.ts";
-import { liveConsent, registerLive } from "./live-registration.ts";
+import { liveConsent, registerInvitedLive, registerLive } from "./live-registration.ts";
 import { joinUrl, parseRegisterBody, replayUrl } from "./registrants.ts";
 import { zoned } from "./tz.ts";
 import { tryZoom, zoomClient, type ZoomClient } from "./zoom-registration.ts";
@@ -337,6 +337,7 @@ test("a live opt-in before a recorded one cannot take credit for its ad or booki
     const q = new URL(String(url)).searchParams;
     if (q.get("offset") !== "0") return Response.json([]);
     assert.match(q.get("select") ?? "", /event:events!inner\(slug\)/);
+    assert.equal(q.get("silent"), "eq.false");
     const excluded = q.get("event.slug");
     const ignored = excluded?.match(/^not\.in\.\((.*)\)$/)?.[1].split(",") ?? [];
     const rows = [
@@ -492,5 +493,30 @@ test("AILG still omits a missing surname and Katherine keeps a supplied full nam
     });
     assert.equal(await tryZoom(db, zoom, claim.id), "ready");
     assert.deepEqual(requests[0].body, kai ? { ...singleName, last_name: "de la Cruz" } : singleName);
+  }
+});
+
+test("one-tap registration dispatches normal first-seat callbacks once, including both Challenge nights", async t => {
+  const prior = { ...process.env };
+  t.after(() => { process.env = prior; });
+  process.env.live_confirmation_enabled = "1";
+  for (const kind of ["ailg-l", "kai-live", "challenge"]) {
+    let created = true;
+    const db = dbWith(async (url, init) => {
+      assert.match(String(url), /rpc\/register_invited_live/);
+      const body = JSON.parse(String(init?.body));
+      assert.deepEqual(Object.keys(body).sort(), ["p_code", "p_hash", "p_tokens"]);
+      const seat = { seat_id: "1", seat_token: "abcdefghjkmn", created, ready: false, night: 1 };
+      return Response.json(kind === "challenge" ? [seat, { ...seat, seat_id: "2", night: 2 }] : [seat]);
+    });
+    const defer = t.mock.fn();
+    const link = { kind, email: "jo@example.invalid", code: "aBc123xyz45" };
+    const tap = () => registerInvitedLive(db, link, async () => null, defer);
+    assert.equal(await tap(), "https://join.bookmoreshowings.com/abcdefghjkmn");
+    const first = defer.mock.callCount();
+    assert.ok(kind === "ailg-l" ? first >= 3 : first === (kind === "challenge" ? 3 : 2));
+    created = false;
+    await tap();
+    assert.equal(defer.mock.callCount(), first);
   }
 });

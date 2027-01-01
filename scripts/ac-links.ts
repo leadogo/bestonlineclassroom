@@ -30,7 +30,7 @@ type FieldValue = { id: string; contact: string; field: string; value: string };
 // Our registrants by email: the latest row per email
 const ours = new Map<string, { token: string }>();
 for (let from = 0; ; from += 1000) {
-  const { data, error } = await db().from("registrants").select("email, token, created_at, event:events!inner(slug)").not("event.slug", "in", LIVE_SLUG_FILTER).neq("event.slug", KAI_R).not("email", "is", null).order("created_at", { ascending: false }).range(from, from + 999);
+  const { data, error } = await db().from("registrants").select("email, token, created_at, event:events!inner(slug)").eq("silent", false).not("event.slug", "in", LIVE_SLUG_FILTER).neq("event.slug", KAI_R).not("email", "is", null).order("created_at", { ascending: false }).range(from, from + 999);
   if (error) throw error;
   for (const r of data ?? []) if (r.email && !ours.has(r.email)) ours.set(r.email, { token: r.token });
   if (!data || data.length < 1000) break;

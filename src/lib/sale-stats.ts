@@ -17,7 +17,7 @@ export function easternDay(now: Date): { day: string; start: Date; end: Date } {
 /** Counts for the line; null on any read failure (the sale still posts, without the line). */
 export async function saleStats(eventId: string, sessionDate: string | null, now = new Date()): Promise<SaleStats | null> {
   const { day, start, end } = easternDay(now);
-  const optins = () => db().from("registrants").select("id", { count: "exact", head: true }).eq("event_id", eventId);
+  const optins = () => db().from("registrants").select("id", { count: "exact", head: true }).eq("silent", false).eq("event_id", eventId);
   const buyers = () => db().from("purchases").select("id, registrants!inner(event_id, session_date)", { count: "exact", head: true }).eq("status", "succeeded").eq("source", "whop").is("refunded_at", null).eq("registrants.event_id", eventId);
   const [so, sb, dO, dB] = await Promise.all([
     sessionDate ? optins().eq("session_date", sessionDate) : Promise.resolve({ count: 0, error: null }),

@@ -24,10 +24,15 @@ export default async function SessionAdmin({ params, searchParams }: { params: P
   const readOnly = me.role !== "admin";
   const schedule = scheduleOf(event, await offDays());
   const session = sessionFor(schedule, date) ?? currentOrNextSession(schedule);
-  let query = db().from("registrants").select("id, first_name, email, source, token, created_at, blocked_at, attendance(kind, joined_at, seconds_watched, max_offset, cta_clicked_at)").eq("event_id", event.id).eq("session_date", session.date).order("created_at", { ascending: false }).limit(500);
+  let query = db().from("registrants").select("id, first_name, email, source, token, created_at, blocked_at, attendance(kind, joined_at, seconds_watched, max_offset, cta_clicked_at)").eq("silent", false).eq("event_id", event.id).eq("session_date", session.date).order("created_at", { ascending: false }).limit(500);
   if (q.trim()) query = query.or(`first_name.ilike.%${q.trim()}%,email.ilike.%${q.trim()}%`);
   const { data } = await query;
   const rows = (data ?? []) as unknown as Row[];
+  // Undated reservations have their own result limit and no room links.
+  let pending = db().from("registrants").select("id, first_name, email")
+    .eq("event_id", event.id).eq("silent", true).order("created_at", { ascending: false }).limit(100);
+  if (q.trim()) pending = pending.or(`first_name.ilike.%${q.trim()}%,email.ilike.%${q.trim()}%`);
+  const { data: silent } = await pending;
   const metrics = (await db().from("session_metrics").select("*").eq("event_id", event.id).eq("session_date", session.date).maybeSingle()).data as Metrics | null;
   const offsetsRes = await db().from("attendance").select("max_offset, registrant:registrants!inner(source)").eq("session_date", session.date).eq("kind", "live").eq("registrant.event_id", event.id);
   const offsets = (offsetsRes.data ?? []).filter((a) => (a.registrant as unknown as { source: string }).source !== "test").map((a) => a.max_offset as number);
@@ -174,6 +179,15 @@ export default async function SessionAdmin({ params, searchParams }: { params: P
         </table>
       </div>
       </section>
+      {!!silent?.length && (
+        <section>
+          <h2 className="text-lg font-bold">Silent reservations across all dates</h2>
+          <p className="text-sm text-muted">Showing up to 100 recent matches. A session is assigned when the person opens their seat link.</p>
+          <ul className="mt-3 divide-y divide-line">
+            {silent.map(r => <li key={r.id} className="py-2">{r.first_name} · {r.email} · <strong>silent</strong></li>)}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

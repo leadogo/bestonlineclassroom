@@ -45,7 +45,7 @@ export async function leadStories(event: EventRow, emails: string[]): Promise<Le
   if (wanted.length === 0) return [];
   const schedule = scheduleOf(event);
   const pitchMin = event.cta_at_seconds !== null ? event.cta_at_seconds / 60 : 75;
-  const { data: regs } = await db().from("registrants").select("id, email, source, attribution, created_at, session_date, flags").eq("event_id", event.id).in("email", wanted).limit(2000);
+  const { data: regs } = await db().from("registrants").select("id, email, source, attribution, created_at, session_date, flags").eq("silent", false).eq("event_id", event.id).in("email", wanted).limit(2000);
   const byEmail = new Map<string, typeof regs>();
   for (const r of regs ?? []) { const k = (r.email as string).toLowerCase(); byEmail.set(k, [...(byEmail.get(k) ?? []), r]); }
   const ids = (regs ?? []).map((r) => r.id as string);

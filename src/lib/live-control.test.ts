@@ -446,3 +446,15 @@ test("no-show retries exclude new joins, never use booking failures or escape th
   assert.deepEqual(f.sent, ["c"]);
   assert.deepEqual(f.bot, []);
 });
+
+test("the SMS sender never receives a one-tap seat without SMS consent, even with a phone on file", async () => {
+  const people = [seats[0], { ...seats[1], sms_consent: false }];
+  for (const action of ["booking", "rejoin"] as const) {
+    const visits = action === "booking" ? people.map(p => visit(p.id, p.id, "join", 1)) : [visit("c", "c", "join", 1)];
+    const f = fixture(visits, [session], people);
+    await f.press(action, (await f.read())!.keys![action]);
+    await f.jobs.shift()!();
+    assert.deepEqual(f.sent, ["a"]);
+    assert.deepEqual(f.history[0].results.map(r => r.registrant_id), ["a"]);
+  }
+});

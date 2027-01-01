@@ -43,6 +43,9 @@ jobs:
       - name: Test the live and recorded APIs against local fixtures
         timeout-minutes: 2
         run: node scripts/test-live-routes.mjs
+      - name: Test silent registrations, counts and short links against local fixtures
+        timeout-minutes: 2
+        run: node scripts/test-invitations.mjs
       - name: Test personal links, calendar buttons and recovery against local fixtures
         timeout-minutes: 2
         run: node scripts/test-live-links.mjs

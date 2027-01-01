@@ -40,13 +40,18 @@ const ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 const newToken = () => { const b = randomBytes(12); let s = ""; for (let i = 0; i < 12; i++) s += ALPHABET[b[i] % ALPHABET.length]; return s; };
 const emailHash = (e: string) => createHash("sha256").update(e.trim().toLowerCase()).digest("hex");
 const sleep = (ms: number) => new Promise((f) => setTimeout(f, ms));
-async function ac(path: string, init?: RequestInit, retried = false): Promise<any> {
+type AcPage = {
+  contacts?: { id: string; email: string; firstName: string; phone: string; cdate: string }[];
+  fields?: { id: string; perstag: string }[];
+  fieldValues?: { id: string; contact: string; value: string }[];
+};
+async function ac(path: string, init?: RequestInit, retried = false): Promise<AcPage> {
   const r = await fetch(`${base}/api/3${path}`, { ...init, headers: { "Api-Token": key, "content-type": "application/json" } });
   if (r.status === 429 && !retried) { await sleep(1500); return ac(path, init, true); } // AC allows 5 requests a second; one breath, one retry
   if (!r.ok) throw new Error(`${init?.method ?? "GET"} ${path} → ${r.status} ${(await r.text()).slice(0, 160)}`);
   return r.json();
 }
-async function allPages<T>(path: string, pick: (page: any) => T[]): Promise<T[]> {
+async function allPages<T>(path: string, pick: (page: AcPage) => T[]): Promise<T[]> {
   const out: T[] = [];
   for (let off = 0; ; off += 100) {
     const page = await ac(`${path}${path.includes("?") ? "&" : "?"}limit=100&offset=${off}`);
@@ -86,7 +91,7 @@ async function main() {
   // Every room registrant for the event, newest first per email: a person who already has a token keeps it.
   const tokenByEmail = new Map<string, string>();
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await db.from("registrants").select("email, token, created_at").eq("event_id", eventId).not("email", "is", null).order("created_at", { ascending: false }).range(from, from + 999);
+    const { data, error } = await db.from("registrants").select("email, token, created_at").eq("silent", false).eq("event_id", eventId).not("email", "is", null).order("created_at", { ascending: false }).range(from, from + 999);
     if (error) throw new Error(error.message);
     for (const r of data ?? []) { const e = String(r.email).toLowerCase(); if (!tokenByEmail.has(e)) tokenByEmail.set(e, r.token as string); }
     if (!data || data.length < 1000) break;
@@ -111,7 +116,7 @@ async function main() {
         token = newToken();
         const ins = await db.from("registrants").insert({ event_id: eventId, session_date: sessionDate, token, first_name: (c.firstName || email.split("@")[0]).slice(0, 80), email, email_hash: emailHash(email), phone: c.phone || null, source: "legacy", attribution: { ac_backfill: today, ac_contact: c.id } }).select("token").single();
         if (ins.error) {
-          const again = await db.from("registrants").select("token").eq("event_id", eventId).eq("email", email).order("created_at", { ascending: false }).limit(1).maybeSingle();
+          const again = await db.from("registrants").select("token").eq("silent", false).eq("event_id", eventId).eq("email", email).order("created_at", { ascending: false }).limit(1).maybeSingle();
           if (!again.data) throw new Error(`insert failed: ${ins.error.message}`);
           token = again.data.token as string;
         } else created++;

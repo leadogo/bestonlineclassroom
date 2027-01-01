@@ -36,7 +36,7 @@ export async function tagOptOutInAc(phone: string): Promise<void> {
   const enabled = acTagEnabled() && activeCampaignConfigured();
   if (!enabled) return;
   try {
-    const { data } = await db().from("registrants").select("email").eq("phone", phone).not("email", "is", null).limit(20);
+    const { data } = await db().from("registrants").select("email").eq("silent", false).eq("phone", phone).not("email", "is", null).limit(20);
     const emails = [...new Set((data ?? []).map((d) => String(d.email).toLowerCase()))];
     let tid: string | null = null;
     const ok = await tagOptOut(phone, emails, enabled, {

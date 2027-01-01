@@ -490,3 +490,33 @@ sql -f supabase/tests/086_katherine_checkout.sql
 sql -1 -f supabase/migrations/086_katherine_checkout.rollback.sql
 apply_migration 086_katherine_checkout.sql
 sql -f supabase/tests/086_katherine_checkout.sql
+
+apply_migration 087_silent_registration.sql
+sql -f supabase/087_recording_identity.sql
+sql -f supabase/tests/087_silent_registration.sql
+sql -1 -f supabase/migrations/087_silent_registration.rollback.sql
+apply_migration 087_silent_registration.sql
+sql -f supabase/087_recording_identity.sql
+sql -f supabase/tests/087_silent_registration.sql
+
+# Exercise the actual network key and PostgreSQL limiter together, on loopback.
+buckets=$(node --no-warnings --input-type=module <<'JS'
+import { invitationBucket } from "./src/lib/invitation-bucket.ts";
+const now = new Date("2027-01-01");
+console.log(Array.from({ length: 1000 }, (_, i) =>
+  invitationBucket("2001:db8:0:4::" + i.toString(16), "isolated-fixture", now)).join(","));
+JS
+)
+sql -v buckets="$buckets" <<'SQL'
+begin;
+create temp table guesses as
+  select resolve_invitation(lpad(i::text,11,'0'),bucket) as result
+  from unnest(string_to_array(:'buckets',',')) with ordinality as networks(bucket,i);
+do $$
+begin
+  assert (select count(*) from guesses)=1000;
+  assert (select count(*) from guesses where result ? 'throttled')=980;
+  assert (select count(*) from invitation_attempts where bucket<>'global')=1;
+end $$;
+rollback;
+SQL
