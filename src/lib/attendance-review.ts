@@ -26,17 +26,28 @@ function outcome(intervals: Visit[], unresolved: boolean, pitch: number | null) 
 }
 
 export type PitchSession = {
-  event_id: string; session_date: string; starts_at: string; zoom_starts_at: string | null;
+  event_id: string; session_date: string; kaitlyn_bot_id: string | null; starts_at: string; zoom_starts_at: string | null;
   event: { slug: string; pitch_at_seconds: number | null };
 };
 
 export async function firstBooking(s: PitchSession, signal: AbortSignal) {
-  if (s.event.slug !== "ailg-l" && s.event.slug !== "kai-live") return null;
-  const press = await db().from("live_control_presses").select("pressed_at")
-    .eq("event_id", s.event_id).eq("session_date", s.session_date).eq("action", "booking")
-    .order("pressed_at").limit(1).abortSignal(signal).maybeSingle<{ pressed_at: string }>();
-  if (press.error) throw Error("Booking history unavailable");
-  return press.data?.pressed_at ?? null;
+  let pressed: string | null = null;
+  if (s.event.slug === "ailg-l" || s.event.slug === "kai-live") {
+    const press = await db().from("live_control_presses").select("pressed_at")
+      .eq("event_id", s.event_id).eq("session_date", s.session_date).eq("action", "booking")
+      .order("pressed_at").limit(1).abortSignal(signal).maybeSingle<{ pressed_at: string }>();
+    if (press.error) throw Error("Booking history unavailable");
+    pressed = press.data?.pressed_at ?? null;
+  }
+  if (!s.kaitlyn_bot_id) return pressed;
+  // A Zoom desk link bypasses the booking control. Reservations without an
+  // acknowledged post have no timestamp and are not evidence of an offer.
+  const post = await db().from("kaitlyn_zoom_posts").select("posted_at")
+    .eq("bot_id", s.kaitlyn_bot_id).eq("key", "pitch").not("posted_at", "is", null)
+    .order("posted_at").limit(1).abortSignal(signal).maybeSingle<{ posted_at: string }>();
+  if (post.error) throw Error("Zoom pitch history unavailable");
+  const posted = post.data?.posted_at;
+  return posted && (!pressed || Date.parse(posted) < Date.parse(pressed)) ? posted : pressed;
 }
 
 export function pitchTime(s: PitchSession, offer: string | null) {
@@ -99,7 +110,7 @@ export function attendanceReview(seats: Seat[], participants: Participant[], boo
     leftEarly: rows.filter(r => r.left_early).length, noShow: rows.filter(r => r.no_show).length,
     held: rows.filter(r => r.unresolved).length, unmatched: unmatched.size, booked: rows.filter(r => booked.has(r.registrant_id)).length,
   };
-  return { counts, rows };
+  return { counts, rows, pitch };
 }
 
 export type Review = ReturnType<typeof attendanceReview>;
@@ -139,7 +150,7 @@ async function collect(job: Job) {
     pageAll<Booking>((from, to) => db().from("bookings").select("registrant_id")
       .eq("event_id", job.event_id).eq("session_date", job.session_date).eq("status", "scheduled")
       .order("id").range(from, to).abortSignal(signal)),
-    db().from("live_sessions").select("event_id,session_date,starts_at,zoom_starts_at,event:events!inner(slug,pitch_at_seconds)")
+    db().from("live_sessions").select("event_id,session_date,kaitlyn_bot_id,starts_at,zoom_starts_at,event:events!inner(slug,pitch_at_seconds)")
       .eq("event_id", job.event_id).eq("session_date", job.session_date).abortSignal(signal).single<PitchSession>(),
   ]);
   if (session.error || !session.data) throw Error("Session unavailable");

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { firstBooking, pitchTime, reviewAtPitch, type PitchSession, type Review } from "./attendance-review.ts";
+import { firstBooking, reviewAtPitch, type PitchSession, type Review } from "./attendance-review.ts";
 import { challengeSessionDay } from "./challenge-booking.ts";
 import { KAI_LIVE, liveConfig } from "./live-events.ts";
 import { db, pageAll } from "./db.ts";
@@ -52,8 +52,13 @@ export async function sessionReview(s: Session, signal: AbortSignal) {
   if (error) throw Error("Attendance unavailable");
   if (!data?.notified_at || !data.review?.rows.length) return null;
   const { notified_at } = data;
-  const offer = data.review.release ? data.review.release.offer : await firstBooking(s, signal);
-  const review = reviewAtPitch(data.review, pitchTime(s, offer));
+  const { release } = data.review;
+  // Null is a reviewed session without a pitch. Hold older snapshots missing
+  // the field rather than guessing from a start time or offset that can change.
+  const pitch = release?.manual ? Date.parse(release.offer ?? "") : data.review.pitch;
+  if (pitch !== null && !Number.isFinite(pitch)) return null;
+  const offer = release ? release.offer : await firstBooking(s, signal);
+  const review = reviewAtPitch(data.review, pitch);
   const ready = (s.session_date > FIRST || !!review.release?.by) && (funnel !== "ailgl" || !!offer);
   return { review, notified_at, funnel, offer, ready };
 }
@@ -63,7 +68,7 @@ export async function adminReview(member: Admin, event: string, date: string) {
     !reviewedFunnels.includes(event) || !/^\d{4}-\d\d-\d\d$/.test(date)) return null;
   const signal = AbortSignal.timeout(15_000);
   const { data: session, error } = await db().from("live_sessions")
-    .select("event_id,session_date,session,starts_at,ends_at,zoom_starts_at,zoom_ends_at,event:events!inner(slug,pitch_at_seconds)")
+    .select("event_id,session_date,session,kaitlyn_bot_id,starts_at,ends_at,zoom_starts_at,zoom_ends_at,event:events!inner(slug,pitch_at_seconds)")
     .eq("event.slug", event).eq("event.join_mode", "zoom").neq("status", "Vacation").eq("session_date", date)
     .abortSignal(signal).maybeSingle<Session>();
   if (error || !session) return null;
@@ -100,7 +105,7 @@ export async function releaseAttendance(member: Admin, event: string, date: stri
   // Only the first confirmation can stamp the reviewed snapshot. The action
   // never contacts AC. The existing paced outcomes cron picks up the release.
   const release = { by: member.id, at: new Date().toISOString(), offer, manual };
-  const finalReview = manual ? reviewAtPitch(review, pitchTime(session, offer)) : review;
+  const finalReview = manual && offer ? reviewAtPitch(review, Date.parse(offer)) : review;
   const { data, error } = await db().from("live_attendance_reviews").update({ review: { ...finalReview, release } })
     .eq("event_id", session.event_id).eq("session_date", date).eq("notified_at", notified_at)
     .is("review->release", null).select("event_id");

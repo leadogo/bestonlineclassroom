@@ -38,7 +38,7 @@ export default async function AttendancePage({ params, searchParams }: {
       <div className="space-y-2 text-sm">
         <p>Compare each visit with Zoom. Held seats receive no tags. A last exit before the pitch counts as left early. Without a pitch, every guest who joined counts as attended.</p>
         {!offer && funnel === "ailgl" && <p>Provisional results. Enter the actual offer time to recalculate before tags go out.</p>}
-        {offer && <p>{release?.manual ? "Manual offer" : "First booking press"} at {eastern(offer)} ET</p>}
+        {offer && <p>{release?.manual ? "Manual offer" : "First booking press or Zoom pitch post"} at {eastern(offer)} ET</p>}
         {!enabled && <p>Live outcome writes are off.</p>}
         {release ? <p role="status">{retry ? "Already released" : "Released"} by {release.by} at {eastern(release.at)} ET.</p>
           : ready ? <p>Eligible for automatic tagging.</p>

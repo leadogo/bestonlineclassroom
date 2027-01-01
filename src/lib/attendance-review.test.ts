@@ -34,7 +34,7 @@ test("the last exit decides the outcome, while merged visits measure time withou
 
 test("the 65-minute pitch includes equality and late arrivals, independent of total minutes", () => {
   const session = { event_id: "live", session_date: "2027-01-05", starts_at: time(0),
-    zoom_starts_at: time(60), event: { slug: "ailg-l", pitch_at_seconds: 3900 } };
+    kaitlyn_bot_id: null, zoom_starts_at: time(60), event: { slug: "ailg-l", pitch_at_seconds: 3900 } };
   assert.equal(pitchTime(session, null), Date.parse(time(3960)));
   assert.equal(pitchTime(session, time(3600)), Date.parse(time(3600)));
   assert.throws(() => pitchTime(session, "invalid"));
@@ -87,11 +87,11 @@ const call = (secret = "fixture") => GET(new Request("https://classroom.invalid/
   headers: { authorization: "Bearer " + secret },
 }));
 
-function fixture() {
+function fixture(press: string | null = null, post: string | null = null) {
   process.env.zoom_attendance_enabled = "1";
   const job = { event_id: "live", slug: "ailg-l", session_date: "2027-01-05", webinar: "123", occurrence: "occ",
-    attempt: 1 as number | null, lease: time(9000), review: null as unknown, feed_seen: false, notified_at: null };
-  const state = { job, notices: [] as Notice[], requests: [] as string[], partial: false, zeroOnly: false, slackDown: false, dbDown: false };
+    attempt: 1 as number | null, lease: time(9000), review: null as ReturnType<typeof attendanceReview> | null, feed_seen: false, notified_at: null };
+  const state = { job, failPost: false, notices: [] as Notice[], requests: [] as string[], partial: false, zeroOnly: false, slackDown: false, dbDown: false };
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input));
     const path = url.pathname;
@@ -99,13 +99,23 @@ function fixture() {
     if (url.hostname === "db.invalid") {
       if (path === "/rest/v1/rpc/claim_live_attendance_review") return Response.json(job.notified_at ? [] : [job]);
       const q = url.searchParams;
+      if (path === "/rest/v1/kaitlyn_zoom_posts") {
+        assert.equal(q.get("bot_id"), "eq.session-bot");
+        assert.equal(q.get("key"), "eq.pitch");
+        assert.equal(q.get("posted_at"), "not.is.null");
+        assert.equal(q.get("order"), "posted_at.asc");
+        assert.equal(q.get("limit"), "1");
+        if (state.failPost) return new Response(null, { status: 400 });
+        return Response.json(post ? [{ posted_at: post }] : []);
+      }
       assert.equal(q.get("event_id"), "eq.live");
       assert.equal(q.get("session_date"), "eq.2027-01-05");
       if (path === "/rest/v1/live_sessions") return Response.json({
-        event_id: "live", session_date: job.session_date, starts_at: time(0), zoom_starts_at: null,
+        event_id: "live", session_date: job.session_date, kaitlyn_bot_id: q.get("select")?.includes("kaitlyn_bot_id") ? "session-bot" : null,
+        starts_at: time(0), zoom_starts_at: null,
         event: { slug: job.slug, pitch_at_seconds: 3900 },
       });
-      if (path === "/rest/v1/live_control_presses") return Response.json([]);
+      if (path === "/rest/v1/live_control_presses") return Response.json(press ? [{ pressed_at: press }] : []);
       if (path === "/rest/v1/live_attendance_reviews") {
         assert.equal(init?.method, "PATCH");
         assert.equal(q.get("next_attempt_at"), "eq." + job.lease);
@@ -159,6 +169,25 @@ test("missing webhook feed still stages Jan 5 and posts all eight counts once, n
   }
   assert.doesNotMatch(text, /@|seat-|z0/);
   assert.ok(!state.requests.some(p => /outcome|contact|tags/.test(p)));
+});
+
+test("collection saves the earliest confirmed Zoom pitch or control press, then falls back to the offset", async () => {
+  for (const [press, post, expected] of [
+    [null, time(1200), 1200], [time(1300), time(1100), 1100],
+    [time(1201), time(1400), 1201], [time(1300), null, 1300], [null, null, 3900],
+  ] as const) {
+    const { job } = fixture(press, post);
+    assert.equal((await call()).status, 200);
+    assert.equal(job.review?.pitch, Date.parse(time(expected)));
+    assert.equal(job.review?.rows[0].attended, expected <= 1200);
+  }
+});
+
+test("an unreadable Zoom post history retries instead of saving a potentially later pitch", async () => {
+  const state = fixture(time(1300));
+  state.failPost = true;
+  assert.deepEqual(await (await call()).json(), { retry: true, attempt: 1 });
+  assert.equal(state.job.review, null);
 });
 
 test("all zero-length matches retry and alert without staging a no-show list", async () => {
