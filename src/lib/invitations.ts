@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { randomInt } from "node:crypto";
 import { activeCampaignConfigured, writeInvitationFields, type InvitationField } from "./activecampaign.ts";
 import { audienceById, invitationContact } from "./invitation-audience.ts";
@@ -59,13 +60,22 @@ export function seatFields(links: Invitation[]): InvitationField[] {
 export async function afterSignup(person: Person) {
   if (!invitationsEnabled(person.email)) return;
   try {
-    const contact = activeCampaignConfigured() ? await invitationContact(person.email) : null;
+    if (!activeCampaignConfigured()) {
+      await reserveRecordings(person);
+      return;
+    }
+    let contact = await invitationContact(person.email);
+    // FREA may still be syncing the form. Never provision an AC contact here.
+    if (!contact) {
+      await delay(2000);
+      contact = await invitationContact(person.email);
+    }
     if (contact?.audience === "excluded") return;
     const slugs = contact?.audience === "no-katherine" ? ["ailg-r"] as const : recordings;
     const reserved = await reserveRecordings(person, recordingSeat, slugs);
-    if (!reserved.length || !activeCampaignConfigured()) return;
+    if (!reserved.length || !contact) return;
     const links = await issueLinks(person, seatTargets(reserved, new Date()));
-    await writeInvitationFields(contact ? { id: contact.id } : { email: person.email }, seatFields(links));
+    await writeInvitationFields({ id: contact.id }, seatFields(links));
   } catch {
     console.error("[seat-links] link sync pending");
   }

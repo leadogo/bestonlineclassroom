@@ -201,12 +201,10 @@ export async function setLinks(email: string, token: string): Promise<boolean> {
 
 // A partial update. No lists, tags, other fields or contact profile changes.
 export type InvitationField = { field: "122" | "123" | "124" | "125" | "126" | "127" | "128" | "129" | "130"; value: string };
-export async function writeInvitationFields(target: { email: string } | { id: string }, fieldValues: InvitationField[]) {
+export async function writeInvitationFields(target: { id: string }, fieldValues: InvitationField[]) {
   if (!fieldValues.length) return;
-  const byId = "id" in target;
-  const result = await acApi<{ contact: { id: string } }>(byId ? "/contacts/" + target.id : "/contact/sync", {
-    method: byId ? "PUT" : "POST",
-    body: JSON.stringify({ contact: { ...(!byId && target), fieldValues } }),
+  const result = await acApi<{ contact: { id: string } }>("/contacts/" + target.id, {
+    method: "PUT", body: JSON.stringify({ contact: { fieldValues } }),
   });
-  if (!result?.contact?.id || (byId && String(result.contact.id) !== target.id)) throw Error("Invitation field write failed");
+  if (!result?.contact?.id || String(result.contact.id) !== target.id) throw Error("Invitation field write failed");
 }

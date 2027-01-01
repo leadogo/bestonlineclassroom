@@ -5,6 +5,7 @@ import { AILG_LIVE, CHALLENGE, CHALLENGE_NAME, secondDay, liveJoinUrl, signupEve
 import { emailHash, isTestIdentity, newToken, replayUrl, type RegisterInput } from "./registrants.ts";
 import { tryZoom, type ZoomClient } from "./zoom-registration.ts";
 import { activeCampaignConfigured } from "./activecampaign.ts";
+import { deliverInvitationConfirmation } from "./invitation-confirmation.ts";
 import { tagLiveRegistration } from "./live-window.ts";
 
 function consentTime(value: string) {
@@ -114,5 +115,12 @@ export async function registerInvitedLive(db: SupabaseClient, link: { code: stri
   }).order("night").returns<SavedSeat[]>();
   if (error || !Array.isArray(data) || data.length !== (event === CHALLENGE ? 2 : 1)) return null;
   dispatchSeats(db, event, link.email, data, zoom, defer);
+  if (data[0].created) defer(async () => {
+    try {
+      await deliverInvitationConfirmation(db, data[0].seat_id);
+    } catch {
+      console.error("[seat-links] live AC confirmation pending");
+    }
+  });
   return liveJoinUrl(data[0].seat_token);
 }

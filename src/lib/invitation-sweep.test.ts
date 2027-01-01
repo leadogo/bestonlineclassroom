@@ -25,6 +25,7 @@ test("the paced AC client sees only seat fields, resume writes and NEXT pairs. D
   const changes: string[] = [];
   let tags: string[] = [];
   let incomplete = false;
+  let missing = false;
   let offset = 1379;
   let issued: import("./invitations.ts").Invitation[] = [];
   let checkpoint = false;
@@ -83,14 +84,14 @@ test("the paced AC client sees only seat fields, resume writes and NEXT pairs. D
       const contactTags = tags.map(tag => ({ tag, contact: "5", id: "t" + tag }));
       if (path.endsWith("/contactTags") && !init?.method) return Response.json({ contactTags });
       if (path.endsWith("/contacts")) {
-        if (query.has("email")) return Response.json({ contacts: [{ ...person, id: "5" }] });
+        if (query.has("email")) return Response.json({ contacts: missing ? [] : [{ ...person, id: "5" }] });
         assert.equal(query.get("include"), "fieldValues,contactTags");
         if (query.has("listid")) assert.equal(query.get("status"), "1");
         sources.add(query.get("tagid") ?? query.get("listid")!);
         return Response.json({ contactTags: incomplete ? [] : contactTags, contacts: [{ ...person, id: "5", contactTags: contactTags.map(t => t.id) }, { email: "a-test-sample@thefuturerealestateagent.com", id: "8" }] });
       }
-      if (path.endsWith("/contact/sync") || path.endsWith("/contacts/5")) {
-        assert.deepEqual(Object.keys(body.contact).sort(), path.endsWith("/sync") ? ["email", "fieldValues"] : ["fieldValues"]);
+      if (path.endsWith("/contacts/5")) {
+        assert.deepEqual(Object.keys(body.contact).sort(), ["fieldValues"]);
         writes.push(body.contact.fieldValues);
         return Response.json({ contact: { id: "5" } });
       }
@@ -155,9 +156,54 @@ test("the paced AC client sees only seat fields, resume writes and NEXT pairs. D
   await afterSignup(person);
   assert.deepEqual(writes[5].map(f => f.field), ["122"]);
   assert.deepEqual(reservations, ["ailg-r", "ailg-r"]);
+  missing = true;
+  changes.length = 0;
+  await afterSignup(person);
+  assert.deepEqual(changes, ["/rest/v1/rpc/recording_seat", "/rest/v1/rpc/recording_seat"]);
+  assert.equal(writes.length, 6);
   for (const f of writes.flat()) {
     assert.ok(Number(f.field) >= 122 && Number(f.field) <= 130);
     if (f.value && Number(f.field) <= 127) assert.match(f.value, /^https:\/\/www\.bestonlineclassroom\.com\/j\/[a-zA-Z0-9]{11}$/);
   }
   for (const [name, mock] of Object.entries(forbidden)) assert.equal(mock.mock.callCount(), 0, name);
+});
+
+test("a tapped recording skips registered and still pushes left-early when resume sync or its clear fails", async t => {
+  const { pushOutcomeTags } = await import("./outcome-push.ts");
+  let clock = now.getTime() + 3600_000;
+  t.mock.method(Date, "now", () => clock += 250);
+  t.mock.method(console, "error", () => {});
+  const actions: string[] = [];
+  let failClear = false;
+  const row = { email: person.email, registrant_id: "seat", session_date: "2026-12-31", registered: true, left_early: true };
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    switch (url.pathname.split("/").at(-1)) {
+      case "events": return Response.json([{ id: "r", slug: "ailg-r", timezone: "America/New_York",
+        start_time: "19:00", video_seconds: 2700, tags: { registered: "ailgr_registered", left_early: "ailgr_leftearly" } }]);
+      case "registrant_outcomes":
+        if (url.searchParams.has("left_early")) return Response.json({}, { status: 400 });
+        return Response.json(url.searchParams.get("offset") === "0" ? [row] : []);
+      case "outcome_tags":
+        if (init?.method === "POST") actions.push(body.tag);
+        return Response.json([{ registrant_id: "seat", tag: "ailgr_registered" }]);
+      case "contacts": return Response.json({ contacts: [{ id: "5" }] });
+      case "tags": return Response.json({ tags: [{ id: "55", tag: "ailgr_leftearly" }] });
+      case "contactTags":
+        if (init?.method !== "POST") return Response.json({ contactTags: [] });
+        actions.push(body.contactTag.tag);
+        return Response.json({ contactTag: { id: "success" } });
+      case "5":
+        actions.push(JSON.stringify(body.contact.fieldValues));
+        return Response.json({ contact: { id: "5" } }, { status: failClear ? 422 : 200 });
+      default: throw Error("Unexpected call");
+    }
+  });
+  for (failClear of [false, true]) {
+    actions.length = 0;
+    const result = await pushOutcomeTags();
+    assert.equal(result.sent, 1);
+    assert.deepEqual(actions, [JSON.stringify([{ field: "124", value: "" }]), "55", "ailgr_leftearly"]);
+  }
 });

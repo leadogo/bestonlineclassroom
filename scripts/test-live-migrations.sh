@@ -492,7 +492,9 @@ apply_migration 086_katherine_checkout.sql
 sql -f supabase/tests/086_katherine_checkout.sql
 
 apply_migration 087_silent_registration.sql
+sql -f supabase/087_recording_identity.sql
 sql -f supabase/tests/087_silent_registration.sql
 sql -1 -f supabase/migrations/087_silent_registration.rollback.sql
 apply_migration 087_silent_registration.sql
+sql -f supabase/087_recording_identity.sql
 sql -f supabase/tests/087_silent_registration.sql

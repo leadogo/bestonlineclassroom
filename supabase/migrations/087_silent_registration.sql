@@ -6,7 +6,7 @@ alter table registrants add column silent boolean not null default false,
   add constraint silent_placeholder check (not silent or
     (session_date = '-infinity' and email is not null and token like 'silent:%'
      and site_registration_id is null and zoom_retry_at is null)) not valid;
-create index registrant_recording_identity on registrants(event_id,email,session_date);
+-- Main runs supabase/087_recording_identity.sql separately outside a transaction.
 
 -- Preserve the installed outcome rules, grants and session_metrics dependency.
 do $$
@@ -27,8 +27,10 @@ declare
   addr text := lower(trim(p_person->>'email'));
   saved text;
   held uuid;
+  activated uuid;
+  registration_tag text;
 begin
-  select id into strict eid from events where slug=p_slug and slug in ('ailg-r','kai-r') and join_mode is distinct from 'zoom';
+  select id,nullif(tags->>'registered','') into strict eid,registration_tag from events where slug=p_slug and slug in ('ailg-r','kai-r') and join_mode is distinct from 'zoom';
   if not isfinite(p_date) or p_date is null or nullif(addr,'') is null then raise exception 'Invalid reservation'; end if;
   perform pg_advisory_xact_lock(hashtextextended(eid::text || addr, 0));
   select id into held from registrants where event_id=eid and email=addr and silent for update;
@@ -43,18 +45,23 @@ begin
   begin
     if held is not null then
       update registrants set session_date=p_date, silent=false, token=p_token, created_at=now()
-        where id=held returning token into saved;
+        where id=held returning token,id into saved,activated;
     else
       insert into registrants(event_id,email,email_hash,first_name,phone,source,session_date,token,silent)
       values(eid,addr,p_person->>'email_hash',p_person->>'first_name',nullif(p_person->>'phone',''),'email',
         case when p_token is null then '-infinity'::date else p_date end,
-        coalesce(p_token,'silent:'||gen_random_uuid()),p_token is null) returning token into saved;
+        coalesce(p_token,'silent:'||gen_random_uuid()),p_token is null) returning token,id into saved,activated;
     end if;
   exception when unique_violation then
     select token into saved from registrants where event_id=eid and email=addr and session_date=p_date;
     if not found then raise; end if;
     delete from registrants where id=held and silent;
   end;
+  -- A tap opens a room. Mark only a newly activated seat as handled before
+  -- any outcome worker can see it. Never suppress a concurrent form signup.
+  if p_token is not null and activated is not null and registration_tag is not null then
+    insert into outcome_tags(registrant_id,tag) values(activated,registration_tag) on conflict do nothing;
+  end if;
   return case when p_token is not null then saved end;
 end $$;
 revoke all on function recording_seat(text,jsonb,date,text) from public,anon,authenticated;
@@ -128,6 +135,38 @@ grant all on invitation_links,invitation_attempts to service_role;
 revoke all on function save_invitations(jsonb),resolve_invitation(text,text) from public,anon,authenticated;
 grant execute on function save_invitations(jsonb),resolve_invitation(text,text) to service_role;
 
+-- Only the first new live seat queues an AC update. A lost after() callback
+-- can be retried by the next-event worker without replaying registration.
+create table invitation_confirmations (
+  seat_id uuid primary key references registrants(id) on delete cascade,
+  starts_at timestamptz not null,
+  retry_at timestamptz not null default now()
+);
+alter table invitation_confirmations enable row level security;
+revoke all on invitation_confirmations from public,anon,authenticated;
+grant all on invitation_confirmations to service_role;
+create index invitation_confirmations_retry on invitation_confirmations(retry_at);
+
+create function claim_invitation_confirmation(p_id uuid)
+returns table(seat_id uuid, email text, token text, kind text, session_date date, starts_at timestamptz)
+language sql security invoker set search_path = public, pg_temp as $$
+  with candidate as (
+    select q.seat_id,r.email,r.token,e.slug,r.session_date,q.starts_at
+    from invitation_confirmations q join registrants r on r.id=q.seat_id
+    join events e on e.id=r.event_id
+    join live_sessions s on s.event_id=r.event_id and s.session_date=r.session_date
+    where (p_id is null or q.seat_id=p_id) and q.retry_at<=now()
+      and s.status='On' and s.starts_at=q.starts_at and q.starts_at>now()
+      and not r.silent and r.blocked_at is null
+    order by q.retry_at limit 1 for update of q skip locked
+  )
+  update invitation_confirmations q set retry_at=now()+interval '5 minutes'
+    from candidate c where q.seat_id=c.seat_id
+    returning q.seat_id,c.email,c.token,c.slug,c.session_date,c.starts_at
+$$;
+revoke all on function claim_invitation_confirmation(uuid) from public,anon,authenticated;
+grant execute on function claim_invitation_confirmation(uuid) to service_role;
+
 -- A click is a real request for the advertised date, never new SMS consent.
 -- Avoid the form RPCs' consent upsert on conflicts. Lock both Challenge nights
 -- before making either seat. Existing seats and original receipts are retained.
@@ -170,6 +209,9 @@ begin
         and session_date=occurrence.session_date+(i-1) and email=link.email for share;
     end if;
     if saved.blocked_at is not null then raise exception 'Seat unavailable'; end if;
+    if created and i=1 then
+      insert into invitation_confirmations(seat_id,starts_at) values(saved.id,occurrence.starts_at);
+    end if;
     seat_id := saved.id;
     seat_token := saved.token;
     ready := saved.zoom_join_url is not null;

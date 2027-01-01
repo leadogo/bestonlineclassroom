@@ -1,3 +1,5 @@
+import { db } from "../../../../lib/db.ts";
+import { deliverInvitationConfirmation } from "../../../../lib/invitation-confirmation.ts";
 import { sweepInvitations } from "../../../../lib/invitation-sweep.ts";
 import { bearerOk } from "../../../../lib/purchases.ts";
 
@@ -16,8 +18,17 @@ export async function GET(request: Request) {
     return Response.json({ enabled: false });
   }
   try {
+    let retryFailed = false;
+    if (!dry) {
+      try {
+        await deliverInvitationConfirmation(db(), null);
+      } catch {
+        retryFailed = true;
+        console.error("[seat-links] live AC retry pending");
+      }
+    }
     const result = await sweepInvitations({ apply: !dry });
-    return Response.json({ dry, ...result }, { status: result.failed ? 503 : 200 });
+    return Response.json({ dry, ...result }, { status: retryFailed || result.failed ? 503 : 200 });
   } catch {
     return Response.json({ error: "Invitation sweep failed" }, { status: 503 });
   }

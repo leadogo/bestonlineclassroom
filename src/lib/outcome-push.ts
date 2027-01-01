@@ -7,7 +7,7 @@ import { CHALLENGE, KAI_LIVE, liveConfig } from "./live-events.ts";
 // registrants left about 2,700 tags; two unpaced requests per tag met the 5-a-second limit and every run died at 300 s.
 // Now: newest session first, the session-end tags (they fire the replay and follow-up automations) before the rest, one
 // contact lookup per email per run, and the run returns when the budget is spent; the next run continues.
-import { addTag, contactId, contactTagIds, ensureContact, lastAutomationEntry, removeContactTag, setLinks, tagId } from "./activecampaign.ts";
+import { addTag, writeInvitationFields, contactId, contactTagIds, ensureContact, lastAutomationEntry, removeContactTag, setLinks, tagId } from "./activecampaign.ts";
 import { partsInTz } from "./tz.ts";
 import { scheduleOf, sessionFor } from "./daily-schedule.ts";
 import { db, pageAll } from "./db.ts";
@@ -79,8 +79,9 @@ export async function planOutcomeTags(now = Date.now()): Promise<Planned[]> {
     const lastMissed = new Map<string, string>();
     // 100 ids a time: at most nine tags each keeps every answer under the cap.
     for (let i = 0; i < ids.length; i += 100) {
-      const { data: done } = await db().from("outcome_tags").select("registrant_id, tag, sent_at").in("registrant_id", ids.slice(i, i + 100));
-      for (const d of done ?? []) {
+      const { data: done, error } = await db().from("outcome_tags").select("registrant_id, tag, sent_at").in("registrant_id", ids.slice(i, i + 100));
+      if (error || !done) throw Error("Outcome tag history unavailable");
+      for (const d of done) {
         have.add(`${d.registrant_id}:${d.tag}`);
         if (d.tag === names.missed && String(d.sent_at) > (lastMissed.get(d.registrant_id) ?? "")) lastMissed.set(d.registrant_id, String(d.sent_at));
       }
@@ -150,7 +151,17 @@ export async function pushOutcomeTags(opts: { budgetMs?: number } = {}): Promise
         if (r !== "skip") sent += 1;
         continue;
       }
-      if (cid && tid && p.resumeEventId) await syncResume(cid, p.email, p.first_name, p.resumeEventId);
+      if (cid && tid && p.resumeEventId) {
+        try {
+          await syncResume(cid, p.email, p.first_name, p.resumeEventId);
+        } catch {
+          // A stale replay must not be sent. Even a failed clear must leave
+          // the original left-early outcome independent of invitation sync.
+          console.error("[seat-links] resume sync failed");
+          await writeInvitationFields({ id: cid }, [{ field: "124", value: "" }])
+            .catch(() => console.error("[seat-links] resume clear failed"));
+        }
+      }
       if (cid && tid && (await addTag(cid, tid))) {
         await db().from("outcome_tags").insert({ registrant_id: p.registrant_id, tag: p.tag });
         sent += 1;

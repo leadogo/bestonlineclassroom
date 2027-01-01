@@ -11,6 +11,8 @@ const reservations = [], activations = [], writes = [], unexpected = [];
 const links = new Map();
 let audienceTags = [];
 let resolves = 0;
+const confirmations = [];
+let registered = false;
 const fixture = http.createServer(async (req, res) => {
   const { pathname, searchParams: q } = new URL(req.url, "http://localhost");
   const table = pathname.split("/").at(-1);
@@ -48,15 +50,30 @@ const fixture = http.createServer(async (req, res) => {
       resolves++;
       assert.match(args.p_bucket, /^[a-f0-9]{64}$/);
       return send({ invitation: links.get(args.p_code) });
+    case "register_invited_live": {
+      assert.deepEqual(Object.keys(args).sort(), ["p_code", "p_hash", "p_tokens"]);
+      const created = !registered;
+      registered = true;
+      return send([{ seat_id: "seat", seat_token: token, ready: true, created }]);
+    }
+    case "claim_invitation_confirmation":
+      assert.equal(args.p_id, "seat");
+      return send([{ ...person, seat_id: args.p_id, token, kind: "kai-live",
+        session_date: "2027-01-11", starts_at: "2027-01-12T00:00Z" }]);
+    case "invitation_confirmations":
+      assert.equal(req.method, "DELETE");
+      confirmations.push("done");
+      return send({});
     case "contacts":
       assert.equal(q.get("email"), person.email);
       return send({ contacts: [{ ...person, id: "1" }] });
     case "contactTags":
       if (req.method === "GET") return send({ contactTags: audienceTags.map(tag => ({ id: "t" + tag, tag })) });
-      unexpected.push(table);
-      return send({});
+      assert.equal(args.contactTag.contact, "1");
+      confirmations.push(args.contactTag.tag);
+      return send({ contactTag: { id: "added" } });
     case "1":
-    case "sync":
+      assert.deepEqual(Object.keys(args.contact), ["fieldValues"]);
       writes.push(args.contact.fieldValues);
       return send({ contact: { id: "1" } });
     default:
@@ -135,6 +152,19 @@ try {
   }
   assert.deepEqual(activations, ["ailg-r", "kai-r"]);
   assert.equal(writes.length, 5);
+  const liveCode = "d0123456789";
+  links.set(liveCode, { ...person, kind: "kai-live", code: liveCode });
+  audienceTags = ["506"];
+  assert.equal((await tap(liveCode)).headers.get("location"), "https://thefuturerealestateagent.com/katherine");
+  assert.equal(registered, false);
+  audienceTags = [];
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await tap(liveCode)).headers.get("location"), "https://join.bookmoreshowings.com/" + token);
+  }
+  for (let i = 0; i < 100 && confirmations.length < 2; i++) await delay(50);
+  assert.deepEqual(confirmations, ["513", "done"]);
+  assert.equal(writes.length, 6);
+  assert.deepEqual(writes[5].map(f => f.field), ["97", "98", "99", "100", "101", "102", "103", "104"]);
   assert.deepEqual(unexpected, []);
   console.log("Five signup paths, seat fields, counts, fallbacks and browser taps passed.");
 } finally {

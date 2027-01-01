@@ -11,10 +11,12 @@ begin
   execute 'create or replace view public.registrant_outcomes as ' || left(v,-length('WHERE (NOT r.silent)'));
 end $$;
 drop function recording_seat(text,jsonb,date,text);
-drop index registrant_recording_identity;
+drop index if exists registrant_recording_identity;
 alter table registrants drop column silent;
 delete from _migrations where name='087_silent_registration.sql';
 drop function register_invited_live(text,text,text[]);
+drop function claim_invitation_confirmation(uuid);
+drop table invitation_confirmations;
 drop function resolve_invitation(text,text),save_invitations(jsonb);
 drop table invitation_attempts,invitation_links;
 drop table invitation_sweep;

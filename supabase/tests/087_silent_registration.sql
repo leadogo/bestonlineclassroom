@@ -12,6 +12,8 @@ begin
   perform recording_seat('ailg-r',person,today+1);
   perform recording_seat('kai-r',person,today);
   assert (select count(*) from registrants where silent)=2;
+  assert (select indisvalid from pg_index where indexrelid='registrant_recording_identity'::regclass);
+  assert not exists(select from outcome_tags t join registrants r on r.id=t.registrant_id where r.silent);
   select id into strict held from registrants where silent and event_id=eid;
   assert not exists(select from registrant_outcomes where registrant_id=held);
   assert not exists(select from session_metrics where session_date='-infinity');
@@ -24,6 +26,11 @@ begin
   assert recording_seat('ailg-r',person,today,'aaaaabbbbbcc')='aaaaabbbbbcc';
   assert recording_seat('ailg-r',person,today,'zzzzzbbbbbcc')='aaaaabbbbbcc';
   perform recording_seat('ailg-r',person,today);
+  assert exists(select from outcome_tags where registrant_id=held and tag='ailgr_registered');
+  update events set tags='{"registered":"kair_registered"}' where slug='kai-r';
+  perform recording_seat('kai-r',person,today,'zzzzzaaaaacc');
+  perform recording_seat('kai-r',person,today+1,'zzzzzaaaaadd');
+  assert (select count(*) from outcome_tags where tag='kair_registered')=2;
   assert not exists(select from registrants where silent and event_id=eid);
   assert exists(select from registrant_outcomes where registrant_id=held and session_date=today);
   assert (select registered from session_metrics where event_id=eid and session_date=today)=1;
@@ -32,6 +39,7 @@ begin
     values(eid,person->>'email','Test','dddddbbbbbcc',today+1);
   assert recording_seat('ailg-r',person,today+1,'aaaazbbbbbcc')='dddddbbbbbcc';
   assert not exists(select from registrants where silent and event_id=eid);
+  assert not exists(select from outcome_tags t join registrants r on r.id=t.registrant_id where r.token='dddddbbbbbcc');
 end $$;
 do $$
 declare
@@ -82,6 +90,8 @@ declare
   n int;
 begin
   assert not has_function_privilege('anon','register_invited_live(text,text,text[])','execute');
+  assert not has_function_privilege('authenticated','claim_invitation_confirmation(uuid)','execute');
+  assert not has_table_privilege('anon','invitation_confirmations','select');
   foreach slug_name in array array['ailg-l','kai-live','challenge'] loop
     eid := (select e.id from events e where e.slug=slug_name);
     d := case slug_name when 'ailg-l' then '2027-01-05'::date when 'kai-live' then '2027-01-06'::date else '2027-01-11'::date end;
@@ -106,6 +116,15 @@ begin
       and not silent and not sms_consent and zoom_retry_at is not null)=n;
     update registrants set sms_consent=true, consent_text='Earlier form' where event_id=eid and email='live@example.invalid';
     assert not exists(select from register_invited_live(link,'fixture',tokens) where created);
+    select * into strict seat from claim_invitation_confirmation(null);
+    assert seat.kind=slug_name and seat.session_date=d and seat.token=tokens[1];
+    assert not exists(select from claim_invitation_confirmation(null));
+    update invitation_confirmations set retry_at=now() where seat_id=seat.seat_id;
+    update live_sessions set status='Vacation' where event_id=eid and session_date=d;
+    assert not exists(select from claim_invitation_confirmation(seat.seat_id));
+    update live_sessions set status='On' where event_id=eid and session_date=d;
+    assert exists(select from claim_invitation_confirmation(seat.seat_id));
+    delete from invitation_confirmations where seat_id=seat.seat_id;
     assert (select count(*) from registrants where event_id=eid and email='live@example.invalid'
       and sms_consent and consent_text='Earlier form')=n;
   end loop;

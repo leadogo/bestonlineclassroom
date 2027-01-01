@@ -514,7 +514,7 @@ test("one-tap registration dispatches normal first-seat callbacks once, includin
     const tap = () => registerInvitedLive(db, link, async () => null, defer);
     assert.equal(await tap(), "https://join.bookmoreshowings.com/abcdefghjkmn");
     const first = defer.mock.callCount();
-    assert.ok(kind === "ailg-l" ? first >= 2 : first === (kind === "challenge" ? 2 : 1));
+    assert.ok(kind === "ailg-l" ? first >= 3 : first === (kind === "challenge" ? 3 : 2));
     created = false;
     await tap();
     assert.equal(defer.mock.callCount(), first);
